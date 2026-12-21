@@ -2,7 +2,7 @@
 # ---
 # name: hihi
 # description: Disposable Docker sandbox launcher for CLI agents behind Surfshark WireGuard.
-# version: 1.18.4
+# version: 1.18.5
 # updated: 2026.12.21
 # ---
 set -euo pipefail
@@ -1355,7 +1355,11 @@ if [ "$mode" = "status" ]; then
         local footer_text="" unmanaged_out="" remote_out="" config_out=""
         unmanaged_out=$(show_unmanaged_containers)
         [ -x "$SHARE_DIR/remote/remote.sh" ] && remote_out=$(HIHI_INTERNAL=1 HIHI_STATE_DIR="$STATE_DIR" HIHI_DEBUG="$debug" HIHI_COLS="$cols" "$SHARE_DIR/remote/remote.sh" _status --compact || true)
-        config_out=$(printf '\033[1;36mConfig:\033[0m\n  L1 %s  \033[2m·\033[0m  L2 %s\n  \033[2mRun `hihi ls -v` for full mounts, DNS/IPv6, and device timestamps.\033[0m' "$(short_path "$SHARE_DIR")" "$(short_path "$CFG_DIR")")
+        if [ "$cols" -ge 95 ]; then
+            config_out=$(printf '\033[1;36mConfig:\033[0m\n  L1 %s  \033[2m·\033[0m  L2 %s\n  \033[2mRun `hihi ls -v` for full mounts, DNS/IPv6, and device timestamps.\033[0m' "$(short_path "$SHARE_DIR")" "$(short_path "$CFG_DIR")")
+        else
+            config_out=$(printf '\033[1;36mConfig:\033[0m\n  L1 %s · L2 %s\n  \033[2mRun `hihi ls -v` for full details.\033[0m' "$(short_path "$SHARE_DIR")" "$(short_path "$CFG_DIR")")
+        fi
         [ -n "$unmanaged_out" ] && footer_text="${footer_text}${unmanaged_out}"$'\n\n'
         [ -n "$remote_out" ] && footer_text="${footer_text}${remote_out}"$'\n\n'
         footer_text="${footer_text}${config_out}"
@@ -1427,7 +1431,7 @@ if [ "$mode" = "status" ]; then
                 print_pair_entry "$i" "$vspec"
                 printf '\n'
             done
-            printf '  \033[2mflags: r = remote · s = safe · pa = project-agents\033[0m\n\n'
+            printf '  \033[2mflags: r=remote · s=safe · pa=proj-agents\033[0m\n\n'
         fi
 
         [ -n "$footer_text" ] && printf '%s\n\n' "$footer_text"
