@@ -1,7 +1,7 @@
 ---
 name: hihi CLI changelog
 description: User-facing changes to hihi CLI.
-version: "1.0.7"
+version: "1.0.8"
 updated: 2026.12.21
 ---
 
@@ -12,6 +12,12 @@ updated: 2026.12.21
 ### Changed
 
 - Redesign `hihi ls` with a responsive table/list layout based on terminal width, compact flags (`r`, `s`, `pa`), parallel VPN probing with live in-place updates, and `-v`/`-w` flags.
+- Strip secondary YAML frontmatter and template HTML comments when merging `AGENTS.md` layers, and update bundled agent guides for interactive TTY shells and container storage boundaries.
+
+## 1.18.0 - 2026.12.20
+
+### Changed
+
 - Show scheduled task milestones, warnings and run summaries by default. Agents can report measured progress with the schedule-only `progress` tool. Add `--debug` to `schedule run` or `schedule logs` for model turns and tool timings from the same log.
 
 ### Fixed

@@ -1,8 +1,8 @@
 ---
 name: hihi-agent-rules
 description: Authoritative shared rules for hihi agents across hosts.
-version: "3.0.0"
-updated: "2026.12.01"
+version: "3.1.0"
+updated: "2026.12.21"
 ---
 
 # hihi Agent Rules
@@ -33,9 +33,9 @@ Shared constraints and defaults across hosts and models. Follow the host's instr
 
 ## Execution and verification
 
-1. **Match effort to risk.** Start with the lightest check that can reveal real failure; broaden only for concrete risk.
-2. **Verify what matters, then stop.** Distinguish simulated checks from real runtime evidence. Reuse passing checks while inputs remain unchanged.
-3. **Bound retries.** Diagnose and fix within scope. After two failed fix attempts on the same check, stop, report what was tried and observed, and continue independent work.
+1. **Get it right at compose time.** Trace logic, state invariants, and edge cases directly in the implementation rather than relying on trial-and-error test runs or ad-hoc test scaffolding to find basic bugs.
+2. **Match verification to risk, then stop.** Run the lightest check that proves the change (e.g. syntax check or targeted existing test); do not over-engineer throwaway test harnesses or rerun full smoke suites on every edit. Distinguish simulated/non-TTY checks from real runtime evidence, and reuse passing checks while inputs remain unchanged.
+3. **Bound retries.** Diagnose root causes within scope. After two failed fix attempts on the same check, stop, report what was tried and observed, and continue independent work.
 
 ## Tools and references
 

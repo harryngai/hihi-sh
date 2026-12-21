@@ -2,7 +2,7 @@
 # ---
 # name: hihi
 # description: Disposable Docker sandbox launcher for CLI agents behind Surfshark WireGuard.
-# version: 1.18.5
+# version: 1.18.6
 # updated: 2026.12.21
 # ---
 set -euo pipefail
@@ -44,6 +44,30 @@ expand_tilde() {
         "~/"*) printf '%s/%s\n' "$HOME" "${1#\~/}" ;;
         *) printf '%s\n' "$1" ;;
     esac
+}
+extract_agent_rules() {
+    [ -f "$1" ] || return 0
+    awk -v keep_fm="${2:-0}" '
+    { raw[++m] = $0 }
+    END {
+        i = 1
+        if (keep_fm == 0 && m >= 2 && raw[1] ~ /^---[[:space:]]*$/) {
+            for (j = 2; j <= m; j++) if (raw[j] ~ /^---[[:space:]]*$/) { i = j + 1; break }
+        }
+        for (; i <= m; i++) {
+            if (!fence && raw[i] ~ /^```/) { fence = 1; out[++n] = raw[i]; continue }
+            if (fence) { if (raw[i] ~ /^```/) fence = 0; out[++n] = raw[i]; continue }
+            if (cm) { if (raw[i] ~ /-->[[:space:]]*$/) cm = 0; continue }
+            if (raw[i] ~ /^[[:space:]]*<!--/) {
+                if (raw[i] !~ /-->[[:space:]]*$/) cm = 1
+                continue
+            }
+            out[++n] = raw[i]
+        }
+        s = 1; while (s <= n && out[s] ~ /^[[:space:]]*$/) s++
+        e = n; while (e >= s && out[e] ~ /^[[:space:]]*$/) e--
+        for (k = s; k <= e; k++) print out[k]
+    }' "$1"
 }
 init_hash_cmd() {
     HASH_CMD=()
@@ -1093,7 +1117,8 @@ if [ "$mode" = "status" ]; then
     has_proj_agents() {
         local d="$1/.hihi/agents" sub
         [ -d "$d" ] || return 1
-        [ -s "$d/AGENTS.md" ] || [ -s "$d/ENVIRONMENT.md" ] && return 0
+        if [ -s "$d/ENVIRONMENT.md" ]; then return 0; fi
+        if [ -s "$d/AGENTS.md" ] && [ -n "$(extract_agent_rules "$d/AGENTS.md" 0)" ]; then return 0; fi
         for sub in skills prompts extensions themes; do
             [ -d "$d/$sub" ] && [ -n "$(ls -A "$d/$sub" 2>/dev/null || true)" ] && return 0
         done
@@ -1741,7 +1766,14 @@ for layer in "$SHARE_DIR/agents" "$CFG_DIR/agents" "$PROJ_DIR/agents"; do
     for f in AGENTS.md ENVIRONMENT.md skills references extensions; do
         [ ! -L "$layer/$f" ] || die "refusing linked agent input: $layer/$f"
     done
-    if [ -f "$layer/AGENTS.md" ]; then { cat "$layer/AGENTS.md"; printf '\n'; } >> "$agents_tmp/AGENTS.md"; fi
+    if [ -f "$layer/AGENTS.md" ]; then
+        keep_fm=1; [ -s "$agents_tmp/AGENTS.md" ] && keep_fm=0
+        layer_rules=$(extract_agent_rules "$layer/AGENTS.md" "$keep_fm")
+        if [ -n "$layer_rules" ]; then
+            [ -s "$agents_tmp/AGENTS.md" ] && printf '\n' >> "$agents_tmp/AGENTS.md"
+            printf '%s\n' "$layer_rules" >> "$agents_tmp/AGENTS.md"
+        fi
+    fi
     if [ -f "$layer/ENVIRONMENT.md" ]; then cp "$layer/ENVIRONMENT.md" "$agents_tmp/ENVIRONMENT.md"; fi
     for d in skills references extensions; do
         [ -d "$layer/$d" ] || continue

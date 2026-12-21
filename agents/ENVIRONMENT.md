@@ -1,8 +1,8 @@
 ---
 name: hihi-environment
 description: Working inside hihi, including storage, configuration, agents, host scheduling and Pi model selection.
-version: "2.2.0"
-updated: "2026.12.15"
+version: "2.3.0"
+updated: "2026.12.21"
 ---
 
 # Working inside hihi
@@ -11,16 +11,16 @@ updated: "2026.12.15"
 
 Apply this guide only inside a hihi container. Run `hihi` for the live workspace, host path, settings, sessions and network status. Use `hihi vpn` for gateway details.
 
-The container and host have different commands. Prepare changes in the workspace and give the user the exact host command for rebuilds, scheduling and Remote Hub operations. Do not request a Docker socket or host shell.
+The container and host have different commands. Prepare changes in the workspace and give the user the exact host command for rebuilds, scheduling and Remote Hub operations. Do not request a Docker socket or host shell. User-configured CLIs and tokens (such as `gh` via `[env]`) may be available inside the container; check read-only tool status (e.g. `gh auth status`) before assuming an operation is host-only.
 
 ## Storage
 
 - `/home/hihi` is the writable host workspace, also container `$HOME`. Work here survives rebuilding.
-- The root filesystem is read-only. Use `/tmp` for disposable files, not deliverables.
+- The root filesystem is read-only. Use `/tmp` for disposable files, not deliverables. `/tmp` is mounted `noexec`, so invoke interpreters explicitly (e.g. `bash /tmp/script.sh`) rather than executing scripts or binaries directly from `/tmp`.
 - `/tmp/settings/pi` is an exception: Pi settings persist under `~/.config/hihi/settings/pi/` on the host. Effective rules, environment guide, skills, references and extensions are read-only mounts.
 - Pi sessions persist in `.chat/pi/` in this workspace. Keep memory and transcripts private. Do not copy them into source files.
 
-Before writing private state, check Git ignores `.chat/` and `.hihi/*` while allowing `!.hihi/agents/` for intentional project rules and skills. Never commit credentials or imported files.
+Before writing private state, check Git ignores `.chat/` and private `.hihi/` state (allowing `!.hihi/agents/` only when the repository intentionally tracks project rules and skills). Never commit credentials or imported files.
 
 ## Configuration layers
 

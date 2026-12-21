@@ -1,8 +1,8 @@
 ---
 name: software-guidance
 description: Task-specific defaults for software implementation, verification, and release workflows.
-version: "2.3.0"
-updated: "2026.12.02"
+version: "2.3.1"
+updated: "2026.12.21"
 ---
 
 # Software guidance
@@ -41,7 +41,7 @@ Enforce tightness, performance, and security while writing code rather than rely
 | Install, dependencies, state, lifecycle | Exercise changed operation in target runtime | Failure risks state loss or broken recovery |
 | Access control, payments, destructive/migrations | Test boundary, failure, and recovery paths | Impact extends beyond initial boundary |
 
-Regression tests should verify defect vs. correct behavior, not implementation wording. Report unavailable runtime evidence (e.g. live auth or production).
+Regression tests should verify defect vs. correct behavior, not implementation wording. Prioritize compose-time reasoning over throwaway test scaffolding, and run full smoke/integration suites once for final verification rather than after each minor edit. Report unavailable runtime evidence (e.g. live auth, real TTY rendering, or production).
 
 ## Accounts, UI, and performance
 
