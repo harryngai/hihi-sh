@@ -2,7 +2,7 @@
 # ---
 # name: hihi
 # description: Disposable Docker sandbox launcher for CLI agents behind Surfshark WireGuard.
-# version: 1.18.3
+# version: 1.18.4
 # updated: 2026.12.21
 # ---
 set -euo pipefail
@@ -1361,7 +1361,7 @@ if [ "$mode" = "status" ]; then
         footer_text="${footer_text}${config_out}"
         local footer_lines=0
         if [ -n "$footer_text" ]; then
-            footer_lines=$(printf '%s\n' "$footer_text" | wc -l | tr -d ' ')
+            footer_lines=$(printf '%s\n\n' "$footer_text" | wc -l | tr -d ' ')
         fi
 
         local n="${#p_id[@]}" pair_lines=0
@@ -1430,7 +1430,7 @@ if [ "$mode" = "status" ]; then
             printf '  \033[2mflags: r = remote · s = safe · pa = project-agents\033[0m\n\n'
         fi
 
-        [ -n "$footer_text" ] && printf '%s\n' "$footer_text"
+        [ -n "$footer_text" ] && printf '%s\n\n' "$footer_text"
 
         if [ "$live" -eq 1 ]; then
             local pending="${#vpn_pids[@]}" ticks=0 max_ticks=80
