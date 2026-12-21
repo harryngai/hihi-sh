@@ -1,0 +1,51 @@
+---
+name: hihi CLI changelog
+description: User-facing changes to hihi CLI.
+version: "1.0.7"
+updated: 2026.12.21
+---
+
+# hihi CLI changelog
+
+## Unreleased
+
+### Changed
+
+- Redesign `hihi ls` with a responsive table/list layout based on terminal width, compact flags (`r`, `s`, `pa`), parallel VPN probing with live in-place updates, and `-v`/`-w` flags.
+- Show scheduled task milestones, warnings and run summaries by default. Agents can report measured progress with the schedule-only `progress` tool. Add `--debug` to `schedule run` or `schedule logs` for model turns and tool timings from the same log.
+
+### Fixed
+
+- Show running hihi containers without a matching owner label separately in `hihi ls`. Keep them read-only and check VPN status only by verified container ID.
+
+## 1.16.0 - 2026.12.15
+
+### Changed
+
+- Stage and validate installs, rebuild changed images, and restrict Docker cleanup to this installation. Stop older sessions before upgrading. Existing unlabelled resources are not removed automatically.
+- Update shared CLI and VPN images once from any directory. Build only extra Project packages at launch and reuse them across workspaces. Non-default CLI images must already exist locally and are managed separately.
+- Distinguish version updates from same-version syncs. Show CLI and VPN rebuilds and whether Remote Hub needs a restart. Omit the cleanup message when no images were removed.
+- Show live model and tool progress in scheduled runs and logs. Separate registration from execution in `schedule ls`, record interruptions and keep progress out of reports.
+- Keep settings, credentials, chat sessions, schedule definitions and logs on uninstall. Use `hihi schedule sync` after reinstalling.
+- Save complete Safe Mode snapshots with pinned image IDs. Recreate old snapshots with `hihi safe --save` after verifying the new installation.
+- **Configuration migration:** opt in to host variables by listing each key under User `[env]`. Move VPN, image, host access, Remote settings and custom build commands out of Project. Review the updated templates before upgrading.
+- Combine rules and package lists, replace same-named skill and extension entries, and keep package and Python caches out of the workspace.
+- Report gateway readiness, handshake and a cached exit probe separately. Keep the gateway isolated during restart.
+- Require explicit permanent tunnel setup. Remote QR pairing now requires TOTP unless disabled. Start Pi only for selected workspaces and limit history reads, logs and connection buffers.
+
+### Fixed
+
+- Match exact scheduler IDs, retain existing jobs when registration fails, and preserve the last good report on task or output failure.
+- Refuse conflicting Cloudflare DNS records and tunnels. Clear active connections and outstanding pairing challenges when revoking access.
+- Read the CLI product version from `hihi/VERSION` independently of source file revisions.
+
+## 1.15.6 - 2026.12.11
+
+### Added
+
+- Schedule inline prompts or Markdown files, select a model, and save dated output with `--out`.
+- Test scheduling with a sandboxed add, list, run, log and remove cycle.
+
+### Changed
+
+- Render the container's status command and shell configuration from standalone sources.

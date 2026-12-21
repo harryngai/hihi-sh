@@ -1,0 +1,213 @@
+---
+name: README.md
+description: AI, within your boundaries. Run agents in isolated workspaces on your own machine.
+version: 1.18.0+docs.2
+updated: 2026.12.21
+---
+
+# hihi
+
+**AI, within your boundaries.**
+
+I built hihi so I could ask an agent to clean up one project without giving it my entire home directory.
+
+Run `hihi pi` in a project folder. Pi starts in a fresh Docker container on your machine, with that folder mounted at `/home/hihi`. When you exit, hihi removes the container. Your edits, settings and saved Pi sessions persist between runs.
+
+[Quick start](#quick-start) · [hihi.sh](https://hihi.sh/) · [v1.18.0](VERSION) · [MIT License](LICENSE)
+
+> [!IMPORTANT]
+> **The mounted folder is writable.** Agents, packages and extensions can change or delete files there and use credentials available inside the container. Only run trusted projects. Choose the smallest folder the task needs and keep backups. Exiting does not undo changes.
+
+## What you control
+
+- **Workspace.** Run `hihi --path ./app pi` to share `./app` instead of the whole repository. Use `hihi` for a shell or `hihi -- <cmd>` for a single command.
+- **Tools and rules.** Set personal defaults once, then add packages, instructions and skills per project. Only your [user configuration](template/hihi.conf.template) can opt in to forwarding host credentials through `[env]`.
+- **Model.** Run a model locally with Ollama or LM Studio, or choose a hosted provider. Hosted models receive the prompts and tool results you send them.
+- **Network.** Choose your VPN exit region by configuring a WireGuard endpoint there. The VPN is on by default, with a kill switch to block direct fallback. Use `--vpn off` for a direct connection.
+
+## Beyond the terminal
+
+- **Browse** with `hihi browser` in a disposable Chromium session. Clipboard sharing and a host download folder are opt-in. Use `hihi --browser pi` to give Pi a headless browser instead.
+- **Schedule** a prompt with `hihi schedule daily ./brief.md`. Your own machine runs it using `launchd` or `cron`.
+- **Work from your phone** with `hihi --remote pi`. The [Remote Hub](#remote-hub-details) runs on your machine. Cloudflare Tunnel is on by default and can be turned off for local access.
+
+---
+
+## Requirements
+
+- **Host OS**: macOS or Linux
+- **Shell & Tools**: Bash 3.2+, Docker, Git, and SHA-256 tools (`sha256sum` or `shasum`)
+- **Remote Hub** *(optional)*: Node.js 22.19+ on the host
+
+---
+
+## Quick Start
+
+### Install via `hihi.sh`
+
+```sh
+curl -fsSL https://hihi.sh | bash
+```
+
+### Or install from a local checkout
+
+```sh
+git clone https://github.com/harryngai/hihi-sh.git ~/.local/src/hihi-sh
+~/.local/src/hihi-sh/hihi install
+export PATH="$HOME/.local/bin:$PATH"
+```
+
+Installation validates prerequisites, guides initial setup (when run interactively), and builds the shared `hihi-vpn` and `hihi-cli` images before replacing installed files.
+
+Before your first VPN session, review `~/.config/hihi/hihi.conf` (`0600`) and configure `[Interface]` and `[Peer]`, or point `HIHI_CONF` to a readable WireGuard config file.
+
+---
+
+## Usage
+
+Run `hihi` on the **host** from your project workspace:
+
+```sh
+hihi                              # Open interactive bash inside the sandbox
+hihi pi                           # Launch the pi coding agent directly
+hihi --browser pi                 # Launch pi with a headless Chromium CDP sidecar
+hihi browser [url...]             # Open a disposable Chromium browser (noVNC + VPN)
+hihi -- <cmd...>                  # Run an arbitrary command inside the sandbox
+```
+
+### Core Commands
+
+| Command | Description |
+| --- | --- |
+| `hihi` | Enter interactive `bash` in the container |
+| `hihi pi [args...]` | Launch `pi` coding agent directly |
+| `hihi -- <cmd...>` | Run an arbitrary command inside the container |
+| `hihi status` / `hihi ls` | Show config, running containers, VPN, and Remote Hub status |
+| `hihi stop <id\|remote\|all>` | Stop background container(s) |
+| `hihi install` | Sync files, run guided setup, and build shared images |
+| `hihi update [--all]` | Update shared CLI & VPN across workspaces (`--all`: no-cache rebuild + prune) |
+| `hihi safe [--save\|<args>]` | Snapshot current verified install (`--save`) or run the saved snapshot |
+| `hihi uninstall` | Remove installed code and hihi-owned resources (keeps settings and logs) |
+| `hihi help` | Show CLI help |
+
+### Browser Commands
+
+| Command / Flag | Description |
+| --- | --- |
+| `hihi browser [opts] [url...]` | Launch disposable Chromium browser via noVNC + VPN |
+| `--port <port>` | Host loopback port for noVNC UI (default: auto) |
+| `--clipboard` | Allow host clipboard sync (disabled by default) |
+| `--download` | Mount launch directory (`$PWD`) at `/tmp/Downloads` |
+
+### Remote Hub Commands
+
+| Command | Description |
+| --- | --- |
+| `hihi remote on` | Start Remote Hub + configured transports and print QR |
+| `hihi remote off` | Stop Remote Hub and Cloudflare Tunnel (clears paired devices) |
+| `hihi remote setup [host]` | Provision Cloudflare Named Tunnel and DNS |
+| `hihi remote revoke` | Revoke all paired devices, TOTP secret, and Passkeys |
+
+### Schedule Commands
+
+| Command | Description |
+| --- | --- |
+| `hihi schedule <sched> <src>` | Schedule a `prompt.md` file or inline prompt via `launchd` / `cron` |
+| `hihi schedule ls\|run\|logs\|rm\|sync` | Inspect, run, tail logs, remove, or re-register saved tasks |
+
+### Global Options
+
+| Option | Description |
+| --- | --- |
+| `--path <dir>` | Mount `<dir>` instead of `$PWD` (also `--path=<dir>`) |
+| `--remote pi` | Start a remote `pi` session in background (`--debug` for foreground logs) |
+| `--vpn on\|off` | Override `HIHI_VPN` for this run |
+| `--browser` | Attach headless Chromium sidecar (`HIHI_BROWSER_CDP`) for `pi` |
+| `--debug` | Print WireGuard/routing/iptables diagnostics, or show logs on `ls` / `remote on` |
+
+> [!NOTE]
+> `hihi ls` lists containers from older or separate installations as read-only (`no owner label` or `other owner`). This installation never probes, stops, or removes unowned containers during cleanup.
+
+---
+
+## Configuration
+
+Configuration merges in order: **Default → User → Project**. Prefer project-level files for workspace-specific overrides.
+
+- **Precedence**: Later permitted file values win. Host `HIHI_*` environment variables take priority over files, followed by explicit CLI flags. Project configs may set `HIHI_AUTO_BUILD`, `HIHI_BROWSER` and literal `[env]` values, but cannot override VPN, image, Remote or host-access settings.
+- **Credential Opt-In**: Exported provider/deployment keys are **not** forwarded automatically. Opt in per variable in User `[env]` using an empty assignment (e.g. `OPENAI_API_KEY =`) to forward the host value, or provide a literal value. Keep host-only Cloudflare credentials out of `[env]`.
+- **Packages ([packages.conf](template/packages.conf.template))**: `apt`, `npm`, and `pip` lists combine across layers. User-only custom build steps run during image build, never on the host. Workspaces with extra packages get a cached layer over `hihi-cli:latest`.
+- **Agents ([ENVIRONMENT.md](agents/ENVIRONMENT.md))**: Rules append across layers; same-named skills and extensions replace as units for new sessions.
+
+---
+
+## Directory Layout
+
+| Path | Purpose |
+| --- | --- |
+| `~/.local/bin/hihi` | Installed launcher |
+| `~/.config/hihi/` | User config (`hihi.conf`, `packages.conf`, `agents/`, `settings/pi/`) |
+| `~/.local/share/hihi/` | Installed Dockerfiles, defaults, templates, agents, Remote, Schedule, and `safe/` snapshot |
+| `~/.local/state/hihi/` | Runtime state, Remote Hub state/logs, schedule logs, and last-run results |
+| `<dir>/.hihi/` | Project-local overrides (`hihi.conf`, `packages.conf`) and uploaded files (`import/`) |
+| `<dir>/.chat/pi/` | Project `pi` chat sessions |
+
+---
+
+## Updates, Safe Mode & Recovery
+
+### Updating
+
+Run `hihi update` from any directory to refresh the shared `hihi-cli` and `hihi-vpn` images from Default and User settings:
+
+- **Enter**: Normal update
+- **2**: Refresh `pi` and npm tools within configured ranges
+- **3**: Rebuild `hihi-cli` with `--no-cache`
+- **4**: Rebuild both `hihi-cli` and `hihi-vpn` with `--no-cache`
+
+Running sessions and Remote Hubs are not restarted automatically. With `HIHI_AUTO_BUILD = 0` (default), changes to shared inputs prompt an update instead of rebuilding at launch.
+
+### Safe Mode
+
+After verifying an installation, save a fallback snapshot:
+
+```sh
+hihi safe --save
+hihi safe pi
+```
+
+Safe Mode saves the launcher and pins the CLI and VPN images. It does not back up project files. If the main launcher becomes unusable, invoke `~/.local/share/hihi/safe/hihi pi` directly. Recreate snapshots after upgrading.
+
+---
+
+## Remote Hub Details
+
+Use `hihi remote setup <host>` for a permanent Cloudflare hostname. Setup verifies account, zone, local tunnel credentials, ingress, and DNS before reuse and refuses conflicting or unverified DNS records.
+
+User `hihi.conf` (`[hihi]`) transport & auth keys:
+
+- `HIHI_REMOTE_CF = 1` — Enable Cloudflare Tunnel (`1` by default)
+- `HIHI_REMOTE_LOCAL = 1` — Enable `http://127.0.0.1:8765` (`1` by default)
+- `HIHI_REMOTE_LAN = 0` — Enable LAN HTTP + `<host>.local` mDNS (`0` by default; plain HTTP for trusted local networks only)
+- `HIHI_REMOTE_AUTH = auto` — Remote QR pairing requires TOTP unless set to `none`; Passkeys are supported on a fixed Cloudflare domain
+
+---
+
+## Host Schedules
+
+```sh
+hihi schedule '0 9 * * 1-5' ./report.md --name digest --out './reports/%Y%m%d.md'
+hihi schedule ls
+hihi schedule logs digest -f
+```
+
+- Prompts are re-read on every run; editing `report.md` does not require re-registration.
+- `hihi schedule run <name>` executes immediately and streams progress to `stderr`.
+- Add `--debug` to `run` or `logs` to inspect model turns and tool timings.
+- `hihi uninstall` unregisters OS jobs while preserving task definitions and logs; run `hihi schedule sync` after reinstalling to restore them.
+
+---
+
+## Container Network Diagnostics
+
+Inside a running container, run `hihi` or `hihi vpn` to check gateway status, latest WireGuard handshake, external IP probe, DNS, and IPv6. Use `hihi vpn on|off|restart` to control an active gateway.

@@ -1,0 +1,72 @@
+{
+  "version": "1",
+  "counting": "all-logical-pages",
+  "request": {
+    "mode": "default",
+    "minimum": 10,
+    "maximum": 10,
+    "target": 10
+  },
+  "pages": [
+    {
+      "number": 1,
+      "id": "page-001",
+      "final_state": "state-001",
+      "build_states": []
+    },
+    {
+      "number": 2,
+      "id": "page-002",
+      "final_state": "state-002",
+      "build_states": []
+    },
+    {
+      "number": 3,
+      "id": "page-003",
+      "final_state": "state-003",
+      "build_states": []
+    },
+    {
+      "number": 4,
+      "id": "page-004",
+      "final_state": "state-004",
+      "build_states": []
+    },
+    {
+      "number": 5,
+      "id": "page-005",
+      "final_state": "state-005",
+      "build_states": []
+    },
+    {
+      "number": 6,
+      "id": "page-006",
+      "final_state": "state-006",
+      "build_states": []
+    },
+    {
+      "number": 7,
+      "id": "page-007",
+      "final_state": "state-007",
+      "build_states": []
+    },
+    {
+      "number": 8,
+      "id": "page-008",
+      "final_state": "state-008",
+      "build_states": []
+    },
+    {
+      "number": 9,
+      "id": "page-009",
+      "final_state": "state-009",
+      "build_states": []
+    },
+    {
+      "number": 10,
+      "id": "page-010",
+      "final_state": "state-010",
+      "build_states": []
+    }
+  ]
+}

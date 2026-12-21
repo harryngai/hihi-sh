@@ -1,0 +1,23 @@
+{
+  "app": "hihi-presenter",
+  "version": "2.3.2",
+  "contract": "hihi-deck/1.0",
+  "renderer": "svg/1",
+  "sha256": {
+    "START.html": "0e5063b54a8db02cc6bf2a8c69b3abe2cd000eef3346cb58e6519966dc7b91b8",
+    "app/controller.js": "c50f0d48cc5ca6811f67373a7acdc52e1a15086f9d16e4b9a7d89f62e325f567",
+    "app/engine.mjs": "a5b554d1a1479dcbb3264d49708850f5298fa694b0b8c656ea8509a33c9e37b3",
+    "app/library.js": "3be5ac83a67f802470e2ce73d9381952d8ed8bf057ffddef9691b0297d14bfba",
+    "app/presenter.body.html": "3da04e9b8339954d487f8e094e84f5b5bf2f408140a81802456b0b54b6435607",
+    "app/public.body.html": "c8e0707b26f8bbbdac1b6f91d191092cc5f2aaef3e9a2b03e53a16caf82b2f9f",
+    "app/style.css": "c4819987245c758ad2899dd3db4c832123f3164e618d53a9de37491840ca387a",
+    "contracts/contract.mjs": "760c5a01e44ab457e8e98bf4dbc19a194209c640ef494fc21773031b6a2d9b58",
+    "contracts/deck.schema.json": "5eca1782d19efe4d2842f7446684d0dcc67f1dfb8e76ef79ab1ebc37fddc2a37",
+    "contracts/notes.schema.json": "5150d9f8608bdae18f9889826f6a61e57d995619f78aae96fb2049c6216079b2",
+    "sdk/build_app.py": "7fe7949673bce8b711c4ea18289713de8a602614c4698d149a2d97a896b52e83",
+    "app/connection.mjs": "c6436dbad8af6fd9cdf08ebbefb6d969e2bb838178fef1e2ed0225bd9109b8b1",
+    "app/audience-ui.mjs": "dd04aa195ddec19f8006d61f004d188b0e3e1eeb700f3790a3ed7ee8c48b6929",
+    "sdk/deck.mjs": "1380a205bf25c070e204aacb510665406366f25c5d5a964bb61ccee30d7ef429",
+    "sdk/export_deck.py": "0fb80a3d0cd522b38779deb148c19f8501c2261fd7e06910af3f0e79418fdf61"
+  }
+}

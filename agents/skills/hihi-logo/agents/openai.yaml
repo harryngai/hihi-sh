@@ -1,0 +1,14 @@
+interface:
+  display_name: hihi-logo
+  short_description: Turn photos into bold geometric silhouette logos
+  default_prompt: Use $hihi-logo to turn this photo into a minimal geometric
+    logo with one solid foreground color and a contrasting background.
+  icon_small: assets/icon.svg
+  icon_large: assets/icon.svg
+policy:
+  products:
+  - chatgpt
+  - codex
+  - api
+  - atlas
+  allow_implicit_invocation: true

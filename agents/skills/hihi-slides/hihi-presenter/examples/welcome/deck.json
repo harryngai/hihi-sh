@@ -1,0 +1,3244 @@
+{
+  "schema": "hihi-deck/1.0",
+  "id": "welcome-to-hihi",
+  "revision": "1.0.0",
+  "title": "One system. Many stories.",
+  "language": "en",
+  "renderer": "svg/1",
+  "requires": [
+    "shared-objects",
+    "timing-windows",
+    "curved-travel",
+    "groups",
+    "interactions",
+    "paired-themes"
+  ],
+  "width": 1200,
+  "height": 675,
+  "themes": {
+    "light": {
+      "background": "#F5F1E8",
+      "surface": "#EAE2D3",
+      "text": "#242B28",
+      "muted": "#59615A",
+      "border": "#A0A99E",
+      "accent": "#A4512B",
+      "accentText": "#FFFFFF",
+      "focus": "#35745C",
+      "line": "#C4CBBD",
+      "mark": "#A4512B"
+    },
+    "dark": {
+      "background": "#17231E",
+      "surface": "#25382D",
+      "text": "#F4F0E4",
+      "muted": "#B4C3B7",
+      "border": "#77917E",
+      "accent": "#F2B186",
+      "accentText": "#17231E",
+      "focus": "#BAE9CC",
+      "line": "#425D4B",
+      "mark": "#F2B186"
+    }
+  },
+  "assets": {
+    "light-pptx": {
+      "mime": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+      "path": "exports/welcome-to-hihi-light.pptx"
+    },
+    "light-pdf": {
+      "mime": "application/pdf",
+      "path": "exports/welcome-to-hihi-light.pdf"
+    },
+    "dark-pptx": {
+      "mime": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+      "path": "exports/welcome-to-hihi-dark.pptx"
+    },
+    "dark-pdf": {
+      "mime": "application/pdf",
+      "path": "exports/welcome-to-hihi-dark.pdf"
+    }
+  },
+  "pages": [
+    {
+      "id": "p01",
+      "title": "One system. Many stories.",
+      "chapter": "Foundations",
+      "summary": "A reusable stage for topic-specific motion. The presenter stays stable. The narrative stays yours.",
+      "entryStep": "p01-complete",
+      "completeStep": "p01-complete",
+      "steps": [
+        {
+          "id": "p01-complete",
+          "duration": 1.35,
+          "nodes": [
+            {
+              "id": "background",
+              "kind": "rect",
+              "x": 0,
+              "y": 0,
+              "w": 1200,
+              "h": 675,
+              "fill": "background"
+            },
+            {
+              "id": "section",
+              "kind": "text",
+              "x": 64,
+              "y": 55,
+              "text": "LIBRARY",
+              "fontSize": 13,
+              "fill": "muted",
+              "weight": 700,
+              "spacing": 1.6
+            },
+            {
+              "id": "footer-line",
+              "kind": "line",
+              "x": 64,
+              "y": 618,
+              "x2": 1136,
+              "y2": 618,
+              "stroke": "line",
+              "strokeWidth": 2
+            },
+            {
+              "id": "footer",
+              "kind": "text",
+              "x": 64,
+              "y": 647,
+              "text": "HIHI PRESENTER  /  WORKFLOW DEMONSTRATION",
+              "fontSize": 12,
+              "fill": "muted"
+            },
+            {
+              "id": "page-number",
+              "kind": "text",
+              "x": 1136,
+              "y": 647,
+              "text": "01 / 10",
+              "fontSize": 12,
+              "fill": "muted",
+              "align": "end"
+            },
+            {
+              "id": "heading-1-0",
+              "kind": "text",
+              "x": 64,
+              "y": 166,
+              "text": "One system.",
+              "fontSize": 60,
+              "fill": "text",
+              "fontFamily": "Georgia, serif",
+              "t0": 0.14,
+              "t1": 0.62,
+              "enter": "rise"
+            },
+            {
+              "id": "heading-1-1",
+              "kind": "text",
+              "x": 64,
+              "y": 235,
+              "text": "Many stories.",
+              "fontSize": 60,
+              "fill": "text",
+              "fontFamily": "Georgia, serif",
+              "t0": 0.19,
+              "t1": 0.7,
+              "enter": "rise"
+            },
+            {
+              "id": "sub-1",
+              "kind": "text",
+              "x": 66,
+              "y": 355,
+              "text": "A reusable stage for topic-specific motion.",
+              "fontSize": 26,
+              "fill": "text",
+              "t0": 0.45,
+              "t1": 0.85,
+              "enter": "rise"
+            },
+            {
+              "id": "body-1",
+              "kind": "text",
+              "x": 66,
+              "y": 401,
+              "text": "The presenter stays stable. The narrative stays yours.",
+              "fontSize": 20,
+              "fill": "muted",
+              "t0": 0.52,
+              "t1": 0.94,
+              "enter": "rise"
+            },
+            {
+              "id": "anchor",
+              "kind": "group",
+              "x": 820,
+              "y": 148,
+              "rotate": -8,
+              "scaleX": 1,
+              "scaleY": 1,
+              "curve": [
+                80,
+                -90,
+                -80,
+                60
+              ],
+              "t0": 0.02,
+              "t1": 0.9
+            },
+            {
+              "id": "frame",
+              "kind": "rect",
+              "x": 0,
+              "y": 0,
+              "w": 255,
+              "h": 170,
+              "fill": "surface",
+              "parent": "anchor",
+              "stroke": "border",
+              "strokeWidth": 2,
+              "r": 12
+            },
+            {
+              "id": "inset",
+              "kind": "rect",
+              "x": 17,
+              "y": 17,
+              "w": 221,
+              "h": 125,
+              "fill": "background",
+              "parent": "anchor",
+              "r": 5
+            },
+            {
+              "id": "dot",
+              "kind": "circle",
+              "x": 60,
+              "y": 78,
+              "r": 19,
+              "fill": "accent",
+              "parent": "anchor",
+              "curve": [
+                25,
+                -50,
+                -25,
+                50
+              ]
+            },
+            {
+              "id": "trace",
+              "kind": "line",
+              "x": 40,
+              "y": 121,
+              "x2": 210,
+              "y2": 121,
+              "stroke": "line",
+              "strokeWidth": 2,
+              "parent": "anchor"
+            },
+            {
+              "id": "anchor-caption",
+              "kind": "text",
+              "x": 128,
+              "y": 157,
+              "text": "YOUR STORY",
+              "fontSize": 10,
+              "fill": "muted",
+              "parent": "anchor",
+              "align": "middle",
+              "weight": 700,
+              "spacing": 2
+            },
+            {
+              "id": "workflow",
+              "kind": "line",
+              "x": 90,
+              "y": 525,
+              "x2": 1110,
+              "y2": 525,
+              "stroke": "line",
+              "strokeWidth": 2
+            },
+            {
+              "id": "flow-dot-0",
+              "kind": "circle",
+              "x": 115,
+              "y": 525,
+              "r": 13,
+              "fill": "accent"
+            },
+            {
+              "id": "flow-label-0",
+              "kind": "text",
+              "x": 115,
+              "y": 572,
+              "text": "IMPORT",
+              "fontSize": 15,
+              "fill": "accent",
+              "align": "middle",
+              "weight": 700
+            },
+            {
+              "id": "flow-dot-1",
+              "kind": "circle",
+              "x": 418,
+              "y": 525,
+              "r": 7,
+              "fill": "border"
+            },
+            {
+              "id": "flow-label-1",
+              "kind": "text",
+              "x": 418,
+              "y": 572,
+              "text": "INSPECT",
+              "fontSize": 15,
+              "fill": "muted",
+              "align": "middle",
+              "weight": 700
+            },
+            {
+              "id": "flow-dot-2",
+              "kind": "circle",
+              "x": 721,
+              "y": 525,
+              "r": 7,
+              "fill": "border"
+            },
+            {
+              "id": "flow-label-2",
+              "kind": "text",
+              "x": 721,
+              "y": 572,
+              "text": "GO LIVE",
+              "fontSize": 15,
+              "fill": "muted",
+              "align": "middle",
+              "weight": 700
+            },
+            {
+              "id": "flow-dot-3",
+              "kind": "circle",
+              "x": 1024,
+              "y": 525,
+              "r": 7,
+              "fill": "border"
+            },
+            {
+              "id": "flow-label-3",
+              "kind": "text",
+              "x": 1024,
+              "y": 572,
+              "text": "PRESENT",
+              "fontSize": 15,
+              "fill": "muted",
+              "align": "middle",
+              "weight": 700
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "p02",
+      "title": "A deck is not a new app.",
+      "chapter": "Foundations",
+      "summary": "Author the message, diagrams, and choreography. Keep navigation and window management in the shared runtime.",
+      "entryStep": "p02-complete",
+      "completeStep": "p02-complete",
+      "steps": [
+        {
+          "id": "p02-complete",
+          "duration": 1.35,
+          "nodes": [
+            {
+              "id": "background",
+              "kind": "rect",
+              "x": 0,
+              "y": 0,
+              "w": 1200,
+              "h": 675,
+              "fill": "background"
+            },
+            {
+              "id": "section",
+              "kind": "text",
+              "x": 64,
+              "y": 55,
+              "text": "SEPARATION",
+              "fontSize": 13,
+              "fill": "muted",
+              "weight": 700,
+              "spacing": 1.6
+            },
+            {
+              "id": "footer-line",
+              "kind": "line",
+              "x": 64,
+              "y": 618,
+              "x2": 1136,
+              "y2": 618,
+              "stroke": "line",
+              "strokeWidth": 2
+            },
+            {
+              "id": "footer",
+              "kind": "text",
+              "x": 64,
+              "y": 647,
+              "text": "HIHI PRESENTER  /  WORKFLOW DEMONSTRATION",
+              "fontSize": 12,
+              "fill": "muted"
+            },
+            {
+              "id": "page-number",
+              "kind": "text",
+              "x": 1136,
+              "y": 647,
+              "text": "02 / 10",
+              "fontSize": 12,
+              "fill": "muted",
+              "align": "end"
+            },
+            {
+              "id": "heading-2-0",
+              "kind": "text",
+              "x": 64,
+              "y": 166,
+              "text": "A deck is not",
+              "fontSize": 60,
+              "fill": "text",
+              "fontFamily": "Georgia, serif",
+              "t0": 0.14,
+              "t1": 0.62,
+              "enter": "rise"
+            },
+            {
+              "id": "heading-2-1",
+              "kind": "text",
+              "x": 64,
+              "y": 235,
+              "text": "a new app.",
+              "fontSize": 60,
+              "fill": "text",
+              "fontFamily": "Georgia, serif",
+              "t0": 0.19,
+              "t1": 0.7,
+              "enter": "rise"
+            },
+            {
+              "id": "sub-2",
+              "kind": "text",
+              "x": 66,
+              "y": 355,
+              "text": "Author the message, diagrams, and choreography.",
+              "fontSize": 26,
+              "fill": "text",
+              "t0": 0.45,
+              "t1": 0.85,
+              "enter": "rise"
+            },
+            {
+              "id": "body-2",
+              "kind": "text",
+              "x": 66,
+              "y": 401,
+              "text": "Keep navigation and window management in the shared runtime.",
+              "fontSize": 20,
+              "fill": "muted",
+              "t0": 0.52,
+              "t1": 0.94,
+              "enter": "rise"
+            },
+            {
+              "id": "anchor",
+              "kind": "group",
+              "x": 780,
+              "y": 130,
+              "rotate": 0,
+              "scaleX": 1,
+              "scaleY": 1,
+              "curve": [
+                80,
+                -90,
+                -80,
+                60
+              ],
+              "t0": 0.02,
+              "t1": 0.9
+            },
+            {
+              "id": "frame",
+              "kind": "rect",
+              "x": 0,
+              "y": 0,
+              "w": 255,
+              "h": 170,
+              "fill": "surface",
+              "parent": "anchor",
+              "stroke": "border",
+              "strokeWidth": 2,
+              "r": 12
+            },
+            {
+              "id": "inset",
+              "kind": "rect",
+              "x": 17,
+              "y": 17,
+              "w": 221,
+              "h": 125,
+              "fill": "background",
+              "parent": "anchor",
+              "r": 5
+            },
+            {
+              "id": "dot",
+              "kind": "circle",
+              "x": 110,
+              "y": 78,
+              "r": 19,
+              "fill": "accent",
+              "parent": "anchor",
+              "curve": [
+                25,
+                -50,
+                -25,
+                50
+              ]
+            },
+            {
+              "id": "trace",
+              "kind": "line",
+              "x": 40,
+              "y": 121,
+              "x2": 210,
+              "y2": 121,
+              "stroke": "line",
+              "strokeWidth": 2,
+              "parent": "anchor"
+            },
+            {
+              "id": "anchor-caption",
+              "kind": "text",
+              "x": 128,
+              "y": 157,
+              "text": "YOUR STORY",
+              "fontSize": 10,
+              "fill": "muted",
+              "parent": "anchor",
+              "align": "middle",
+              "weight": 700,
+              "spacing": 2
+            },
+            {
+              "id": "workflow",
+              "kind": "line",
+              "x": 90,
+              "y": 525,
+              "x2": 1110,
+              "y2": 525,
+              "stroke": "line",
+              "strokeWidth": 2
+            },
+            {
+              "id": "flow-dot-0",
+              "kind": "circle",
+              "x": 115,
+              "y": 525,
+              "r": 7,
+              "fill": "border"
+            },
+            {
+              "id": "flow-label-0",
+              "kind": "text",
+              "x": 115,
+              "y": 572,
+              "text": "IMPORT",
+              "fontSize": 15,
+              "fill": "muted",
+              "align": "middle",
+              "weight": 700
+            },
+            {
+              "id": "flow-dot-1",
+              "kind": "circle",
+              "x": 418,
+              "y": 525,
+              "r": 13,
+              "fill": "accent"
+            },
+            {
+              "id": "flow-label-1",
+              "kind": "text",
+              "x": 418,
+              "y": 572,
+              "text": "INSPECT",
+              "fontSize": 15,
+              "fill": "accent",
+              "align": "middle",
+              "weight": 700
+            },
+            {
+              "id": "flow-dot-2",
+              "kind": "circle",
+              "x": 721,
+              "y": 525,
+              "r": 7,
+              "fill": "border"
+            },
+            {
+              "id": "flow-label-2",
+              "kind": "text",
+              "x": 721,
+              "y": 572,
+              "text": "GO LIVE",
+              "fontSize": 15,
+              "fill": "muted",
+              "align": "middle",
+              "weight": 700
+            },
+            {
+              "id": "flow-dot-3",
+              "kind": "circle",
+              "x": 1024,
+              "y": 525,
+              "r": 7,
+              "fill": "border"
+            },
+            {
+              "id": "flow-label-3",
+              "kind": "text",
+              "x": 1024,
+              "y": 572,
+              "text": "PRESENT",
+              "fontSize": 15,
+              "fill": "muted",
+              "align": "middle",
+              "weight": 700
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "p03",
+      "title": "An explicit contract connects the two.",
+      "chapter": "Foundations",
+      "summary": "Declare scenes, identities, reading stops, and assets. The app validates compatibility before anything goes live.",
+      "entryStep": "p03-entry",
+      "completeStep": "p03-complete",
+      "steps": [
+        {
+          "id": "p03-entry",
+          "duration": 1.35,
+          "nodes": [
+            {
+              "id": "background",
+              "kind": "rect",
+              "x": 0,
+              "y": 0,
+              "w": 1200,
+              "h": 675,
+              "fill": "background"
+            },
+            {
+              "id": "section",
+              "kind": "text",
+              "x": 64,
+              "y": 55,
+              "text": "CONTRACT",
+              "fontSize": 13,
+              "fill": "muted",
+              "weight": 700,
+              "spacing": 1.6
+            },
+            {
+              "id": "footer-line",
+              "kind": "line",
+              "x": 64,
+              "y": 618,
+              "x2": 1136,
+              "y2": 618,
+              "stroke": "line",
+              "strokeWidth": 2
+            },
+            {
+              "id": "footer",
+              "kind": "text",
+              "x": 64,
+              "y": 647,
+              "text": "HIHI PRESENTER  /  WORKFLOW DEMONSTRATION",
+              "fontSize": 12,
+              "fill": "muted"
+            },
+            {
+              "id": "page-number",
+              "kind": "text",
+              "x": 1136,
+              "y": 647,
+              "text": "03 / 10",
+              "fontSize": 12,
+              "fill": "muted",
+              "align": "end"
+            },
+            {
+              "id": "heading-3-0",
+              "kind": "text",
+              "x": 64,
+              "y": 166,
+              "text": "An explicit contract",
+              "fontSize": 60,
+              "fill": "text",
+              "fontFamily": "Georgia, serif",
+              "t0": 0.14,
+              "t1": 0.62,
+              "enter": "rise"
+            },
+            {
+              "id": "heading-3-1",
+              "kind": "text",
+              "x": 64,
+              "y": 235,
+              "text": "connects the two.",
+              "fontSize": 60,
+              "fill": "text",
+              "fontFamily": "Georgia, serif",
+              "t0": 0.19,
+              "t1": 0.7,
+              "enter": "rise"
+            },
+            {
+              "id": "anchor",
+              "kind": "group",
+              "x": 852,
+              "y": 205,
+              "rotate": 10,
+              "scaleX": 1,
+              "scaleY": 1,
+              "curve": [
+                80,
+                -90,
+                -80,
+                60
+              ],
+              "t0": 0.02,
+              "t1": 0.9
+            },
+            {
+              "id": "frame",
+              "kind": "rect",
+              "x": 0,
+              "y": 0,
+              "w": 255,
+              "h": 170,
+              "fill": "surface",
+              "parent": "anchor",
+              "stroke": "border",
+              "strokeWidth": 2,
+              "r": 12
+            },
+            {
+              "id": "inset",
+              "kind": "rect",
+              "x": 17,
+              "y": 17,
+              "w": 221,
+              "h": 125,
+              "fill": "background",
+              "parent": "anchor",
+              "r": 5
+            },
+            {
+              "id": "dot",
+              "kind": "circle",
+              "x": 182,
+              "y": 78,
+              "r": 19,
+              "fill": "accent",
+              "parent": "anchor",
+              "curve": [
+                25,
+                -50,
+                -25,
+                50
+              ]
+            },
+            {
+              "id": "trace",
+              "kind": "line",
+              "x": 40,
+              "y": 121,
+              "x2": 210,
+              "y2": 121,
+              "stroke": "line",
+              "strokeWidth": 2,
+              "parent": "anchor"
+            },
+            {
+              "id": "anchor-caption",
+              "kind": "text",
+              "x": 128,
+              "y": 157,
+              "text": "YOUR STORY",
+              "fontSize": 10,
+              "fill": "muted",
+              "parent": "anchor",
+              "align": "middle",
+              "weight": 700,
+              "spacing": 2
+            },
+            {
+              "id": "workflow",
+              "kind": "line",
+              "x": 90,
+              "y": 525,
+              "x2": 1110,
+              "y2": 525,
+              "stroke": "line",
+              "strokeWidth": 2
+            },
+            {
+              "id": "flow-dot-0",
+              "kind": "circle",
+              "x": 115,
+              "y": 525,
+              "r": 7,
+              "fill": "border"
+            },
+            {
+              "id": "flow-label-0",
+              "kind": "text",
+              "x": 115,
+              "y": 572,
+              "text": "IMPORT",
+              "fontSize": 15,
+              "fill": "muted",
+              "align": "middle",
+              "weight": 700
+            },
+            {
+              "id": "flow-dot-1",
+              "kind": "circle",
+              "x": 418,
+              "y": 525,
+              "r": 7,
+              "fill": "border"
+            },
+            {
+              "id": "flow-label-1",
+              "kind": "text",
+              "x": 418,
+              "y": 572,
+              "text": "INSPECT",
+              "fontSize": 15,
+              "fill": "muted",
+              "align": "middle",
+              "weight": 700
+            },
+            {
+              "id": "flow-dot-2",
+              "kind": "circle",
+              "x": 721,
+              "y": 525,
+              "r": 13,
+              "fill": "accent"
+            },
+            {
+              "id": "flow-label-2",
+              "kind": "text",
+              "x": 721,
+              "y": 572,
+              "text": "GO LIVE",
+              "fontSize": 15,
+              "fill": "accent",
+              "align": "middle",
+              "weight": 700
+            },
+            {
+              "id": "flow-dot-3",
+              "kind": "circle",
+              "x": 1024,
+              "y": 525,
+              "r": 7,
+              "fill": "border"
+            },
+            {
+              "id": "flow-label-3",
+              "kind": "text",
+              "x": 1024,
+              "y": 572,
+              "text": "PRESENT",
+              "fontSize": 15,
+              "fill": "muted",
+              "align": "middle",
+              "weight": 700
+            }
+          ]
+        },
+        {
+          "id": "p03-complete",
+          "duration": 1.35,
+          "nodes": [
+            {
+              "id": "background",
+              "kind": "rect",
+              "x": 0,
+              "y": 0,
+              "w": 1200,
+              "h": 675,
+              "fill": "background"
+            },
+            {
+              "id": "section",
+              "kind": "text",
+              "x": 64,
+              "y": 55,
+              "text": "CONTRACT",
+              "fontSize": 13,
+              "fill": "muted",
+              "weight": 700,
+              "spacing": 1.6
+            },
+            {
+              "id": "footer-line",
+              "kind": "line",
+              "x": 64,
+              "y": 618,
+              "x2": 1136,
+              "y2": 618,
+              "stroke": "line",
+              "strokeWidth": 2
+            },
+            {
+              "id": "footer",
+              "kind": "text",
+              "x": 64,
+              "y": 647,
+              "text": "HIHI PRESENTER  /  WORKFLOW DEMONSTRATION",
+              "fontSize": 12,
+              "fill": "muted"
+            },
+            {
+              "id": "page-number",
+              "kind": "text",
+              "x": 1136,
+              "y": 647,
+              "text": "03 / 10",
+              "fontSize": 12,
+              "fill": "muted",
+              "align": "end"
+            },
+            {
+              "id": "heading-3-0",
+              "kind": "text",
+              "x": 64,
+              "y": 166,
+              "text": "An explicit contract",
+              "fontSize": 60,
+              "fill": "text",
+              "fontFamily": "Georgia, serif",
+              "t0": 0.14,
+              "t1": 0.62,
+              "enter": "rise"
+            },
+            {
+              "id": "heading-3-1",
+              "kind": "text",
+              "x": 64,
+              "y": 235,
+              "text": "connects the two.",
+              "fontSize": 60,
+              "fill": "text",
+              "fontFamily": "Georgia, serif",
+              "t0": 0.19,
+              "t1": 0.7,
+              "enter": "rise"
+            },
+            {
+              "id": "sub-3",
+              "kind": "text",
+              "x": 66,
+              "y": 355,
+              "text": "Declare scenes, identities, reading stops, and assets.",
+              "fontSize": 26,
+              "fill": "text",
+              "t0": 0.45,
+              "t1": 0.85,
+              "enter": "rise"
+            },
+            {
+              "id": "body-3",
+              "kind": "text",
+              "x": 66,
+              "y": 401,
+              "text": "The app validates compatibility before anything goes live.",
+              "fontSize": 20,
+              "fill": "muted",
+              "t0": 0.52,
+              "t1": 0.94,
+              "enter": "rise"
+            },
+            {
+              "id": "anchor",
+              "kind": "group",
+              "x": 852,
+              "y": 205,
+              "rotate": 10,
+              "scaleX": 1,
+              "scaleY": 1,
+              "curve": [
+                80,
+                -90,
+                -80,
+                60
+              ],
+              "t0": 0.02,
+              "t1": 0.9
+            },
+            {
+              "id": "frame",
+              "kind": "rect",
+              "x": 0,
+              "y": 0,
+              "w": 255,
+              "h": 170,
+              "fill": "surface",
+              "parent": "anchor",
+              "stroke": "border",
+              "strokeWidth": 2,
+              "r": 12
+            },
+            {
+              "id": "inset",
+              "kind": "rect",
+              "x": 17,
+              "y": 17,
+              "w": 221,
+              "h": 125,
+              "fill": "background",
+              "parent": "anchor",
+              "r": 5
+            },
+            {
+              "id": "dot",
+              "kind": "circle",
+              "x": 182,
+              "y": 78,
+              "r": 19,
+              "fill": "accent",
+              "parent": "anchor",
+              "curve": [
+                25,
+                -50,
+                -25,
+                50
+              ]
+            },
+            {
+              "id": "trace",
+              "kind": "line",
+              "x": 40,
+              "y": 121,
+              "x2": 210,
+              "y2": 121,
+              "stroke": "line",
+              "strokeWidth": 2,
+              "parent": "anchor"
+            },
+            {
+              "id": "anchor-caption",
+              "kind": "text",
+              "x": 128,
+              "y": 157,
+              "text": "YOUR STORY",
+              "fontSize": 10,
+              "fill": "muted",
+              "parent": "anchor",
+              "align": "middle",
+              "weight": 700,
+              "spacing": 2
+            },
+            {
+              "id": "workflow",
+              "kind": "line",
+              "x": 90,
+              "y": 525,
+              "x2": 1110,
+              "y2": 525,
+              "stroke": "line",
+              "strokeWidth": 2
+            },
+            {
+              "id": "flow-dot-0",
+              "kind": "circle",
+              "x": 115,
+              "y": 525,
+              "r": 7,
+              "fill": "border"
+            },
+            {
+              "id": "flow-label-0",
+              "kind": "text",
+              "x": 115,
+              "y": 572,
+              "text": "IMPORT",
+              "fontSize": 15,
+              "fill": "muted",
+              "align": "middle",
+              "weight": 700
+            },
+            {
+              "id": "flow-dot-1",
+              "kind": "circle",
+              "x": 418,
+              "y": 525,
+              "r": 7,
+              "fill": "border"
+            },
+            {
+              "id": "flow-label-1",
+              "kind": "text",
+              "x": 418,
+              "y": 572,
+              "text": "INSPECT",
+              "fontSize": 15,
+              "fill": "muted",
+              "align": "middle",
+              "weight": 700
+            },
+            {
+              "id": "flow-dot-2",
+              "kind": "circle",
+              "x": 721,
+              "y": 525,
+              "r": 13,
+              "fill": "accent"
+            },
+            {
+              "id": "flow-label-2",
+              "kind": "text",
+              "x": 721,
+              "y": 572,
+              "text": "GO LIVE",
+              "fontSize": 15,
+              "fill": "accent",
+              "align": "middle",
+              "weight": 700
+            },
+            {
+              "id": "flow-dot-3",
+              "kind": "circle",
+              "x": 1024,
+              "y": 525,
+              "r": 7,
+              "fill": "border"
+            },
+            {
+              "id": "flow-label-3",
+              "kind": "text",
+              "x": 1024,
+              "y": 572,
+              "text": "PRESENT",
+              "fontSize": 15,
+              "fill": "muted",
+              "align": "middle",
+              "weight": 700
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "p04",
+      "title": "Browse privately. Present deliberately.",
+      "chapter": "Live workflow",
+      "summary": "Inspect any deck or slide without changing the audience. Go live is the deliberate handoff from preparation to output.",
+      "entryStep": "p04-complete",
+      "completeStep": "p04-complete",
+      "steps": [
+        {
+          "id": "p04-complete",
+          "duration": 1.35,
+          "nodes": [
+            {
+              "id": "background",
+              "kind": "rect",
+              "x": 0,
+              "y": 0,
+              "w": 1200,
+              "h": 675,
+              "fill": "background"
+            },
+            {
+              "id": "section",
+              "kind": "text",
+              "x": 64,
+              "y": 55,
+              "text": "PRESENTATION",
+              "fontSize": 13,
+              "fill": "muted",
+              "weight": 700,
+              "spacing": 1.6
+            },
+            {
+              "id": "footer-line",
+              "kind": "line",
+              "x": 64,
+              "y": 618,
+              "x2": 1136,
+              "y2": 618,
+              "stroke": "line",
+              "strokeWidth": 2
+            },
+            {
+              "id": "footer",
+              "kind": "text",
+              "x": 64,
+              "y": 647,
+              "text": "HIHI PRESENTER  /  WORKFLOW DEMONSTRATION",
+              "fontSize": 12,
+              "fill": "muted"
+            },
+            {
+              "id": "page-number",
+              "kind": "text",
+              "x": 1136,
+              "y": 647,
+              "text": "04 / 10",
+              "fontSize": 12,
+              "fill": "muted",
+              "align": "end"
+            },
+            {
+              "id": "heading-4-0",
+              "kind": "text",
+              "x": 64,
+              "y": 166,
+              "text": "Browse privately.",
+              "fontSize": 60,
+              "fill": "text",
+              "fontFamily": "Georgia, serif",
+              "t0": 0.14,
+              "t1": 0.62,
+              "enter": "rise"
+            },
+            {
+              "id": "heading-4-1",
+              "kind": "text",
+              "x": 64,
+              "y": 235,
+              "text": "Present deliberately.",
+              "fontSize": 60,
+              "fill": "text",
+              "fontFamily": "Georgia, serif",
+              "t0": 0.19,
+              "t1": 0.7,
+              "enter": "rise"
+            },
+            {
+              "id": "sub-4",
+              "kind": "text",
+              "x": 66,
+              "y": 355,
+              "text": "Inspect any deck or slide without changing the audience.",
+              "fontSize": 26,
+              "fill": "text",
+              "t0": 0.45,
+              "t1": 0.85,
+              "enter": "rise"
+            },
+            {
+              "id": "body-4",
+              "kind": "text",
+              "x": 66,
+              "y": 401,
+              "text": "Go live is the deliberate handoff from preparation to output.",
+              "fontSize": 20,
+              "fill": "muted",
+              "t0": 0.52,
+              "t1": 0.94,
+              "enter": "rise"
+            },
+            {
+              "id": "anchor",
+              "kind": "group",
+              "x": 826,
+              "y": 164,
+              "rotate": 0,
+              "scaleX": 1,
+              "scaleY": 1,
+              "curve": [
+                80,
+                -90,
+                -80,
+                60
+              ],
+              "t0": 0.02,
+              "t1": 0.9
+            },
+            {
+              "id": "frame",
+              "kind": "rect",
+              "x": 0,
+              "y": 0,
+              "w": 255,
+              "h": 170,
+              "fill": "surface",
+              "parent": "anchor",
+              "stroke": "border",
+              "strokeWidth": 2,
+              "r": 12
+            },
+            {
+              "id": "inset",
+              "kind": "rect",
+              "x": 17,
+              "y": 17,
+              "w": 221,
+              "h": 125,
+              "fill": "background",
+              "parent": "anchor",
+              "r": 5
+            },
+            {
+              "id": "dot",
+              "kind": "circle",
+              "x": 110,
+              "y": 78,
+              "r": 19,
+              "fill": "accent",
+              "parent": "anchor",
+              "curve": [
+                25,
+                -50,
+                -25,
+                50
+              ]
+            },
+            {
+              "id": "trace",
+              "kind": "line",
+              "x": 40,
+              "y": 121,
+              "x2": 210,
+              "y2": 121,
+              "stroke": "line",
+              "strokeWidth": 2,
+              "parent": "anchor"
+            },
+            {
+              "id": "anchor-caption",
+              "kind": "text",
+              "x": 128,
+              "y": 157,
+              "text": "YOUR STORY",
+              "fontSize": 10,
+              "fill": "muted",
+              "parent": "anchor",
+              "align": "middle",
+              "weight": 700,
+              "spacing": 2
+            },
+            {
+              "id": "workflow",
+              "kind": "line",
+              "x": 90,
+              "y": 525,
+              "x2": 1110,
+              "y2": 525,
+              "stroke": "line",
+              "strokeWidth": 2
+            },
+            {
+              "id": "flow-dot-0",
+              "kind": "circle",
+              "x": 115,
+              "y": 525,
+              "r": 7,
+              "fill": "border"
+            },
+            {
+              "id": "flow-label-0",
+              "kind": "text",
+              "x": 115,
+              "y": 572,
+              "text": "IMPORT",
+              "fontSize": 15,
+              "fill": "muted",
+              "align": "middle",
+              "weight": 700
+            },
+            {
+              "id": "flow-dot-1",
+              "kind": "circle",
+              "x": 418,
+              "y": 525,
+              "r": 7,
+              "fill": "border"
+            },
+            {
+              "id": "flow-label-1",
+              "kind": "text",
+              "x": 418,
+              "y": 572,
+              "text": "INSPECT",
+              "fontSize": 15,
+              "fill": "muted",
+              "align": "middle",
+              "weight": 700
+            },
+            {
+              "id": "flow-dot-2",
+              "kind": "circle",
+              "x": 721,
+              "y": 525,
+              "r": 7,
+              "fill": "border"
+            },
+            {
+              "id": "flow-label-2",
+              "kind": "text",
+              "x": 721,
+              "y": 572,
+              "text": "GO LIVE",
+              "fontSize": 15,
+              "fill": "muted",
+              "align": "middle",
+              "weight": 700
+            },
+            {
+              "id": "flow-dot-3",
+              "kind": "circle",
+              "x": 1024,
+              "y": 525,
+              "r": 13,
+              "fill": "accent"
+            },
+            {
+              "id": "flow-label-3",
+              "kind": "text",
+              "x": 1024,
+              "y": 572,
+              "text": "PRESENT",
+              "fontSize": 15,
+              "fill": "accent",
+              "align": "middle",
+              "weight": 700
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "p05",
+      "title": "One object carries the explanation.",
+      "chapter": "Live workflow",
+      "summary": "An anchor moves into the detail instead of vanishing. Persistent IDs and attached labels preserve the relationship.",
+      "entryStep": "p05-complete",
+      "completeStep": "p05-complete",
+      "steps": [
+        {
+          "id": "p05-complete",
+          "duration": 1.35,
+          "nodes": [
+            {
+              "id": "background",
+              "kind": "rect",
+              "x": 0,
+              "y": 0,
+              "w": 1200,
+              "h": 675,
+              "fill": "background"
+            },
+            {
+              "id": "section",
+              "kind": "text",
+              "x": 64,
+              "y": 55,
+              "text": "CONTINUITY",
+              "fontSize": 13,
+              "fill": "muted",
+              "weight": 700,
+              "spacing": 1.6
+            },
+            {
+              "id": "footer-line",
+              "kind": "line",
+              "x": 64,
+              "y": 618,
+              "x2": 1136,
+              "y2": 618,
+              "stroke": "line",
+              "strokeWidth": 2
+            },
+            {
+              "id": "footer",
+              "kind": "text",
+              "x": 64,
+              "y": 647,
+              "text": "HIHI PRESENTER  /  WORKFLOW DEMONSTRATION",
+              "fontSize": 12,
+              "fill": "muted"
+            },
+            {
+              "id": "page-number",
+              "kind": "text",
+              "x": 1136,
+              "y": 647,
+              "text": "05 / 10",
+              "fontSize": 12,
+              "fill": "muted",
+              "align": "end"
+            },
+            {
+              "id": "heading-5-0",
+              "kind": "text",
+              "x": 64,
+              "y": 166,
+              "text": "One object carries",
+              "fontSize": 60,
+              "fill": "text",
+              "fontFamily": "Georgia, serif",
+              "t0": 0.14,
+              "t1": 0.62,
+              "enter": "rise"
+            },
+            {
+              "id": "heading-5-1",
+              "kind": "text",
+              "x": 64,
+              "y": 235,
+              "text": "the explanation.",
+              "fontSize": 60,
+              "fill": "text",
+              "fontFamily": "Georgia, serif",
+              "t0": 0.19,
+              "t1": 0.7,
+              "enter": "rise"
+            },
+            {
+              "id": "sub-5",
+              "kind": "text",
+              "x": 66,
+              "y": 355,
+              "text": "An anchor moves into the detail instead of vanishing.",
+              "fontSize": 26,
+              "fill": "text",
+              "t0": 0.45,
+              "t1": 0.85,
+              "enter": "rise"
+            },
+            {
+              "id": "body-5",
+              "kind": "text",
+              "x": 66,
+              "y": 401,
+              "text": "Persistent IDs and attached labels preserve the relationship.",
+              "fontSize": 20,
+              "fill": "muted",
+              "t0": 0.52,
+              "t1": 0.94,
+              "enter": "rise"
+            },
+            {
+              "id": "anchor",
+              "kind": "group",
+              "x": 764,
+              "y": 120,
+              "rotate": -13,
+              "scaleX": 1,
+              "scaleY": 1,
+              "curve": [
+                80,
+                -90,
+                -80,
+                60
+              ],
+              "t0": 0.02,
+              "t1": 0.9
+            },
+            {
+              "id": "frame",
+              "kind": "rect",
+              "x": 0,
+              "y": 0,
+              "w": 255,
+              "h": 170,
+              "fill": "surface",
+              "parent": "anchor",
+              "stroke": "border",
+              "strokeWidth": 2,
+              "r": 12
+            },
+            {
+              "id": "inset",
+              "kind": "rect",
+              "x": 17,
+              "y": 17,
+              "w": 221,
+              "h": 125,
+              "fill": "background",
+              "parent": "anchor",
+              "r": 5
+            },
+            {
+              "id": "dot",
+              "kind": "circle",
+              "x": 186,
+              "y": 78,
+              "r": 19,
+              "fill": "accent",
+              "parent": "anchor",
+              "curve": [
+                25,
+                -50,
+                -25,
+                50
+              ]
+            },
+            {
+              "id": "trace",
+              "kind": "line",
+              "x": 40,
+              "y": 121,
+              "x2": 210,
+              "y2": 121,
+              "stroke": "line",
+              "strokeWidth": 2,
+              "parent": "anchor"
+            },
+            {
+              "id": "anchor-caption",
+              "kind": "text",
+              "x": 128,
+              "y": 157,
+              "text": "YOUR STORY",
+              "fontSize": 10,
+              "fill": "muted",
+              "parent": "anchor",
+              "align": "middle",
+              "weight": 700,
+              "spacing": 2
+            },
+            {
+              "id": "workflow",
+              "kind": "line",
+              "x": 90,
+              "y": 525,
+              "x2": 1110,
+              "y2": 525,
+              "stroke": "line",
+              "strokeWidth": 2
+            },
+            {
+              "id": "flow-dot-0",
+              "kind": "circle",
+              "x": 115,
+              "y": 525,
+              "r": 13,
+              "fill": "accent"
+            },
+            {
+              "id": "flow-label-0",
+              "kind": "text",
+              "x": 115,
+              "y": 572,
+              "text": "IMPORT",
+              "fontSize": 15,
+              "fill": "accent",
+              "align": "middle",
+              "weight": 700
+            },
+            {
+              "id": "flow-dot-1",
+              "kind": "circle",
+              "x": 418,
+              "y": 525,
+              "r": 7,
+              "fill": "border"
+            },
+            {
+              "id": "flow-label-1",
+              "kind": "text",
+              "x": 418,
+              "y": 572,
+              "text": "INSPECT",
+              "fontSize": 15,
+              "fill": "muted",
+              "align": "middle",
+              "weight": 700
+            },
+            {
+              "id": "flow-dot-2",
+              "kind": "circle",
+              "x": 721,
+              "y": 525,
+              "r": 7,
+              "fill": "border"
+            },
+            {
+              "id": "flow-label-2",
+              "kind": "text",
+              "x": 721,
+              "y": 572,
+              "text": "GO LIVE",
+              "fontSize": 15,
+              "fill": "muted",
+              "align": "middle",
+              "weight": 700
+            },
+            {
+              "id": "flow-dot-3",
+              "kind": "circle",
+              "x": 1024,
+              "y": 525,
+              "r": 7,
+              "fill": "border"
+            },
+            {
+              "id": "flow-label-3",
+              "kind": "text",
+              "x": 1024,
+              "y": 572,
+              "text": "PRESENT",
+              "fontSize": 15,
+              "fill": "muted",
+              "align": "middle",
+              "weight": 700
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "p06",
+      "title": "Controls belong to the presenter.",
+      "chapter": "Live workflow",
+      "summary": "Arrow keys navigate. Reveals stay distinct from pages. Pointer, highlights, and ink are overlays, not edits to your content.",
+      "entryStep": "p06-complete",
+      "completeStep": "p06-complete",
+      "steps": [
+        {
+          "id": "p06-complete",
+          "duration": 1.35,
+          "nodes": [
+            {
+              "id": "background",
+              "kind": "rect",
+              "x": 0,
+              "y": 0,
+              "w": 1200,
+              "h": 675,
+              "fill": "background"
+            },
+            {
+              "id": "section",
+              "kind": "text",
+              "x": 64,
+              "y": 55,
+              "text": "INTERACTION",
+              "fontSize": 13,
+              "fill": "muted",
+              "weight": 700,
+              "spacing": 1.6
+            },
+            {
+              "id": "footer-line",
+              "kind": "line",
+              "x": 64,
+              "y": 618,
+              "x2": 1136,
+              "y2": 618,
+              "stroke": "line",
+              "strokeWidth": 2
+            },
+            {
+              "id": "footer",
+              "kind": "text",
+              "x": 64,
+              "y": 647,
+              "text": "HIHI PRESENTER  /  WORKFLOW DEMONSTRATION",
+              "fontSize": 12,
+              "fill": "muted"
+            },
+            {
+              "id": "page-number",
+              "kind": "text",
+              "x": 1136,
+              "y": 647,
+              "text": "06 / 10",
+              "fontSize": 12,
+              "fill": "muted",
+              "align": "end"
+            },
+            {
+              "id": "heading-6-0",
+              "kind": "text",
+              "x": 64,
+              "y": 166,
+              "text": "Controls belong",
+              "fontSize": 60,
+              "fill": "text",
+              "fontFamily": "Georgia, serif",
+              "t0": 0.14,
+              "t1": 0.62,
+              "enter": "rise"
+            },
+            {
+              "id": "heading-6-1",
+              "kind": "text",
+              "x": 64,
+              "y": 235,
+              "text": "to the presenter.",
+              "fontSize": 60,
+              "fill": "text",
+              "fontFamily": "Georgia, serif",
+              "t0": 0.19,
+              "t1": 0.7,
+              "enter": "rise"
+            },
+            {
+              "id": "sub-6",
+              "kind": "text",
+              "x": 66,
+              "y": 355,
+              "text": "Arrow keys navigate. Reveals stay distinct from pages.",
+              "fontSize": 26,
+              "fill": "text",
+              "t0": 0.45,
+              "t1": 0.85,
+              "enter": "rise"
+            },
+            {
+              "id": "body-6",
+              "kind": "text",
+              "x": 66,
+              "y": 401,
+              "text": "Pointer, highlights, and ink are overlays, not edits to your content.",
+              "fontSize": 20,
+              "fill": "muted",
+              "t0": 0.52,
+              "t1": 0.94,
+              "enter": "rise"
+            },
+            {
+              "id": "anchor",
+              "kind": "group",
+              "x": 828,
+              "y": 158,
+              "rotate": 0,
+              "scaleX": 1,
+              "scaleY": 1,
+              "curve": [
+                80,
+                -90,
+                -80,
+                60
+              ],
+              "t0": 0.02,
+              "t1": 0.9
+            },
+            {
+              "id": "frame",
+              "kind": "rect",
+              "x": 0,
+              "y": 0,
+              "w": 255,
+              "h": 170,
+              "fill": "surface",
+              "parent": "anchor",
+              "stroke": "border",
+              "strokeWidth": 2,
+              "r": 12
+            },
+            {
+              "id": "inset",
+              "kind": "rect",
+              "x": 17,
+              "y": 17,
+              "w": 221,
+              "h": 125,
+              "fill": "background",
+              "parent": "anchor",
+              "r": 5
+            },
+            {
+              "id": "dot",
+              "kind": "circle",
+              "x": 65,
+              "y": 78,
+              "r": 19,
+              "fill": "accent",
+              "parent": "anchor",
+              "curve": [
+                25,
+                -50,
+                -25,
+                50
+              ]
+            },
+            {
+              "id": "trace",
+              "kind": "line",
+              "x": 40,
+              "y": 121,
+              "x2": 210,
+              "y2": 121,
+              "stroke": "line",
+              "strokeWidth": 2,
+              "parent": "anchor"
+            },
+            {
+              "id": "anchor-caption",
+              "kind": "text",
+              "x": 128,
+              "y": 157,
+              "text": "YOUR STORY",
+              "fontSize": 10,
+              "fill": "muted",
+              "parent": "anchor",
+              "align": "middle",
+              "weight": 700,
+              "spacing": 2
+            },
+            {
+              "id": "workflow",
+              "kind": "line",
+              "x": 90,
+              "y": 525,
+              "x2": 1110,
+              "y2": 525,
+              "stroke": "line",
+              "strokeWidth": 2
+            },
+            {
+              "id": "flow-dot-0",
+              "kind": "circle",
+              "x": 115,
+              "y": 525,
+              "r": 7,
+              "fill": "border"
+            },
+            {
+              "id": "flow-label-0",
+              "kind": "text",
+              "x": 115,
+              "y": 572,
+              "text": "IMPORT",
+              "fontSize": 15,
+              "fill": "muted",
+              "align": "middle",
+              "weight": 700
+            },
+            {
+              "id": "flow-dot-1",
+              "kind": "circle",
+              "x": 418,
+              "y": 525,
+              "r": 13,
+              "fill": "accent"
+            },
+            {
+              "id": "flow-label-1",
+              "kind": "text",
+              "x": 418,
+              "y": 572,
+              "text": "INSPECT",
+              "fontSize": 15,
+              "fill": "accent",
+              "align": "middle",
+              "weight": 700
+            },
+            {
+              "id": "flow-dot-2",
+              "kind": "circle",
+              "x": 721,
+              "y": 525,
+              "r": 7,
+              "fill": "border"
+            },
+            {
+              "id": "flow-label-2",
+              "kind": "text",
+              "x": 721,
+              "y": 572,
+              "text": "GO LIVE",
+              "fontSize": 15,
+              "fill": "muted",
+              "align": "middle",
+              "weight": 700
+            },
+            {
+              "id": "flow-dot-3",
+              "kind": "circle",
+              "x": 1024,
+              "y": 525,
+              "r": 7,
+              "fill": "border"
+            },
+            {
+              "id": "flow-label-3",
+              "kind": "text",
+              "x": 1024,
+              "y": 572,
+              "text": "PRESENT",
+              "fontSize": 15,
+              "fill": "muted",
+              "align": "middle",
+              "weight": 700
+            }
+          ]
+        }
+      ],
+      "interactions": {
+        "frame": {
+          "action": "highlight"
+        }
+      }
+    },
+    {
+      "id": "p07",
+      "title": "Your notes stay on your side.",
+      "chapter": "Delivery",
+      "summary": "Speaker notes are a separate, private file. Public decks, audience messages, and normal exports omit them.",
+      "entryStep": "p07-complete",
+      "completeStep": "p07-complete",
+      "steps": [
+        {
+          "id": "p07-complete",
+          "duration": 1.35,
+          "nodes": [
+            {
+              "id": "background",
+              "kind": "rect",
+              "x": 0,
+              "y": 0,
+              "w": 1200,
+              "h": 675,
+              "fill": "background"
+            },
+            {
+              "id": "section",
+              "kind": "text",
+              "x": 64,
+              "y": 55,
+              "text": "PRIVACY",
+              "fontSize": 13,
+              "fill": "muted",
+              "weight": 700,
+              "spacing": 1.6
+            },
+            {
+              "id": "footer-line",
+              "kind": "line",
+              "x": 64,
+              "y": 618,
+              "x2": 1136,
+              "y2": 618,
+              "stroke": "line",
+              "strokeWidth": 2
+            },
+            {
+              "id": "footer",
+              "kind": "text",
+              "x": 64,
+              "y": 647,
+              "text": "HIHI PRESENTER  /  WORKFLOW DEMONSTRATION",
+              "fontSize": 12,
+              "fill": "muted"
+            },
+            {
+              "id": "page-number",
+              "kind": "text",
+              "x": 1136,
+              "y": 647,
+              "text": "07 / 10",
+              "fontSize": 12,
+              "fill": "muted",
+              "align": "end"
+            },
+            {
+              "id": "heading-7-0",
+              "kind": "text",
+              "x": 64,
+              "y": 166,
+              "text": "Your notes stay",
+              "fontSize": 60,
+              "fill": "text",
+              "fontFamily": "Georgia, serif",
+              "t0": 0.14,
+              "t1": 0.62,
+              "enter": "rise"
+            },
+            {
+              "id": "heading-7-1",
+              "kind": "text",
+              "x": 64,
+              "y": 235,
+              "text": "on your side.",
+              "fontSize": 60,
+              "fill": "text",
+              "fontFamily": "Georgia, serif",
+              "t0": 0.19,
+              "t1": 0.7,
+              "enter": "rise"
+            },
+            {
+              "id": "sub-7",
+              "kind": "text",
+              "x": 66,
+              "y": 355,
+              "text": "Speaker notes are a separate, private file.",
+              "fontSize": 26,
+              "fill": "text",
+              "t0": 0.45,
+              "t1": 0.85,
+              "enter": "rise"
+            },
+            {
+              "id": "body-7",
+              "kind": "text",
+              "x": 66,
+              "y": 401,
+              "text": "Public decks, audience messages, and normal exports omit them.",
+              "fontSize": 20,
+              "fill": "muted",
+              "t0": 0.52,
+              "t1": 0.94,
+              "enter": "rise"
+            },
+            {
+              "id": "anchor",
+              "kind": "group",
+              "x": 800,
+              "y": 180,
+              "rotate": 0,
+              "scaleX": 1,
+              "scaleY": 1,
+              "curve": [
+                80,
+                -90,
+                -80,
+                60
+              ],
+              "t0": 0.02,
+              "t1": 0.9
+            },
+            {
+              "id": "frame",
+              "kind": "rect",
+              "x": 0,
+              "y": 0,
+              "w": 255,
+              "h": 170,
+              "fill": "surface",
+              "parent": "anchor",
+              "stroke": "border",
+              "strokeWidth": 2,
+              "r": 12
+            },
+            {
+              "id": "inset",
+              "kind": "rect",
+              "x": 17,
+              "y": 17,
+              "w": 221,
+              "h": 125,
+              "fill": "background",
+              "parent": "anchor",
+              "r": 5
+            },
+            {
+              "id": "dot",
+              "kind": "circle",
+              "x": 145,
+              "y": 78,
+              "r": 19,
+              "fill": "accent",
+              "parent": "anchor",
+              "curve": [
+                25,
+                -50,
+                -25,
+                50
+              ]
+            },
+            {
+              "id": "trace",
+              "kind": "line",
+              "x": 40,
+              "y": 121,
+              "x2": 210,
+              "y2": 121,
+              "stroke": "line",
+              "strokeWidth": 2,
+              "parent": "anchor"
+            },
+            {
+              "id": "anchor-caption",
+              "kind": "text",
+              "x": 128,
+              "y": 157,
+              "text": "YOUR STORY",
+              "fontSize": 10,
+              "fill": "muted",
+              "parent": "anchor",
+              "align": "middle",
+              "weight": 700,
+              "spacing": 2
+            },
+            {
+              "id": "workflow",
+              "kind": "line",
+              "x": 90,
+              "y": 525,
+              "x2": 1110,
+              "y2": 525,
+              "stroke": "line",
+              "strokeWidth": 2
+            },
+            {
+              "id": "flow-dot-0",
+              "kind": "circle",
+              "x": 115,
+              "y": 525,
+              "r": 7,
+              "fill": "border"
+            },
+            {
+              "id": "flow-label-0",
+              "kind": "text",
+              "x": 115,
+              "y": 572,
+              "text": "IMPORT",
+              "fontSize": 15,
+              "fill": "muted",
+              "align": "middle",
+              "weight": 700
+            },
+            {
+              "id": "flow-dot-1",
+              "kind": "circle",
+              "x": 418,
+              "y": 525,
+              "r": 7,
+              "fill": "border"
+            },
+            {
+              "id": "flow-label-1",
+              "kind": "text",
+              "x": 418,
+              "y": 572,
+              "text": "INSPECT",
+              "fontSize": 15,
+              "fill": "muted",
+              "align": "middle",
+              "weight": 700
+            },
+            {
+              "id": "flow-dot-2",
+              "kind": "circle",
+              "x": 721,
+              "y": 525,
+              "r": 13,
+              "fill": "accent"
+            },
+            {
+              "id": "flow-label-2",
+              "kind": "text",
+              "x": 721,
+              "y": 572,
+              "text": "GO LIVE",
+              "fontSize": 15,
+              "fill": "accent",
+              "align": "middle",
+              "weight": 700
+            },
+            {
+              "id": "flow-dot-3",
+              "kind": "circle",
+              "x": 1024,
+              "y": 525,
+              "r": 7,
+              "fill": "border"
+            },
+            {
+              "id": "flow-label-3",
+              "kind": "text",
+              "x": 1024,
+              "y": 572,
+              "text": "PRESENT",
+              "fontSize": 15,
+              "fill": "muted",
+              "align": "middle",
+              "weight": 700
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "p08",
+      "title": "One story. Two appearances.",
+      "chapter": "Delivery",
+      "summary": "Light and dark share structure, not identical colors. Motion preference and render quality remain independent.",
+      "entryStep": "p08-complete",
+      "completeStep": "p08-complete",
+      "steps": [
+        {
+          "id": "p08-complete",
+          "duration": 1.35,
+          "nodes": [
+            {
+              "id": "background",
+              "kind": "rect",
+              "x": 0,
+              "y": 0,
+              "w": 1200,
+              "h": 675,
+              "fill": "background"
+            },
+            {
+              "id": "section",
+              "kind": "text",
+              "x": 64,
+              "y": 55,
+              "text": "APPEARANCE",
+              "fontSize": 13,
+              "fill": "muted",
+              "weight": 700,
+              "spacing": 1.6
+            },
+            {
+              "id": "footer-line",
+              "kind": "line",
+              "x": 64,
+              "y": 618,
+              "x2": 1136,
+              "y2": 618,
+              "stroke": "line",
+              "strokeWidth": 2
+            },
+            {
+              "id": "footer",
+              "kind": "text",
+              "x": 64,
+              "y": 647,
+              "text": "HIHI PRESENTER  /  WORKFLOW DEMONSTRATION",
+              "fontSize": 12,
+              "fill": "muted"
+            },
+            {
+              "id": "page-number",
+              "kind": "text",
+              "x": 1136,
+              "y": 647,
+              "text": "08 / 10",
+              "fontSize": 12,
+              "fill": "muted",
+              "align": "end"
+            },
+            {
+              "id": "heading-8-0",
+              "kind": "text",
+              "x": 64,
+              "y": 166,
+              "text": "One story.",
+              "fontSize": 60,
+              "fill": "text",
+              "fontFamily": "Georgia, serif",
+              "t0": 0.14,
+              "t1": 0.62,
+              "enter": "rise"
+            },
+            {
+              "id": "heading-8-1",
+              "kind": "text",
+              "x": 64,
+              "y": 235,
+              "text": "Two appearances.",
+              "fontSize": 60,
+              "fill": "text",
+              "fontFamily": "Georgia, serif",
+              "t0": 0.19,
+              "t1": 0.7,
+              "enter": "rise"
+            },
+            {
+              "id": "sub-8",
+              "kind": "text",
+              "x": 66,
+              "y": 355,
+              "text": "Light and dark share structure, not identical colors.",
+              "fontSize": 26,
+              "fill": "text",
+              "t0": 0.45,
+              "t1": 0.85,
+              "enter": "rise"
+            },
+            {
+              "id": "body-8",
+              "kind": "text",
+              "x": 66,
+              "y": 401,
+              "text": "Motion preference and render quality remain independent.",
+              "fontSize": 20,
+              "fill": "muted",
+              "t0": 0.52,
+              "t1": 0.94,
+              "enter": "rise"
+            },
+            {
+              "id": "anchor",
+              "kind": "group",
+              "x": 826,
+              "y": 142,
+              "rotate": 7,
+              "scaleX": 1,
+              "scaleY": 1,
+              "curve": [
+                80,
+                -90,
+                -80,
+                60
+              ],
+              "t0": 0.02,
+              "t1": 0.9
+            },
+            {
+              "id": "frame",
+              "kind": "rect",
+              "x": 0,
+              "y": 0,
+              "w": 255,
+              "h": 170,
+              "fill": "surface",
+              "parent": "anchor",
+              "stroke": "border",
+              "strokeWidth": 2,
+              "r": 12
+            },
+            {
+              "id": "inset",
+              "kind": "rect",
+              "x": 17,
+              "y": 17,
+              "w": 221,
+              "h": 125,
+              "fill": "background",
+              "parent": "anchor",
+              "r": 5
+            },
+            {
+              "id": "dot",
+              "kind": "circle",
+              "x": 190,
+              "y": 78,
+              "r": 19,
+              "fill": "accent",
+              "parent": "anchor",
+              "curve": [
+                25,
+                -50,
+                -25,
+                50
+              ]
+            },
+            {
+              "id": "trace",
+              "kind": "line",
+              "x": 40,
+              "y": 121,
+              "x2": 210,
+              "y2": 121,
+              "stroke": "line",
+              "strokeWidth": 2,
+              "parent": "anchor"
+            },
+            {
+              "id": "anchor-caption",
+              "kind": "text",
+              "x": 128,
+              "y": 157,
+              "text": "YOUR STORY",
+              "fontSize": 10,
+              "fill": "muted",
+              "parent": "anchor",
+              "align": "middle",
+              "weight": 700,
+              "spacing": 2
+            },
+            {
+              "id": "workflow",
+              "kind": "line",
+              "x": 90,
+              "y": 525,
+              "x2": 1110,
+              "y2": 525,
+              "stroke": "line",
+              "strokeWidth": 2
+            },
+            {
+              "id": "flow-dot-0",
+              "kind": "circle",
+              "x": 115,
+              "y": 525,
+              "r": 7,
+              "fill": "border"
+            },
+            {
+              "id": "flow-label-0",
+              "kind": "text",
+              "x": 115,
+              "y": 572,
+              "text": "IMPORT",
+              "fontSize": 15,
+              "fill": "muted",
+              "align": "middle",
+              "weight": 700
+            },
+            {
+              "id": "flow-dot-1",
+              "kind": "circle",
+              "x": 418,
+              "y": 525,
+              "r": 7,
+              "fill": "border"
+            },
+            {
+              "id": "flow-label-1",
+              "kind": "text",
+              "x": 418,
+              "y": 572,
+              "text": "INSPECT",
+              "fontSize": 15,
+              "fill": "muted",
+              "align": "middle",
+              "weight": 700
+            },
+            {
+              "id": "flow-dot-2",
+              "kind": "circle",
+              "x": 721,
+              "y": 525,
+              "r": 7,
+              "fill": "border"
+            },
+            {
+              "id": "flow-label-2",
+              "kind": "text",
+              "x": 721,
+              "y": 572,
+              "text": "GO LIVE",
+              "fontSize": 15,
+              "fill": "muted",
+              "align": "middle",
+              "weight": 700
+            },
+            {
+              "id": "flow-dot-3",
+              "kind": "circle",
+              "x": 1024,
+              "y": 525,
+              "r": 13,
+              "fill": "accent"
+            },
+            {
+              "id": "flow-label-3",
+              "kind": "text",
+              "x": 1024,
+              "y": 572,
+              "text": "PRESENT",
+              "fontSize": 15,
+              "fill": "accent",
+              "align": "middle",
+              "weight": 700
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "p09",
+      "title": "Share complete reading states.",
+      "chapter": "Delivery",
+      "summary": "PowerPoint and PDF are deliberate static companions. The complete export mapping preserves page order and count.",
+      "entryStep": "p09-complete",
+      "completeStep": "p09-complete",
+      "steps": [
+        {
+          "id": "p09-complete",
+          "duration": 1.35,
+          "nodes": [
+            {
+              "id": "background",
+              "kind": "rect",
+              "x": 0,
+              "y": 0,
+              "w": 1200,
+              "h": 675,
+              "fill": "background"
+            },
+            {
+              "id": "section",
+              "kind": "text",
+              "x": 64,
+              "y": 55,
+              "text": "DELIVERY",
+              "fontSize": 13,
+              "fill": "muted",
+              "weight": 700,
+              "spacing": 1.6
+            },
+            {
+              "id": "footer-line",
+              "kind": "line",
+              "x": 64,
+              "y": 618,
+              "x2": 1136,
+              "y2": 618,
+              "stroke": "line",
+              "strokeWidth": 2
+            },
+            {
+              "id": "footer",
+              "kind": "text",
+              "x": 64,
+              "y": 647,
+              "text": "HIHI PRESENTER  /  WORKFLOW DEMONSTRATION",
+              "fontSize": 12,
+              "fill": "muted"
+            },
+            {
+              "id": "page-number",
+              "kind": "text",
+              "x": 1136,
+              "y": 647,
+              "text": "09 / 10",
+              "fontSize": 12,
+              "fill": "muted",
+              "align": "end"
+            },
+            {
+              "id": "heading-9-0",
+              "kind": "text",
+              "x": 64,
+              "y": 166,
+              "text": "Share complete",
+              "fontSize": 60,
+              "fill": "text",
+              "fontFamily": "Georgia, serif",
+              "t0": 0.14,
+              "t1": 0.62,
+              "enter": "rise"
+            },
+            {
+              "id": "heading-9-1",
+              "kind": "text",
+              "x": 64,
+              "y": 235,
+              "text": "reading states.",
+              "fontSize": 60,
+              "fill": "text",
+              "fontFamily": "Georgia, serif",
+              "t0": 0.19,
+              "t1": 0.7,
+              "enter": "rise"
+            },
+            {
+              "id": "sub-9",
+              "kind": "text",
+              "x": 66,
+              "y": 355,
+              "text": "PowerPoint and PDF are deliberate static companions.",
+              "fontSize": 26,
+              "fill": "text",
+              "t0": 0.45,
+              "t1": 0.85,
+              "enter": "rise"
+            },
+            {
+              "id": "body-9",
+              "kind": "text",
+              "x": 66,
+              "y": 401,
+              "text": "The complete export mapping preserves page order and count.",
+              "fontSize": 20,
+              "fill": "muted",
+              "t0": 0.52,
+              "t1": 0.94,
+              "enter": "rise"
+            },
+            {
+              "id": "anchor",
+              "kind": "group",
+              "x": 797,
+              "y": 178,
+              "rotate": 0,
+              "scaleX": 1,
+              "scaleY": 1,
+              "curve": [
+                80,
+                -90,
+                -80,
+                60
+              ],
+              "t0": 0.02,
+              "t1": 0.9
+            },
+            {
+              "id": "frame",
+              "kind": "rect",
+              "x": 0,
+              "y": 0,
+              "w": 255,
+              "h": 170,
+              "fill": "surface",
+              "parent": "anchor",
+              "stroke": "border",
+              "strokeWidth": 2,
+              "r": 12
+            },
+            {
+              "id": "inset",
+              "kind": "rect",
+              "x": 17,
+              "y": 17,
+              "w": 221,
+              "h": 125,
+              "fill": "background",
+              "parent": "anchor",
+              "r": 5
+            },
+            {
+              "id": "dot",
+              "kind": "circle",
+              "x": 80,
+              "y": 78,
+              "r": 19,
+              "fill": "accent",
+              "parent": "anchor",
+              "curve": [
+                25,
+                -50,
+                -25,
+                50
+              ]
+            },
+            {
+              "id": "trace",
+              "kind": "line",
+              "x": 40,
+              "y": 121,
+              "x2": 210,
+              "y2": 121,
+              "stroke": "line",
+              "strokeWidth": 2,
+              "parent": "anchor"
+            },
+            {
+              "id": "anchor-caption",
+              "kind": "text",
+              "x": 128,
+              "y": 157,
+              "text": "YOUR STORY",
+              "fontSize": 10,
+              "fill": "muted",
+              "parent": "anchor",
+              "align": "middle",
+              "weight": 700,
+              "spacing": 2
+            },
+            {
+              "id": "workflow",
+              "kind": "line",
+              "x": 90,
+              "y": 525,
+              "x2": 1110,
+              "y2": 525,
+              "stroke": "line",
+              "strokeWidth": 2
+            },
+            {
+              "id": "flow-dot-0",
+              "kind": "circle",
+              "x": 115,
+              "y": 525,
+              "r": 13,
+              "fill": "accent"
+            },
+            {
+              "id": "flow-label-0",
+              "kind": "text",
+              "x": 115,
+              "y": 572,
+              "text": "IMPORT",
+              "fontSize": 15,
+              "fill": "accent",
+              "align": "middle",
+              "weight": 700
+            },
+            {
+              "id": "flow-dot-1",
+              "kind": "circle",
+              "x": 418,
+              "y": 525,
+              "r": 7,
+              "fill": "border"
+            },
+            {
+              "id": "flow-label-1",
+              "kind": "text",
+              "x": 418,
+              "y": 572,
+              "text": "INSPECT",
+              "fontSize": 15,
+              "fill": "muted",
+              "align": "middle",
+              "weight": 700
+            },
+            {
+              "id": "flow-dot-2",
+              "kind": "circle",
+              "x": 721,
+              "y": 525,
+              "r": 7,
+              "fill": "border"
+            },
+            {
+              "id": "flow-label-2",
+              "kind": "text",
+              "x": 721,
+              "y": 572,
+              "text": "GO LIVE",
+              "fontSize": 15,
+              "fill": "muted",
+              "align": "middle",
+              "weight": 700
+            },
+            {
+              "id": "flow-dot-3",
+              "kind": "circle",
+              "x": 1024,
+              "y": 525,
+              "r": 7,
+              "fill": "border"
+            },
+            {
+              "id": "flow-label-3",
+              "kind": "text",
+              "x": 1024,
+              "y": 572,
+              "text": "PRESENT",
+              "fontSize": 15,
+              "fill": "muted",
+              "align": "middle",
+              "weight": 700
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "p10",
+      "title": "Bring the next story to the stage.",
+      "chapter": "Closing",
+      "summary": "Import a new deck. Keep the same presenter. No server is required for these same-computer windows.",
+      "entryStep": "p10-complete",
+      "completeStep": "p10-complete",
+      "steps": [
+        {
+          "id": "p10-complete",
+          "duration": 1.35,
+          "nodes": [
+            {
+              "id": "background",
+              "kind": "rect",
+              "x": 0,
+              "y": 0,
+              "w": 1200,
+              "h": 675,
+              "fill": "background"
+            },
+            {
+              "id": "section",
+              "kind": "text",
+              "x": 64,
+              "y": 55,
+              "text": "NEXT STORY",
+              "fontSize": 13,
+              "fill": "muted",
+              "weight": 700,
+              "spacing": 1.6
+            },
+            {
+              "id": "footer-line",
+              "kind": "line",
+              "x": 64,
+              "y": 618,
+              "x2": 1136,
+              "y2": 618,
+              "stroke": "line",
+              "strokeWidth": 2
+            },
+            {
+              "id": "footer",
+              "kind": "text",
+              "x": 64,
+              "y": 647,
+              "text": "HIHI PRESENTER  /  WORKFLOW DEMONSTRATION",
+              "fontSize": 12,
+              "fill": "muted"
+            },
+            {
+              "id": "page-number",
+              "kind": "text",
+              "x": 1136,
+              "y": 647,
+              "text": "10 / 10",
+              "fontSize": 12,
+              "fill": "muted",
+              "align": "end"
+            },
+            {
+              "id": "heading-10-0",
+              "kind": "text",
+              "x": 64,
+              "y": 166,
+              "text": "Bring the next",
+              "fontSize": 60,
+              "fill": "text",
+              "fontFamily": "Georgia, serif",
+              "t0": 0.14,
+              "t1": 0.62,
+              "enter": "rise"
+            },
+            {
+              "id": "heading-10-1",
+              "kind": "text",
+              "x": 64,
+              "y": 235,
+              "text": "story to the stage.",
+              "fontSize": 60,
+              "fill": "text",
+              "fontFamily": "Georgia, serif",
+              "t0": 0.19,
+              "t1": 0.7,
+              "enter": "rise"
+            },
+            {
+              "id": "sub-10",
+              "kind": "text",
+              "x": 66,
+              "y": 355,
+              "text": "Import a new deck. Keep the same presenter.",
+              "fontSize": 26,
+              "fill": "text",
+              "t0": 0.45,
+              "t1": 0.85,
+              "enter": "rise"
+            },
+            {
+              "id": "body-10",
+              "kind": "text",
+              "x": 66,
+              "y": 401,
+              "text": "No server is required for these same-computer windows.",
+              "fontSize": 20,
+              "fill": "muted",
+              "t0": 0.52,
+              "t1": 0.94,
+              "enter": "rise"
+            },
+            {
+              "id": "anchor",
+              "kind": "group",
+              "x": 842,
+              "y": 150,
+              "rotate": -7,
+              "scaleX": 1,
+              "scaleY": 1,
+              "curve": [
+                80,
+                -90,
+                -80,
+                60
+              ],
+              "t0": 0.02,
+              "t1": 0.9
+            },
+            {
+              "id": "frame",
+              "kind": "rect",
+              "x": 0,
+              "y": 0,
+              "w": 255,
+              "h": 170,
+              "fill": "surface",
+              "parent": "anchor",
+              "stroke": "border",
+              "strokeWidth": 2,
+              "r": 12
+            },
+            {
+              "id": "inset",
+              "kind": "rect",
+              "x": 17,
+              "y": 17,
+              "w": 221,
+              "h": 125,
+              "fill": "background",
+              "parent": "anchor",
+              "r": 5
+            },
+            {
+              "id": "dot",
+              "kind": "circle",
+              "x": 130,
+              "y": 78,
+              "r": 19,
+              "fill": "accent",
+              "parent": "anchor",
+              "curve": [
+                25,
+                -50,
+                -25,
+                50
+              ]
+            },
+            {
+              "id": "trace",
+              "kind": "line",
+              "x": 40,
+              "y": 121,
+              "x2": 210,
+              "y2": 121,
+              "stroke": "line",
+              "strokeWidth": 2,
+              "parent": "anchor"
+            },
+            {
+              "id": "anchor-caption",
+              "kind": "text",
+              "x": 128,
+              "y": 157,
+              "text": "YOUR STORY",
+              "fontSize": 10,
+              "fill": "muted",
+              "parent": "anchor",
+              "align": "middle",
+              "weight": 700,
+              "spacing": 2
+            },
+            {
+              "id": "workflow",
+              "kind": "line",
+              "x": 90,
+              "y": 525,
+              "x2": 1110,
+              "y2": 525,
+              "stroke": "line",
+              "strokeWidth": 2
+            },
+            {
+              "id": "flow-dot-0",
+              "kind": "circle",
+              "x": 115,
+              "y": 525,
+              "r": 7,
+              "fill": "border"
+            },
+            {
+              "id": "flow-label-0",
+              "kind": "text",
+              "x": 115,
+              "y": 572,
+              "text": "IMPORT",
+              "fontSize": 15,
+              "fill": "muted",
+              "align": "middle",
+              "weight": 700
+            },
+            {
+              "id": "flow-dot-1",
+              "kind": "circle",
+              "x": 418,
+              "y": 525,
+              "r": 13,
+              "fill": "accent"
+            },
+            {
+              "id": "flow-label-1",
+              "kind": "text",
+              "x": 418,
+              "y": 572,
+              "text": "INSPECT",
+              "fontSize": 15,
+              "fill": "accent",
+              "align": "middle",
+              "weight": 700
+            },
+            {
+              "id": "flow-dot-2",
+              "kind": "circle",
+              "x": 721,
+              "y": 525,
+              "r": 7,
+              "fill": "border"
+            },
+            {
+              "id": "flow-label-2",
+              "kind": "text",
+              "x": 721,
+              "y": 572,
+              "text": "GO LIVE",
+              "fontSize": 15,
+              "fill": "muted",
+              "align": "middle",
+              "weight": 700
+            },
+            {
+              "id": "flow-dot-3",
+              "kind": "circle",
+              "x": 1024,
+              "y": 525,
+              "r": 7,
+              "fill": "border"
+            },
+            {
+              "id": "flow-label-3",
+              "kind": "text",
+              "x": 1024,
+              "y": 572,
+              "text": "PRESENT",
+              "fontSize": 15,
+              "fill": "muted",
+              "align": "middle",
+              "weight": 700
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "exports": [
+    {
+      "theme": "light",
+      "format": "pptx",
+      "asset": "light-pptx",
+      "pageIds": [
+        "p01",
+        "p02",
+        "p03",
+        "p04",
+        "p05",
+        "p06",
+        "p07",
+        "p08",
+        "p09",
+        "p10"
+      ],
+      "stateIds": [
+        "p01-complete",
+        "p02-complete",
+        "p03-complete",
+        "p04-complete",
+        "p05-complete",
+        "p06-complete",
+        "p07-complete",
+        "p08-complete",
+        "p09-complete",
+        "p10-complete"
+      ]
+    },
+    {
+      "theme": "light",
+      "format": "pdf",
+      "asset": "light-pdf",
+      "pageIds": [
+        "p01",
+        "p02",
+        "p03",
+        "p04",
+        "p05",
+        "p06",
+        "p07",
+        "p08",
+        "p09",
+        "p10"
+      ],
+      "stateIds": [
+        "p01-complete",
+        "p02-complete",
+        "p03-complete",
+        "p04-complete",
+        "p05-complete",
+        "p06-complete",
+        "p07-complete",
+        "p08-complete",
+        "p09-complete",
+        "p10-complete"
+      ]
+    },
+    {
+      "theme": "dark",
+      "format": "pptx",
+      "asset": "dark-pptx",
+      "pageIds": [
+        "p01",
+        "p02",
+        "p03",
+        "p04",
+        "p05",
+        "p06",
+        "p07",
+        "p08",
+        "p09",
+        "p10"
+      ],
+      "stateIds": [
+        "p01-complete",
+        "p02-complete",
+        "p03-complete",
+        "p04-complete",
+        "p05-complete",
+        "p06-complete",
+        "p07-complete",
+        "p08-complete",
+        "p09-complete",
+        "p10-complete"
+      ]
+    },
+    {
+      "theme": "dark",
+      "format": "pdf",
+      "asset": "dark-pdf",
+      "pageIds": [
+        "p01",
+        "p02",
+        "p03",
+        "p04",
+        "p05",
+        "p06",
+        "p07",
+        "p08",
+        "p09",
+        "p10"
+      ],
+      "stateIds": [
+        "p01-complete",
+        "p02-complete",
+        "p03-complete",
+        "p04-complete",
+        "p05-complete",
+        "p06-complete",
+        "p07-complete",
+        "p08-complete",
+        "p09-complete",
+        "p10-complete"
+      ]
+    }
+  ]
+}

@@ -1,0 +1,173 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>A quiet afternoon — hihi-theme pixel specimen</title>
+  <link rel="stylesheet" href="specimen-palettes.css">
+  <link rel="stylesheet" href="hihi-pixel.css">
+  <style>body { margin: 0; }</style>
+</head>
+<body class="px-ui" data-px-motion="off">
+  <div class="px-shell">
+    <header class="px-masthead">
+      <div class="px-brand">
+        <svg viewBox="0 0 28 32" aria-hidden="true"><path d="M12 14h4v18h-4zM2 4h8v4h6v10H8v-4H2zM22 0h6v10h-6v6h-6V6h6z"/></svg>
+        <span>Small hours</span>
+      </div>
+      <div class="px-tools">
+        <label class="px-meta" for="theme">Paper</label>
+        <select class="px-select" id="theme"><option value="moss">Moss</option><option value="clay">Clay</option></select>
+        <button type="button" class="px-button" id="motion" aria-pressed="false">Animate scenery</button>
+      </div>
+    </header>
+    <main>
+      <div class="px-intro">
+        <div class="px-meta">FIELD NOTES · VOL. 01</div>
+        <h1>A quiet afternoon</h1>
+        <p class="px-muted">Somewhere to read, wander, and notice the little things.</p>
+      </div>
+      <div class="px-layout">
+        <div>
+          <figure class="px-scene-frame">
+            <canvas class="px-art" id="scene" width="192" height="86" role="img" aria-label="A small reading room with a warm window overlooking green hills.">A reading room overlooking green hills.</canvas>
+            <figcaption class="px-caption"><em id="caption">A chair by the window.</em><span class="px-meta">15:40 · AFTERNOON</span></figcaption>
+          </figure>
+          <section class="px-section" aria-labelledby="places-title">
+            <h2 id="places-title">Choose a corner</h2>
+            <div class="px-cards">
+              <button type="button" class="px-card" data-place="room" aria-pressed="true">
+                <canvas class="px-art" id="room-preview" width="192" height="86" aria-hidden="true"></canvas>
+                <strong>The reading room</strong><span>One chapter, no hurry.</span>
+              </button>
+              <button type="button" class="px-card" data-place="garden" aria-pressed="false">
+                <canvas class="px-art" id="garden-preview" width="192" height="86" aria-hidden="true"></canvas>
+                <strong>The garden path</strong><span>A little further from the noise.</span>
+              </button>
+            </div>
+          </section>
+          <div class="px-swatches" aria-label="Colour roles">
+            <span class="px-swatch"><i style="--swatch:var(--px-paper)" aria-hidden="true"></i>paper</span>
+            <span class="px-swatch"><i style="--swatch:var(--px-primary)" aria-hidden="true"></i>action</span>
+            <span class="px-swatch"><i style="--swatch:var(--px-ochre)" aria-hidden="true"></i>warmth</span>
+            <span class="px-swatch"><i style="--swatch:var(--px-blue)" aria-hidden="true"></i>distance</span>
+          </div>
+        </div>
+        <aside class="px-panel px-panel--taped" aria-labelledby="journal-title">
+          <div class="px-meta">TODAY'S PAGE</div>
+          <h2 id="journal-title">Things worth keeping</h2>
+          <div class="px-section-head"><span>Moments noticed</span><span class="px-meta" id="count">2 / 10</span></div>
+          <div class="px-meter" id="meter" role="progressbar" aria-label="Moments noticed" aria-valuemin="0" aria-valuemax="10" aria-valuenow="2"></div>
+          <ol class="px-timeline" id="notes">
+            <li><time>15:20</time>Sunlight found the edge of the table.</li>
+            <li><time>15:32</time>A page left open, just for a moment.</li>
+          </ol>
+          <div class="px-actions"><button type="button" class="px-button px-button--primary" id="add-note">Keep a moment</button></div>
+          <p class="px-status" id="status" role="status">There is room for a few more small things.</p>
+        </aside>
+      </div>
+    </main>
+  </div>
+  <script>
+    (() => {
+      const root = document.body;
+      const byId = id => document.getElementById(id);
+      const preference = matchMedia('(prefers-reduced-motion: reduce)');
+      let place = 'room', count = 2, phase = 0, timer = 0;
+      let explicitMotion = null;
+      const isMoving = () => explicitMotion ?? !preference.matches;
+      const descriptions = {
+        room: ['A chair by the window.', 'A small reading room with a warm window overlooking green hills.'],
+        garden: ['The long way home.', 'A garden path beside a stream, with flowers and distant hills.']
+      };
+      function paint(canvas, setting, tick = 0) {
+        const c = canvas.getContext('2d');
+        if (!c) return;
+        c.imageSmoothingEnabled = false;
+        const rect = (x, y, w, h, colour) => { c.fillStyle = colour; c.fillRect(Math.round(x), Math.round(y), w, h); };
+        rect(0, 0, 192, 86, '#c6d9cf');
+        rect(0, 31, 192, 55, '#92a68a');
+        for (let x = 0; x < 192; x += 8) rect(x, 25 + Math.round(Math.sin(x / 24) * 7), 8, 30, '#788f76');
+        rect(0, 54, 192, 32, '#52725b');
+        rect(132, 10, 21, 3, '#f3ead2'); rect(142, 7, 17, 3, '#f3ead2');
+        if (setting === 'room') {
+          rect(0, 0, 86, 86, '#696444'); rect(86, 0, 106, 8, '#696444'); rect(174, 0, 18, 86, '#696444');
+          rect(86, 8, 5, 49, '#b69760'); rect(169, 8, 5, 49, '#b69760');
+          rect(91, 47, 78, 5, '#b69760'); rect(128, 8, 4, 44, '#b69760');
+          rect(0, 60, 192, 26, '#9c8054');
+          for (let y = 64; y < 86; y += 7) rect(0, y, 192, 1, '#806a49');
+          rect(8, 10, 56, 45, '#424b36');
+          for (let row = 0; row < 3; row++) {
+            for (let i = 0; i < 9; i++) rect(12 + i * 5, 13 + row * 13 + i % 3, 3, 9 - i % 3, ['#bda66d', '#7e9b80', '#b47e5d'][i % 3]);
+            rect(8, 24 + row * 13, 56, 2, '#a08756');
+          }
+          rect(112, 52, 22, 20, '#586248'); rect(108, 65, 30, 7, '#b2965d');
+          rect(110, 72, 3, 10, '#414b37'); rect(132, 72, 3, 10, '#414b37');
+          rect(141, 62, 29, 4, '#614e38'); rect(145, 66, 3, 16, '#614e38');
+          rect(149, 57, 10, 5, '#f0d7a1'); rect(154, 57, 1, 5, '#b49b66');
+          rect(73, 23, 3, 38, '#453f2e'); rect(67, 21, 15, 5, '#e3c480');
+          rect(22, 68, 8, 12, '#b7815a'); rect(19, 61, 14, 9, '#45634b'); rect(23, 56, 6, 8, '#45634b');
+          rect(98 + tick % 4, 23 + tick % 7, 1, 1, '#f4dfa1');
+        } else {
+          rect(112, 54, 80, 20, '#6c9290');
+          for (let i = 0; i < 6; i++) rect(119 + i * 11 + tick % 3, 57 + i % 3 * 5, 5, 1, '#adc4ae');
+          for (let y = 55; y < 86; y++) rect(76 - (y - 55), y, 18 + (y - 55), 1, '#c8b17b');
+          rect(14, 15, 8, 58, '#5f5d3c'); rect(4, 13, 39, 17, '#3c624b'); rect(0, 3, 33, 22, '#3c624b');
+          rect(171, 32, 6, 48, '#5f5d3c'); rect(153, 15, 39, 24, '#476a4e');
+          for (let i = 0; i < 22; i++) {
+            const x = (i * 29 + 5) % 192, y = 68 + i % 4 * 4;
+            if (x > 49 && x < 103) continue;
+            rect(x, y, 2, 4, '#344e3c'); rect(x - 1, y, 4, 2, i % 2 ? '#d8c782' : '#c48c77');
+          }
+        }
+      }
+      function render() { paint(byId('scene'), place, phase); }
+      function animate() {
+        if (!isMoving() || document.hidden) return;
+        phase++; render();
+        timer = setTimeout(animate, 160);
+      }
+      function syncMotion() {
+        clearTimeout(timer);
+        root.dataset.pxMotion = isMoving() ? 'on' : 'off';
+        byId('motion').setAttribute('aria-pressed', String(isMoving()));
+        render();
+        if (isMoving() && !document.hidden) timer = setTimeout(animate, 160);
+      }
+      document.querySelectorAll('[data-place]').forEach(button => button.addEventListener('click', () => {
+        place = button.dataset.place;
+        document.querySelectorAll('[data-place]').forEach(item => item.setAttribute('aria-pressed', String(item === button)));
+        byId('caption').textContent = descriptions[place][0];
+        byId('scene').setAttribute('aria-label', descriptions[place][1]);
+        byId('status').textContent = place === 'room' ? 'A good place to leave a bookmark.' : 'You can hear the stream from here.';
+        render();
+      }));
+      function updateMeter() {
+        byId('count').textContent = count + ' / 10';
+        byId('meter').setAttribute('aria-valuenow', String(count));
+        byId('meter').replaceChildren(...Array.from({length: 10}, (_, i) => {
+          const segment = document.createElement('i');
+          segment.dataset.filled = String(i < count); segment.setAttribute('aria-hidden', 'true'); return segment;
+        }));
+      }
+      byId('add-note').addEventListener('click', () => {
+        if (count >= 10) return;
+        count++;
+        const entry = document.createElement('li'), time = document.createElement('time');
+        const now = new Date();
+        time.dateTime = now.toISOString(); time.textContent = now.toLocaleTimeString([], {hour: '2-digit', minute: '2-digit'});
+        entry.className = 'px-enter'; entry.append(time, document.createTextNode(place === 'room' ? 'The room was quiet enough to hear a page turn.' : 'A bright leaf was waiting beside the path.'));
+        byId('notes').append(entry); updateMeter();
+        byId('status').textContent = count === 10 ? 'A full page of small things.' : 'One more moment kept.';
+        byId('add-note').disabled = count >= 10;
+      });
+      byId('motion').addEventListener('click', () => { explicitMotion = !isMoving(); syncMotion(); });
+      byId('theme').addEventListener('change', event => { root.dataset.pxTheme = event.target.value; });
+      preference.addEventListener('change', syncMotion);
+      document.addEventListener('visibilitychange', syncMotion);
+      paint(byId('room-preview'), 'room'); paint(byId('garden-preview'), 'garden');
+      updateMeter(); syncMotion();
+    })();
+  </script>
+</body>
+</html>

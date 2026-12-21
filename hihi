@@ -1,0 +1,1776 @@
+#!/usr/bin/env bash
+# ---
+# name: hihi
+# description: Disposable Docker sandbox launcher for CLI agents behind Surfshark WireGuard.
+# version: 1.18.2
+# updated: 2026.12.21
+# ---
+set -euo pipefail
+umask 077
+
+CFG_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/hihi"
+SHARE_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/hihi"
+STATE_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/hihi"
+INSTALL_DIR="$SHARE_DIR"
+BIN="$HOME/.local/bin/hihi"
+[ "$CFG_DIR" != "$INSTALL_DIR" ] && [ "$STATE_DIR" != "$INSTALL_DIR" ] || { printf 'Separate XDG config, data and state directories required.\n' >&2; exit 1; }
+if [ "${HIHI_SAFE:-0}" = 1 ]; then SHARE_DIR="$INSTALL_DIR/safe"; fi
+PROJ_DIR="$PWD/.hihi"
+# Stable across updates, distinct for separate installs using the same Docker daemon.
+owner="$(id -u)-$(printf '%s' "$STATE_DIR" | cksum | awk '{print $1}')"
+export HIHI_OWNER="$owner"
+owner_label="hihi.owner=$owner"
+VPN_IMAGE="${HIHI_VPN_IMAGE:-hihi-gw:latest}"
+CLI_IMAGE="${HIHI_CLI_IMAGE:-}"
+BROWSER_IMAGE="${HIHI_BROWSER_IMAGE:-hihi-browser:latest}"
+WG_CONF="${HIHI_CONF:-}"
+AUTO_BUILD="${HIHI_AUTO_BUILD:-0}"
+USE_VPN="${HIHI_VPN:-1}"
+USE_BROWSER="${HIHI_BROWSER:-0}"
+BROWSER_PORT="${HIHI_BROWSER_PORT:-auto}"
+BROWSER_CLIPBOARD="${HIHI_BROWSER_CLIPBOARD:-0}"
+
+die() { printf '\033[1;31m[hihi]\033[0m %s\n\n' "$1" >&2; exit 1; }
+short_path() {
+    case "$1" in
+        "$HOME") printf '~\n' ;;
+        "$HOME"/*) printf '~/%s\n' "${1#"$HOME"/}" ;;
+        *) printf '%s\n' "$1" ;;
+    esac
+}
+expand_tilde() {
+    case "$1" in
+        "~") printf '%s\n' "$HOME" ;;
+        "~/"*) printf '%s/%s\n' "$HOME" "${1#\~/}" ;;
+        *) printf '%s\n' "$1" ;;
+    esac
+}
+init_hash_cmd() {
+    HASH_CMD=()
+    if command -v sha256sum >/dev/null 2>&1; then
+        HASH_CMD=(sha256sum)
+    elif command -v shasum >/dev/null 2>&1; then
+        HASH_CMD=(shasum -a 256)
+    else
+        die "sha256sum or shasum required"
+    fi
+}
+src="$0"; [[ "$src" == */* ]] || src=$(command -v "$src" 2>/dev/null || printf '%s' "$0")
+SCRIPT_DIR=$(cd "$(dirname "$src")" && pwd -P)
+if [ "$SCRIPT_DIR" = "$INSTALL_DIR/safe" ]; then
+    export HIHI_SAFE=1
+    SHARE_DIR="$SCRIPT_DIR"
+fi
+read_version_file() {
+    local f="$1" v=""
+    [ -r "$f" ] || return 1
+    IFS= read -r v < "$f" || true
+    v="${v%$'\r'}"
+    [ -n "$v" ] && printf '%s' "$v"
+}
+HIHI_VERSION=$(read_version_file "$SCRIPT_DIR/VERSION" || read_version_file "$SHARE_DIR/VERSION" || printf unknown)
+
+render_dockerfile() {
+    local src_df="$1" dst_df="$2" base_dir="$3" line spec rel arrow dest mode inc
+    : > "$dst_df"
+    while IFS= read -r line || [ -n "$line" ]; do
+        case "$line" in
+            "# @INCLUDE_SCRIPT "*)
+                spec="${line#\# @INCLUDE_SCRIPT }"
+                IFS=' ' read -r rel arrow dest mode <<EOF
+$spec
+EOF
+                [ "$arrow" = "->" ] && [ -n "$rel" ] && [ -n "$dest" ] && [ -n "$mode" ] || die "invalid @INCLUDE_SCRIPT in $src_df: $line"
+                case "$rel" in *..*) die "invalid @INCLUDE_SCRIPT path: $rel" ;; esac
+                inc="$base_dir/$rel"
+                [ -f "$inc" ] || die "missing @INCLUDE_SCRIPT target: $inc"
+                printf "RUN cat <<'HIHI_EOF' > %s\n" "$dest" >> "$dst_df"
+                cat "$inc" >> "$dst_df"
+                printf "\nHIHI_EOF\nRUN chmod %s %s\n" "$mode" "$dest" >> "$dst_df"
+                ;;
+            *)
+                printf '%s\n' "$line" >> "$dst_df"
+                ;;
+        esac
+    done < "$src_df"
+}
+
+# Keep staged files on the same filesystem as their destinations. Until commit,
+# each replaced entry and image tag has a matching undo record.
+stage="" undo=() tag_undo=() scratch="" config_tmp=""
+finish() {
+    local rc=$? i dest old ref id failed=0
+    trap - EXIT
+    set +e
+    for ((i=${#undo[@]}-1; i>=0; i--)); do
+        dest=${undo[i]} old="$stage/old.$i"
+        if [ -e "$old" ] || [ -f "$stage/new.$i" ]; then
+            if [ -e "$dest" ]; then mv "$dest" "$stage/rejected.$i" || { failed=1; continue; }; fi
+            if [ -e "$old" ]; then mv "$old" "$dest" || failed=1; fi
+        fi
+    done
+    for ((i=${#tag_undo[@]}-1; i>=0; i--)); do
+        ref=${tag_undo[i]%% *} id=${tag_undo[i]#* }
+        if [ -n "$id" ]; then docker tag "$id" "$ref" || failed=1
+        else docker image rm --no-prune "$ref" >/dev/null || failed=1; fi
+    done
+    [ -z "$scratch" ] || rm -rf "$scratch"
+    [ -z "$config_tmp" ] || rm -f "$config_tmp"
+    if [ -n "$stage" ]; then
+        if [ "$failed" = 1 ]; then printf 'Recovery incomplete. Inspect %s\n' "$stage" >&2
+        else rm -rf "$stage"; fi
+        rmdir "$INSTALL_DIR/.editing"
+    fi
+    exit "$rc"
+}
+trap finish EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM HUP
+
+check_install_paths() {
+    local f
+    [ ! -e "$INSTALL_DIR/hihi" ] || die "installation path contains a source checkout"
+    [ ! -L "$INSTALL_DIR" ] && [ ! -L "$BIN" ] || die "refusing linked installation path"
+    if [ -e "$BIN" ]; then
+        [ -f "$BIN" ] && grep -q '^# name: hihi$' "$BIN" || die "not a hihi launcher: $BIN"
+    fi
+    if [ -d "$INSTALL_DIR" ]; then
+        for f in "$CFG_DIR" "$STATE_DIR"; do
+            [ ! "$INSTALL_DIR" -ef "$f" ] || die "install path overlaps user data"
+        done
+    fi
+}
+
+begin_stage() {
+    check_install_paths
+    mkdir -p "$INSTALL_DIR" "$STATE_DIR"
+    mkdir "$INSTALL_DIR/.editing" 2>/dev/null || die "installation busy (check $INSTALL_DIR/.editing)"
+    stage=$(mktemp -d "$INSTALL_DIR/.stage.XXXXXXXX") || { rmdir "$INSTALL_DIR/.editing"; die "cannot stage installation"; }
+}
+
+replace_entry() {
+    local from="$1" to="$2" i=${#undo[@]}
+    [ ! -L "$to" ] || die "refusing to replace symlink: $to"
+    undo+=("$to")
+    if [ -e "$to" ]; then mv "$to" "$stage/old.$i"; else : > "$stage/new.$i"; fi
+    mv "$from" "$to"
+}
+
+validate_tree() {
+    local base="$1" f
+    for f in VERSION hihi config/{hihi,packages}.conf{,.template} container/{cli,vpn,browser}.Dockerfile \
+             agents/{AGENTS,ENVIRONMENT}.md agents/skills/hihi-browser/SKILL.md remote/{hub.mjs,cf-setup.mjs,qr.mjs,ui.html,remote.sh} schedule/schedule.sh; do
+        [ -s "$base/$f" ] || die "incomplete installation: $f"
+    done
+    [[ "$(read_version_file "$base/VERSION")" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "invalid VERSION"
+    for f in hihi remote/remote.sh schedule/schedule.sh; do
+        [ -x "$base/$f" ] && bash -n "$base/$f" || die "invalid launcher: $f"
+    done
+    for f in "$base/container/"*.Dockerfile; do
+        grep -q '^FROM ' "$f" && ! grep -q '^# @INCLUDE_SCRIPT' "$f" || die "invalid Dockerfile: $f"
+    done
+    if command -v node >/dev/null 2>&1; then
+        for f in "$base/remote/"*.mjs; do node --check "$f"; done
+    fi
+}
+
+prepare_install() {
+    local source="$SCRIPT_DIR" df
+    if [ ! -f "$source/container/vpn.Dockerfile" ] && [ -s "$STATE_DIR/source_dir" ]; then
+        source=$(<"$STATE_DIR/source_dir")
+    fi
+    [ -f "$source/container/vpn.Dockerfile" ] && [ "$source" != "$INSTALL_DIR" ] || die "repo source not found (run ./hihi update from the repo)"
+    begin_stage
+    SHARE_DIR="$stage/tree"
+    mkdir -p "$SHARE_DIR/container" "$SHARE_DIR/config" "$HOME/.local/bin" "$CFG_DIR"
+    chmod 700 "$CFG_DIR" "$STATE_DIR"
+    for df in cli vpn browser; do
+        render_dockerfile "$source/container/$df.Dockerfile" "$SHARE_DIR/container/$df.Dockerfile" "$source/container"
+    done
+    cp "$source/config/"*.conf "$source/template/"*.template "$SHARE_DIR/config/"
+    cp -R "$source/agents" "$source/remote" "$source/schedule" "$source/VERSION" "$source/hihi" "$SHARE_DIR/"
+    chmod 755 "$SHARE_DIR/hihi"
+    # Existing verified recovery snapshots can predate schedule progress.
+    [ -s "$SHARE_DIR/schedule/progress.ts" ] || die "incomplete installation: schedule/progress.ts"
+    validate_tree "$SHARE_DIR"
+    printf '%s\n' "$source" > "$stage/source_dir"
+    old_version=$(read_version_file "$INSTALL_DIR/VERSION" || printf none)
+    HIHI_VERSION=$(read_version_file "$SHARE_DIR/VERSION")
+}
+
+seed_config() {
+    local dir="$1" f
+    for f in hihi.conf packages.conf; do
+        [ ! -L "$dir/$f" ] || die "refusing linked config: $dir/$f"
+        if [ ! -e "$dir/$f" ]; then
+            (set -C; cat "$SHARE_DIR/config/$f.template" > "$dir/$f")
+        fi
+        [ -f "$dir/$f" ] && [ -r "$dir/$f" ] || die "cannot read $dir/$f"
+        chmod 600 "$dir/$f"
+    done
+}
+
+show_install_result() {
+    local action="Updated to" cli="Up to date" vpn="Up to date" browser="Up to date" remote="Stopped"
+    if [ "$old_version" = none ]; then action=Installed
+    elif [ "$old_version" = "$HIHI_VERSION" ]; then action=Synced; fi
+    printf '\033[1;32m[hihi]\033[0m %s v%s\n' "$action" "$HIHI_VERSION"
+    # Bootstrap only copies files. Install and update have per-build Docker receipts.
+    [ -n "$scratch" ] || return 0
+    if [ -s "$scratch/cli.Dockerfile.id" ]; then cli=Rebuilt; fi
+    if [ -s "$scratch/vpn.Dockerfile.id" ]; then vpn=Rebuilt; fi
+    if [ -s "$scratch/browser.Dockerfile.id" ]; then browser=Rebuilt; fi
+    if [ -s "$STATE_DIR/remote.pid" ] && HIHI_INTERNAL=1 HIHI_STATE_DIR="$STATE_DIR" "$SHARE_DIR/remote/remote.sh" _status --hub-only; then
+        remote="Running · restart to apply changes"
+    fi
+    printf '\n'
+    printf '  \033[1;34m%-10s\033[0m %s\n' CLI "$cli" VPN "$vpn" Browser "$browser" Remote "$remote"
+    printf '\n'
+}
+
+commit_install() {
+    local f prev
+    if [ ! -e "$CFG_DIR/settings/pi" ]; then
+        mkdir -p "$CFG_DIR/settings"
+        for prev in "$CFG_DIR/agents/pi" "$CFG_DIR/pi"; do
+            if [ -d "$prev" ]; then mv "$prev" "$CFG_DIR/settings/pi"; break; fi
+        done
+    fi
+    mkdir -p "$CFG_DIR/settings/pi"
+    chmod 700 "$CFG_DIR/settings" "$CFG_DIR/settings/pi"
+    seed_config "$CFG_DIR"
+    for f in container config agents remote schedule VERSION; do
+        replace_entry "$SHARE_DIR/$f" "$INSTALL_DIR/$f"
+    done
+    replace_entry "$stage/source_dir" "$STATE_DIR/source_dir"
+    replace_entry "$SHARE_DIR/hihi" "$BIN"
+    undo=() tag_undo=()
+    SHARE_DIR="$INSTALL_DIR"
+    show_install_result >&2
+    rm -rf "$stage"
+    stage=""
+    rmdir "$INSTALL_DIR/.editing"
+}
+
+bootstrap_install() {
+    if [ ! -f "$SHARE_DIR/container/vpn.Dockerfile" ] || [ ! -f "$SHARE_DIR/schedule/schedule.sh" ]; then
+        prepare_install
+        commit_install
+    fi
+}
+
+load_kv() {
+    local mode="$1" dst="" files=() f tag rest result
+    if [ "$mode" = env ]; then dst="$2"; shift 2; else shift; fi
+    for f in "$@"; do
+        [ ! -L "$f" ] || die "refusing linked config: $f"
+        [ -e "$f" ] || continue
+        [ -f "$f" ] && [ -r "$f" ] || die "cannot read $f"
+        if [ "$f" = "$CFG_DIR/hihi.conf" ]; then chmod 600 "$f"; fi
+        files+=("$f")
+    done
+    [ "${#files[@]}" -gt 0 ] || return 0
+    # Resolve a key once, last layer wins. Only the user can request host inheritance.
+    result=$(PROJECT_CFG="$PROJ_DIR/hihi.conf" awk -v m="$mode" '
+    function warn(msg) {
+        if (m=="cfg") print "[hihi] " FILENAME ":" FNR ": " msg > "/dev/stderr"
+    }
+    FNR == 1 { sec="[hihi]"; project=(FILENAME==ENVIRON["PROJECT_CFG"]) }
+    {
+        sub(/\r$/, ""); if ($0 ~ /^[[:space:]]*(#|$)/) next
+        if ($0 ~ /^[[:space:]]*\[.*\][[:space:]]*(#.*)?$/) {
+            sec=$0; sub(/^[[:space:]]+/,"",sec); sub(/[[:space:]]*(#.*)?$/,"",sec)
+            if (sec=="[Interface]" || sec=="[Peer]") {
+                if (project) warn("WireGuard is user-only, ignored")
+                else if (sec=="[Interface]") wg=FILENAME
+            } else if (sec!="[hihi]" && sec!="[env]") warn("unknown section, ignored")
+            next
+        }
+        if (sec!="[hihi]" && sec!="[env]") next
+        i=index($0,"="); if(!i) {warn("expected KEY = value"); next}
+        k=substr($0,1,i-1); v=substr($0,i+1)
+        gsub(/^[[:space:]]+|[[:space:]]+$/,"",k); gsub(/^[[:space:]]+|[[:space:]]+$/,"",v)
+        if (k !~ /^[A-Za-z_][A-Za-z0-9_]*$/) {warn("invalid key"); next}
+        if (v ~ /^".*"$/ || v ~ /^\047.*\047$/) v=substr(v,2,length(v)-2)
+        else sub(/(^|[[:space:]]+)#.*/,"",v)
+        if (sec=="[env]") {
+            if (k ~ /^(HIHI_|PI_CODING_AGENT_|HOME$|PATH$|BASH_ENV$|ENV$|LD_PRELOAD$|NODE_OPTIONS$)/) {warn("reserved variable " k); next}
+            if (project && v=="") {warn("host inheritance is user-only: " k); next}
+            env[k]=v
+        } else if (k !~ /^HIHI_(CONF|VPN_IMAGE|CLI_IMAGE|BROWSER_IMAGE|BROWSER|BROWSER_PORT|BROWSER_CLIPBOARD|AUTO_BUILD|VPN|VPN_MTU|HOST_PORTS|HOST_IP|CF_TOKEN|CF_URL|REMOTE_PORT|REMOTE_CF|REMOTE_LOCAL|REMOTE_LAN|REMOTE_AUTH)$/) {
+            warn("unknown setting " k)
+        } else if (project && k!="HIHI_AUTO_BUILD" && k!="HIHI_BROWSER") {
+            warn(k " is user-only, ignored")
+        } else cfg[k]=v
+    }
+    END {
+        if (m=="cfg") {
+            for(k in cfg) print k "\t" cfg[k]
+            if (wg!="") print "WG_FILE\t" wg
+        } else {
+            for(k in env) {
+                v=env[k]!="" ? env[k] : ENVIRON[k]
+                if (v ~ /[\r\n]/) {print "[hihi] multiline value not supported: " k > "/dev/stderr"; exit 1}
+                if (v!="") print k "=" v
+            }
+        }
+    }' "${files[@]}") || die "cannot load configuration"
+    if [ "$mode" = env ]; then
+        printf '%s\n' "$result" > "$dst"
+        return
+    fi
+    local wg_file=""
+    while IFS=$'\t' read -r tag rest; do
+        case "$tag" in
+            HIHI_CONF) [ -n "${HIHI_CONF:-}" ] || WG_CONF="$rest" ;;
+            HIHI_VPN_IMAGE) [ -n "${HIHI_VPN_IMAGE:-}" ] || VPN_IMAGE="$rest" ;;
+            HIHI_CLI_IMAGE) [ -n "${HIHI_CLI_IMAGE:-}" ] || CLI_IMAGE="$rest" ;;
+            HIHI_BROWSER_IMAGE) [ -n "${HIHI_BROWSER_IMAGE:-}" ] || BROWSER_IMAGE="$rest" ;;
+            HIHI_BROWSER) [ -n "${HIHI_BROWSER:-}" ] || USE_BROWSER="$rest" ;;
+            HIHI_BROWSER_PORT) [ -n "${HIHI_BROWSER_PORT:-}" ] || BROWSER_PORT="$rest" ;;
+            HIHI_BROWSER_CLIPBOARD) [ -n "${HIHI_BROWSER_CLIPBOARD:-}" ] || BROWSER_CLIPBOARD="$rest" ;;
+            HIHI_AUTO_BUILD) [ -n "${HIHI_AUTO_BUILD:-}" ] || AUTO_BUILD="$rest" ;;
+            HIHI_VPN) [ -n "${HIHI_VPN:-}" ] || USE_VPN="$rest" ;;
+            WG_FILE) wg_file="$rest" ;;
+            HIHI_*) [ -n "${!tag:-}" ] || export "$tag=$rest" ;;
+        esac
+    done <<< "$result"
+    WG_CONF=$(expand_tilde "${WG_CONF:-$wg_file}")
+    case "$AUTO_BUILD" in 0|1) ;; *) die "expected HIHI_AUTO_BUILD = 0 or 1" ;; esac
+    for tag in HIHI_REMOTE_CF HIHI_REMOTE_LOCAL HIHI_REMOTE_LAN; do
+        case "${!tag:-0}" in 0|1|on|off|ON|OFF|true|false|TRUE|FALSE|yes|no|YES|NO) ;; *) die "invalid $tag" ;; esac
+    done
+    case "${HIHI_REMOTE_AUTH:-auto}" in auto|none|passkey|totp) ;; *) die "invalid HIHI_REMOTE_AUTH" ;; esac
+    rest=${HIHI_REMOTE_PORT:-8765}
+    [[ "$rest" =~ ^[1-9][0-9]{0,4}$ ]] && [ "$rest" -le 65535 ] || die "invalid HIHI_REMOTE_PORT"
+    [[ "$BROWSER_PORT" =~ ^(auto|0|[1-9][0-9]{0,4})$ ]] && { [ "$BROWSER_PORT" = auto ] || [ "$BROWSER_PORT" -le 65535 ]; } || die "invalid HIHI_BROWSER_PORT"
+    case "$USE_BROWSER" in 0|off|OFF|false|FALSE|no|NO) USE_BROWSER=0 ;; 1|on|ON|true|TRUE|yes|YES) USE_BROWSER=1 ;; *) die "invalid HIHI_BROWSER '$USE_BROWSER'" ;; esac
+    case "$BROWSER_CLIPBOARD" in 0|off|OFF|false|FALSE|no|NO) BROWSER_CLIPBOARD=0 ;; 1|on|ON|true|TRUE|yes|YES) BROWSER_CLIPBOARD=1 ;; *) die "invalid HIHI_BROWSER_CLIPBOARD '$BROWSER_CLIPBOARD'" ;; esac
+    rest=${HIHI_VPN_MTU:-1380}
+    [[ "$rest" =~ ^[1-9][0-9]{2,3}$ ]] && [ "$rest" -ge 576 ] && [ "$rest" -le 9000 ] || die "invalid HIHI_VPN_MTU"
+    if [ "${HIHI_HOST_PORTS:-none}" != none ]; then
+        [[ "$HIHI_HOST_PORTS" =~ ^[0-9]+(,[0-9]+)*$ ]] || die "invalid HIHI_HOST_PORTS"
+        for rest in ${HIHI_HOST_PORTS//,/ }; do
+            [ "$rest" -ge 1 ] && [ "$rest" -le 65535 ] || die "host port out of range"
+        done
+    fi
+    [ -z "${HIHI_HOST_IP:-}" ] || valid_ip "$HIHI_HOST_IP" || die "invalid HIHI_HOST_IP"
+    [ -z "${HIHI_CF_URL:-}" ] || [[ "$HIHI_CF_URL" =~ ^https://[A-Za-z0-9.-]+/?$ ]] || die "expected HTTPS hostname for HIHI_CF_URL"
+    for rest in "$VPN_IMAGE" "${CLI_IMAGE:-default}" "$BROWSER_IMAGE"; do
+        [[ "$rest" =~ ^[A-Za-z0-9][A-Za-z0-9._:/@-]*$ ]] || die "invalid Docker image reference"
+    done
+}
+
+valid_ip() {
+    local octet
+    [[ "$1" =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}$ ]] || return 1
+    for octet in ${1//./ }; do [ "$((10#$octet))" -le 255 ] || return 1; done
+}
+
+merge_packages_conf() {
+    local out="$1" project="${2:-}" layer files=()
+    for layer in "$SHARE_DIR/config/packages.conf" "$CFG_DIR/packages.conf" "$project"; do
+        [ -n "$layer" ] || continue
+        [ ! -L "$layer" ] || die "refusing linked package list: $layer"
+        [ -e "$layer" ] || continue
+        [ -f "$layer" ] && [ -r "$layer" ] || die "cannot read $layer"
+        files+=("$layer")
+    done
+    # Deduplicate across layers, but never put project packages in the shared build.
+    : > "$out"
+    PKG_OUT="$out" PROJECT_PACKAGES="$project" USER_PACKAGES="$CFG_DIR/packages.conf" awk '
+        function report(level, msg) {
+            printf "\033[1;%dm[hihi]\033[0m %s:%d: %s\n\n", (level=="error" ? 31 : 33), FILENAME, FNR, msg > "/dev/stderr"
+            if (level=="error") exit 1
+        }
+        FNR==1 {
+            sec=""; project=(FILENAME==ENVIRON["PROJECT_PACKAGES"])
+            dest=ENVIRON["PKG_OUT"] (project ? ".project" : "")
+        }
+        {sub(/\r$/,"")}
+        /^[[:space:]]*(#|$)/ {next}
+        /^[[:space:]]*\[.*\][[:space:]]*(#.*)?$/ {
+            sec=$0; sub(/^[[:space:]]+/,"",sec); sub(/[[:space:]]*(#.*)?$/,"",sec)
+            if(sec=="[apk]")sec="[apt]"
+            if(sec !~ /^\[(run|apt|npm|pip)\]$/) {
+                report("warning", "unknown package section, ignored"); sec=""
+            }
+            next
+        }
+        sec!="" {
+            # Older project templates included an empty [run] section.
+            if(sec=="[run]") {
+                if (project)
+                    report("error", "[run] build commands are not allowed in projects.\n       Remove this command or, if trusted, move it to " ENVIRON["USER_PACKAGES"] ".")
+            } else {
+                sub(/[[:space:]]+#.*/,""); gsub(/^[[:space:]]+|[[:space:]]+$/,"")
+                if(/^-/ || /[[:space:]]/) report("error", "expected one package per line without options")
+                if(seen[sec,$0]++)next
+            }
+            if (sec != last[dest]) {print sec > dest; last[dest]=sec}
+            print > dest
+        }
+    ' "${files[@]}"
+}
+
+split_packages_conf() {
+    local src="$1" dst="$2"
+    : > "$dst/pkg.run"; : > "$dst/pkg.apt"; : > "$dst/pkg.npm"; : > "$dst/pkg.pip"
+    [ -s "$src" ] || return 0
+    (cd "$dst" && awk '
+        /^\[.*\]$/ {sec=substr($0,2,length($0)-2); next}
+        sec ~ /^(apt|npm|pip|run)$/ {print >> ("pkg." sec)}
+    ' "$src")
+}
+
+# Install and update always target the same shared images, regardless of cwd.
+prepare_shared() {
+    scratch="$stage/build"; mkdir "$scratch"
+    CLI_IMAGE=hihi-cli:latest
+    [ "$CLI_IMAGE" != "$VPN_IMAGE" ] || die "CLI and VPN images must differ"
+    AUTO_BUILD=1
+    merge_packages_conf "$scratch/packages"
+}
+
+image_id() { docker image inspect -f '{{.Id}}' "$1"; }
+
+ensure_image() {
+    local name="$1" df="$2" force="$3" no_cache="$4" extra="${5:-}" bust="${6:-}" base="${7:-}"
+    local cur info="" prev="" id="" who="" ctx bflags=() key
+    [ "${HIHI_SAFE:-0}" != 1 ] || return 0
+    [ -f "$df" ] || die "missing $df"
+    cur=$({ cat "$df" ${extra:+"$extra"} && printf '%s' "$base"; } | "${HASH_CMD[@]}" | awk '{print $1}')
+    if info=$(docker image inspect -f '{{.Id}}|{{index .Config.Labels "hihi.owner"}}|{{index .Config.Labels "hihi.hash"}}' "$name" 2>/dev/null); then
+        IFS='|' read -r id who prev <<< "$info"
+        [[ "$id" =~ ^sha256:[0-9a-f]{64}$ ]] || die "invalid image ID for $name"
+        if [ "$who" != "$owner" ]; then
+            # Only migrate older hihi-built images under the original reserved names.
+            case "$name" in
+                hihi-gw:latest|hihi-cli:latest|hihi-cli:pkg-*|hihi-browser:latest)
+                    [[ "$prev" =~ ^[a-f0-9]{64}$ && ( -z "$who" || "$who" = "<no value>" ) ]] || die "image not owned by this installation: $name" ;;
+                *) [ "$force" = 0 ] && [ "$AUTO_BUILD" = 0 ] && return 0
+                   die "refusing to replace external image: $name" ;;
+            esac
+        fi
+        if [ "$force" = 0 ]; then
+            [ "$cur" != "$prev" ] || return 0
+            if [ "$AUTO_BUILD" != 1 ] && [ -z "$base" ]; then
+                printf '\033[1;33m[hihi]\033[0m %s differs from shared inputs. Run hihi update to rebuild.\n\n' "$name" >&2
+                return 0
+            fi
+        fi
+    fi
+    [ "$no_cache" = 0 ] || bflags+=(--no-cache)
+    [ -z "$bust" ] || bflags+=(--build-arg "PKG_BUST=$bust")
+    key=${df##*/}
+    if [ -n "$base" ]; then
+        key="project.$key"
+        bflags+=(--build-arg HIHI_BASE=hihi-cli:latest)
+    fi
+    ctx="$scratch/$key.build"
+    mkdir "$ctx"
+    cp "$df" "$ctx/$key"
+    if [ -n "$extra" ]; then split_packages_conf "$extra" "$ctx"; fi
+    printf '[hihi] building %s...\n' "$name" >&2
+    docker build ${bflags[@]:+"${bflags[@]}"} --label "$owner_label" --label "hihi.hash=$cur" \
+        --label "hihi.image=$name" --iidfile "$scratch/$key.id" -f "$ctx/$key" "$ctx" >&2
+    local built
+    built=$(<"$scratch/$key.id")
+    [[ "$built" =~ ^sha256:[0-9a-f]{64}$ ]] || die "invalid image ID for $name"
+    if [ -n "$base" ]; then
+        [ "$(image_id hihi-cli:latest)" = "$base" ] || die "shared image changed during project build, please retry"
+    fi
+    printf '%s %s %s\n' "$name" "$built" "$id" >> "$scratch/tags"
+}
+
+publish_images() {
+    local ref built old current
+    [ -s "$scratch/tags" ] || return 0
+    while read -r ref built old; do
+        if ! current=$(image_id "$ref" 2>/dev/null); then
+            current=$(docker image ls --no-trunc -q "$ref") || die "cannot verify image: $ref"
+        fi
+        [ "$current" = "$old" ] || die "image changed during build: $ref"
+        docker tag "$built" "$ref"
+        tag_undo+=("$ref $old")
+    done < "$scratch/tags"
+    rm -f "$scratch/tags"
+    if [ -z "$stage" ]; then tag_undo=(); fi
+}
+
+# Remove orphaned session state directories whose containers no longer exist.
+prune_sessions() {
+    local all_cids path dir active gw old
+    all_cids=$(docker ps -aq --no-trunc) || return 1
+    for path in "$STATE_DIR"/agents-[0-9][0-9][0-9][0-9][0-9].*; do
+        [ -d "$path" ] || continue
+        dir=${path##*/}
+        [[ "$dir" =~ ^agents-[0-9]{5}\.[a-zA-Z0-9]+$ ]] || continue
+        if [ -s "$path/cli.cid" ]; then
+            active=$(<"$path/cli.cid")
+            [[ "$active" =~ ^[a-f0-9]{64}$ ]] || continue
+            case $'\n'"$all_cids"$'\n' in *$'\n'"$active"$'\n'*) continue ;; esac
+        else
+            # Leave directories without cli.cid alone while a session may still be starting up.
+            old=$(find "$path" -maxdepth 0 -mmin +5 2>/dev/null || true)
+            [ -n "$old" ] || continue
+        fi
+        if [ -s "$path/browser.cid" ]; then
+            active=$(<"$path/browser.cid")
+            [[ "$active" =~ ^[a-f0-9]{64}$ ]] || continue
+            case $'\n'"$all_cids"$'\n' in *$'\n'"$active"$'\n'*) continue ;; esac
+        fi
+        if [ -s "$path/gw.cid" ]; then
+            gw=$(<"$path/gw.cid")
+            [[ "$gw" =~ ^[a-f0-9]{64}$ ]] || continue
+            case $'\n'"$all_cids"$'\n' in *$'\n'"$gw"$'\n'*) continue ;; esac
+        fi
+        rm -rf "${STATE_DIR:?}/$dir"
+    done
+}
+
+# Only remove unreferenced owned images, never force. Recheck tag identity
+# immediately before removal and preserve unrelated aliases for the same ID.
+prune_resources() {
+    local scope="${1:-update}" images cid image ref used count=0 rows dir active gw state current
+    rows=$(docker ps -a --no-trunc --filter "label=$owner_label" --format '{{.ID}} {{.State}} {{.Label "hihi.session"}}') || return 1
+    while read -r cid state dir; do
+        [[ "$cid" =~ ^[a-f0-9]{64}$ && "$dir" =~ ^agents-[0-9]{5}\.[a-zA-Z0-9]+$ ]] || continue
+        case "$state" in exited|dead) docker rm "$cid" >/dev/null || continue ;; esac
+        # A completed CLI ID, absent from the same inventory, distinguishes an
+        # orphaned remote gateway from a pair still starting up.
+        if [ -s "$STATE_DIR/$dir/cli.cid" ]; then
+            active=$(<"$STATE_DIR/$dir/cli.cid")
+            [[ "$active" =~ ^[a-f0-9]{64}$ ]] || continue
+            if [ "$cid" = "$active" ]; then
+                case "$state" in exited|dead) ;; *) continue ;; esac
+            else
+                case "$rows" in *"$active"*) continue ;; esac
+                # The CLI may have appeared since the inventory was taken.
+                current=$(docker ps -aq --no-trunc --filter "id=$active") || continue
+                [ -z "$current" ] || continue
+            fi
+            if [ -s "$STATE_DIR/$dir/gw.cid" ]; then
+                gw=$(<"$STATE_DIR/$dir/gw.cid")
+                [[ "$gw" =~ ^[a-f0-9]{64}$ ]] || continue
+                case "$rows" in *"$gw running $dir"*) docker rm -f "$gw" >/dev/null || continue ;; esac
+            fi
+            rm -rf "${STATE_DIR:?}/$dir"
+        fi
+    done <<< "$rows"
+    prune_sessions || return 1
+    used=$(docker ps -a --no-trunc --format '{{.Image}}') || return 1
+    images=$(docker image ls --no-trunc --filter "label=$owner_label" --format '{{.ID}} {{.Repository}}:{{.Tag}}') || return 1
+    while read -r image ref; do
+        [[ "$image" =~ ^sha256:[0-9a-f]{64}$ ]] || continue
+        case "$ref" in
+            '<none>:<none>') ;;
+            hihi-cli:pkg-*|hihi-gw:latest|hihi-cli:latest|hihi-browser:latest) [ "$scope" = uninstall ] || continue ;;
+            hihi-gw:safe-*|hihi-cli:safe-*)
+                [ "${ref#*:safe-}" = "${image#sha256:}" ] || continue
+                if [ "$scope" != uninstall ]; then
+                    [ -s "$INSTALL_DIR/safe/images" ] || continue
+                    if grep -Fxq "$image" "$INSTALL_DIR/safe/images"; then continue; fi
+                fi ;;
+            *) continue ;;
+        esac
+        case $'\n'"$used"$'\n' in *$'\n'"$ref"$'\n'*|*$'\n'"$image"$'\n'*) continue ;; esac
+        if [ "$ref" != '<none>:<none>' ]; then
+            [ "$(image_id "$ref" 2>/dev/null)" = "$image" ] || continue
+            image="$ref"
+        fi
+        if docker image rm --no-prune "$image" >/dev/null 2>&1; then count=$((count+1)); fi
+    done <<< "$images"
+    if [ "$count" -gt 0 ]; then
+        printf '\033[1;32m[hihi]\033[0m Removed %d unused hihi image(s)\n\n' "$count"
+    fi
+}
+
+# The Compose label predates per-install owners. This broader list is for display
+# only: never use these rows for exec, inspection of mounts, stop or cleanup.
+show_unmanaged_containers() {
+    local rows cid name state who reason shown=0
+    rows=$(docker ps --filter label=com.docker.compose.project=hihi \
+        --format '{{.ID}}\t{{.Names}}\t{{.Status}}\t{{.Label "hihi.owner"}}') || die "cannot list hihi containers"
+    while IFS=$'\t' read -r cid name state who; do
+        [[ "$name" =~ ^hihi-(cli|gw|browser)-[0-9]{5}$ && "$cid" =~ ^[0-9a-f]{12}$ ]] || continue
+        [ "$who" != "$owner" ] || continue
+        if [ "$shown" = 0 ]; then
+            printf '\033[1;33mOther hihi containers (read-only):\033[0m\n'
+            shown=1
+        fi
+        if [ -z "$who" ]; then reason="no owner label"; else reason="other owner"; fi
+        printf '  %-16s %s  %s  \033[2m(%s)\033[0m\n' "$name" "$cid" "$state" "$reason"
+    done <<< "$rows"
+    if [ "$shown" = 1 ]; then printf '\n'; fi
+}
+
+stop_containers() {
+    local target="${1:-}" rows cid name id remote_flag dir kind count=0
+    target=${target#hihi-cli-}; target=${target#hihi-gw-}; target=${target#hihi-browser-}
+    [[ "$target" =~ ^(all|remote|[0-9]{5})$ ]] || die "Usage: hihi stop <id|remote|all>"
+    rows=$(docker ps -a --no-trunc --filter "label=$owner_label" \
+        --format '{{.ID}} {{.Names}} {{.Label "hihi.remote"}} {{.Label "hihi.session"}}') || die "cannot list hihi containers"
+    for kind in cli browser gw; do
+        while read -r cid name remote_flag dir; do
+            [[ "$cid" =~ ^[0-9a-f]{64}$ && "$name" =~ ^hihi-$kind-[0-9]{5}$ ]] || continue
+            id=${name##*-}
+            [ "$target" = all ] || [ "$target" = "$id" ] || { [ "$target" = remote ] && [ "$remote_flag" = 1 ]; } || continue
+            docker rm -f "$cid" >/dev/null || die "could not stop $name"
+            printf '[hihi] stopped %s\n' "$name"
+            count=$((count+1))
+            if [ "$kind" = cli ] && [[ "$dir" =~ ^agents-$id\.[a-zA-Z0-9]+$ ]] && [ -f "$STATE_DIR/$dir/cli.cid" ] &&
+               [ "$(<"$STATE_DIR/$dir/cli.cid")" = "$cid" ]; then
+                rm -rf "${STATE_DIR:?}/$dir"
+            fi
+        done <<< "$rows"
+    done
+    printf '[hihi] stopped %d container(s)\n' "$count"
+    prune_sessions || true
+    [ ! -x "$SHARE_DIR/remote/remote.sh" ] || HIHI_INTERNAL=1 HIHI_STATE_DIR="$STATE_DIR" "$SHARE_DIR/remote/remote.sh" _cleanup
+}
+
+usage() {
+    printf '\033[1;35mhihi\033[0m \033[2mv%s\033[0m  disposable WireGuard-isolated CLI sandbox\n\n' "$HIHI_VERSION"
+    printf '\033[1;36mUsage:\033[0m\n'
+    printf '  \033[1;32mhihi\033[0m                         Enter interactive bash in container\n'
+    printf '  \033[1;32mhihi pi\033[0m [args...]            Launch pi coding agent directly\n'
+    printf '  \033[1;32mhihi --\033[0m <cmd...>             Run arbitrary command in container\n'
+    printf '  \033[1;32mhihi status\033[0m (or \033[1;32mls\033[0m) [-v|-w]  Show pairs, VPN, and remote status (-v: full, -w: watch)\n'
+    printf '  \033[1;32mhihi stop\033[0m <id|remote|all>    Stop background container(s)\n'
+    printf '  \033[1;32mhihi update\033[0m [--all]          Update all workspaces (--all: rebuild CLI and VPN without cache)\n'
+    printf '  \033[1;32mhihi install\033[0m                 Sync files, run guided setup, and build images\n'
+    printf '  \033[1;32mhihi safe\033[0m [--save|<args>]    Run last confirmed-good snapshot (or --save current)\n'
+    printf '  \033[1;32mhihi uninstall\033[0m               Remove hihi containers, images, and installed files\n'
+    printf '  \033[1;32mhihi help\033[0m                    Show this help\n\n'
+    printf '\033[1;36mRemote:\033[0m\n'
+    printf '  \033[1;32mhihi remote on\033[0m               Start Remote Hub and print QR\n'
+    printf '  \033[1;32mhihi remote off\033[0m              Stop Remote Hub and Cloudflare Tunnel\n'
+    printf '  \033[1;32mhihi remote setup\033[0m [host]     Provision Cloudflare Named Tunnel and DNS\n'
+    printf '  \033[1;32mhihi remote revoke\033[0m           Revoke all paired mobile sessions\n\n'
+    printf '\033[1;36mSchedule:\033[0m\n'
+    printf '  \033[1;32mhihi schedule\033[0m <sched> <src>  Schedule a prompt file or inline prompt (launchd / cron)\n'
+    printf '  \033[1;32mhihi schedule ls|run|logs|rm|sync\033[0m  Manage tasks (use \x27hihi schedule help\x27)\n\n'
+    printf '\033[1;36mBrowser:\033[0m\n'
+    printf '  \033[1;32mhihi browser\033[0m [opts] [url...] Launch safe disposable browser (noVNC + VPN)\n'
+    printf '  \033[1;36m--port <port>\033[0m                Host loopback port for noVNC UI (default auto)\n'
+    printf '  \033[1;36m--clipboard\033[0m                  Allow host clipboard sync (off by default)\n'
+    printf '  \033[1;36m--download\033[0m                   Mount launch directory ($PWD) at /tmp/Downloads\n\n'
+    printf '\033[1;36mOptions:\033[0m\n'
+    printf '  \033[1;36m--path <dir>\033[0m                 Mount specified directory instead of $PWD\n'
+    printf '  \033[1;36m--remote pi\033[0m                  Start remote Pi session in background (--debug for foreground)\n'
+    printf '  \033[1;36m--vpn on|off\033[0m                 Override HIHI_VPN for this run\n'
+    printf '  \033[1;36m--browser\033[0m                    Attach headless Chromium sidecar (HIHI_BROWSER_CDP) for Pi\n'
+    printf '  \033[1;36m--debug\033[0m                      VPN diagnostics on start, foreground --remote pi, or logs on ls/remote on\n\n'
+    printf '\033[1;36mPaths:\033[0m\n'
+    printf '  \033[2m~/.config/hihi/hihi.conf\033[0m     User config & WireGuard [Interface]/[Peer]\n'
+    printf '  \033[2m<dir>/.hihi/hihi.conf\033[0m        Project auto-build and explicit environment values\n'
+    printf '  \033[2m<dir>/.hihi/packages.conf\033[0m    Additional apt, npm and pip packages\n'
+    printf '  \033[2m<dir>/.chat/pi/\033[0m              Project pi chat sessions\n\n'
+}
+
+install_hihi() {
+    local had_cfg=0 ans="" rc_file="" use_vpn="1" wg_src="" wg_block="" cf_ans=""
+    local k cur_val val api_keys change_wg=0
+    api_keys="ANTHROPIC_API_KEY OPENAI_API_KEY GEMINI_API_KEY OPENROUTER_API_KEY GH_TOKEN CLOUDFLARE_API_TOKEN CLOUDFLARE_ACCOUNT_ID"
+    [ -f "$CFG_DIR/hihi.conf" ] && had_cfg=1
+    command -v docker >/dev/null 2>&1 || die "docker not found"
+    prepare_install
+    init_hash_cmd
+    load_kv cfg "$SHARE_DIR/config/hihi.conf" "$CFG_DIR/hihi.conf"
+    prepare_shared
+    ensure_image "$VPN_IMAGE" "$SHARE_DIR/container/vpn.Dockerfile" 0 0
+    ensure_image "$CLI_IMAGE" "$SHARE_DIR/container/cli.Dockerfile" 0 0 "$scratch/packages"
+    publish_images
+    commit_install
+    scratch=""
+    case ":$PATH:" in
+        *":$HOME/.local/bin:"*) ;;
+        *)
+            case "${SHELL:-}" in */zsh) rc_file="$HOME/.zshrc" ;; *) rc_file="$HOME/.bashrc" ;; esac
+            [ -f "$HOME/.zshrc" ] && [ ! -f "$HOME/.bashrc" ] && rc_file="$HOME/.zshrc"
+            if [ -t 0 ]; then
+                printf '\033[1;33m[hihi]\033[0m ~/.local/bin is not in PATH. Add to %s? [Y/n]: ' "$(short_path "$rc_file")"
+                IFS= read -r ans || ans=""
+                ans="${ans%$'\r'}"
+                case "$ans" in
+                    [Nn]|[Nn][Oo]) printf '  add manually: export PATH="$HOME/.local/bin:$PATH"\n' ;;
+                    *)
+                        grep -qF '.local/bin' "$rc_file" 2>/dev/null || printf '\nexport PATH="$HOME/.local/bin:$PATH"\n' >> "$rc_file"
+                        export PATH="$HOME/.local/bin:$PATH"
+                        printf '\033[1;32m[hihi]\033[0m updated %s\n' "$(short_path "$rc_file")"
+                        ;;
+                esac
+            else
+                printf '\033[1;33m[hihi]\033[0m add ~/.local/bin to PATH: export PATH="$HOME/.local/bin:$PATH"\n'
+            fi
+            ;;
+    esac
+    if [ -t 0 ]; then
+        get_cfg_val() {
+            local key="$1"
+            [ "$had_cfg" -eq 1 ] || return 0
+            awk -v k="$key" '{
+                gsub(/\r/, ""); if ($0 ~ /^[[:space:]]*(#|$)/) next
+                i = index($0, "="); if (!i) next
+                kk = substr($0, 1, i-1); vv = substr($0, i+1)
+                gsub(/^[[:space:]]+|[[:space:]]+$/, "", kk); gsub(/^[[:space:]]+|[[:space:]]+$/, "", vv)
+                if ((vv ~ /^".*"$/) || (vv ~ /^\x27.*\x27$/)) vv = substr(vv, 2, length(vv)-2)
+                if (kk == k) v = vv
+            } END { if (v != "") print v }' "$CFG_DIR/hihi.conf"
+        }
+        local changes
+        scratch=$(mktemp -d)
+        changes="$scratch/changes"
+        : > "$changes"
+        if [ "$had_cfg" -eq 1 ]; then
+            cur_val=$(get_cfg_val HIHI_VPN)
+            [ -n "$cur_val" ] && use_vpn="$cur_val"
+            wg_src=$(get_cfg_val HIHI_CONF)
+            wg_block=$(awk '{gsub(/\r/,"")} /^[[:space:]]*\[.*\][[:space:]]*$/{sec=$0;gsub(/^[[:space:]]+|[[:space:]]+$/,"",sec);on=(sec=="[Interface]"||sec=="[Peer]")} on{print}' "$CFG_DIR/hihi.conf")
+            case "$use_vpn" in 0|off|OFF|false|FALSE|no|NO) use_vpn=0 ;; *) use_vpn=1 ;; esac
+            printf '\033[1;36m[hihi]\033[0m existing %s found — press Enter to keep current values\n' "$(short_path "$CFG_DIR/hihi.conf")"
+        fi
+        printf '\033[1;36m[hihi]\033[0m Enable WireGuard VPN isolation? [y/n] (current: %s): ' "$([ "$use_vpn" = "0" ] && echo off || echo on)"
+        IFS= read -r ans || ans=""
+        ans="${ans%$'\r'}"
+        case "$ans" in
+            [Nn]|[Nn][Oo]|0) use_vpn="0"; printf 'HIHI_VPN=0\n' >> "$changes" ;;
+            [Yy]|[Yy][Ee][Ss]|1) use_vpn="1"; printf 'HIHI_VPN=1\n' >> "$changes" ;;
+        esac
+        if [ "$use_vpn" = "1" ]; then
+            local wg_cur="none"
+            [ -n "$wg_src" ] && wg_cur="$wg_src" || { [ -n "$wg_block" ] && wg_cur="inline [Interface]/[Peer]"; }
+            printf '\033[1;36m[hihi]\033[0m WireGuard .conf path (current: %s; Enter=keep, "paste", "clear"): ' "$wg_cur"
+            IFS= read -r ans || ans=""
+            ans="${ans%$'\r'}"
+            case "$ans" in
+                "") ;;
+                clear) change_wg=1; wg_src=""; wg_block="" ;;
+                paste)
+                    printf '\033[1;36m[hihi]\033[0m Paste [Interface] + [Peer] below, then press Ctrl-D:\n'
+                    wg_block=$(cat)
+                    printf '%s\n' "$wg_block" | awk '
+                        /^\[Interface\]\r?$/{a=1;next}
+                        /^\[Peer\]\r?$/{b=1;next}
+                        /^[[:space:]]*\[/{exit 1}
+                        END{if(!a||!b)exit 1}' || die "expected only [Interface] and [Peer] sections"
+                    change_wg=1; wg_src=""
+                    ;;
+                *)
+                    ans=$(expand_tilde "$ans")
+                    if [ -f "$ans" ] && [ -r "$ans" ]; then
+                        change_wg=1; wg_src="$(cd "$(dirname "$ans")" && pwd -P)/${ans##*/}"; wg_block=""
+                        case "$wg_src" in *$'\n'*|*$'\r'*) die "invalid WireGuard path" ;; esac
+                    else
+                        printf '\033[1;33m[hihi]\033[0m file not readable (%s) — keeping previous\n' "$ans"
+                    fi
+                    ;;
+            esac
+        fi
+        printf '\033[1;36m[hihi]\033[0m API keys (Enter=keep/skip, "-"=clear):\n'
+        for k in $api_keys; do
+            cur_val=$(get_cfg_val "$k")
+            if [ -n "$cur_val" ]; then
+                printf '  %s [set]: ' "$k"
+            else
+                printf '  %s [unset]: ' "$k"
+            fi
+            IFS= read -rs val || val=""
+            val="${val%$'\r'}"
+            printf '\n'
+            [ -n "$val" ] || continue
+            [ "$val" != "-" ] || val=""
+            printf '%s=%s\n' "$k" "$val" >> "$changes"
+        done
+        if [ "$change_wg" = 1 ]; then printf 'HIHI_CONF=%s\n' "$wg_src" >> "$changes"; fi
+        if [ -s "$changes" ]; then
+            config_tmp=$(mktemp "$CFG_DIR/.hihi.conf.XXXXXXXX")
+            # Leave comments, unrecognized sections and untouched values byte-for-byte alone.
+            awk -v replace_wg="$change_wg" '
+                NR==FNR {i=index($0,"="); edit[substr($0,1,i-1)]=substr($0,i+1);next}
+                /^[[:space:]]*\[.*\][[:space:]]*(#.*)?$/ {sec=$0; sub(/^[[:space:]]+/,"",sec); sub(/[[:space:]]*(#.*)?$/,"",sec)}
+                replace_wg && (sec=="[Interface]" || sec=="[Peer]") && !/^[[:space:]]*#/ {next}
+                {k=$0;sub(/=.*/,"",k);gsub(/^[[:space:]]+|[[:space:]]+$/,"",k)}
+                (k in edit) && ((k~/^HIHI_/ && (sec=="" || sec=="[hihi]")) || (k!~/^HIHI_/ && sec=="[env]")) {next}
+                {print}
+                END{
+                    for(j=0;j<=1;j++){
+                        header=0
+                        for(k in edit) if((k~/^HIHI_/)==j && edit[k]!=""){
+                            if(!header++) print (j?"\n[hihi]":"\n[env]")
+                            print k " = " edit[k]
+                        }
+                    }
+                }' "$changes" "$CFG_DIR/hihi.conf" > "$config_tmp"
+            if [ "$change_wg" = 1 ] && [ -n "$wg_block" ]; then printf '\n%s\n' "$wg_block" >> "$config_tmp"; fi
+            mv -f "$config_tmp" "$CFG_DIR/hihi.conf"
+            config_tmp=""
+            printf '[hihi] saved %s\n' "$(short_path "$CFG_DIR/hihi.conf")"
+        fi
+        had_cfg=1
+        if [ -n "${CLOUDFLARE_API_TOKEN:-}" ] || [ -n "$(get_cfg_val CLOUDFLARE_API_TOKEN)" ]; then
+            printf '\033[1;36m[hihi]\033[0m Configure Cloudflare remote tunnel now? [y/N]: '
+            IFS= read -r cf_ans || cf_ans=""
+            cf_ans="${cf_ans%$'\r'}"
+            case "$cf_ans" in
+                [Yy]|[Yy][Ee][Ss])
+                    if ! HIHI_STATE_DIR="$STATE_DIR" "$SHARE_DIR/remote/remote.sh" setup; then
+                        printf '\033[1;33m[hihi]\033[0m Cloudflare tunnel setup failed — you can retry later with \x27hihi remote setup <host>\x27\n' >&2
+                    fi
+                    ;;
+            esac
+        else
+            printf '\033[1;36m[hihi]\033[0m Cloudflare tunnel skipped (add CLOUDFLARE_API_TOKEN to %s and run \x27hihi remote setup <host>\x27 later)\n' "$(short_path "$CFG_DIR/hihi.conf")"
+        fi
+    fi
+
+    printf '\033[1;32m[hihi]\033[0m install complete — run \x27hihi\x27 in any project directory\n\n'
+}
+
+uninstall_hihi() {
+    local f
+    check_install_paths
+    [ -f "$INSTALL_DIR/VERSION" ] && [ -x "$BIN" ] || die "no installed hihi program found"
+    command -v docker >/dev/null 2>&1 || die "docker not found"
+    load_kv cfg "$INSTALL_DIR/config/hihi.conf" "$CFG_DIR/hihi.conf"
+    begin_stage
+    if [ -x "$SHARE_DIR/schedule/schedule.sh" ]; then
+        HIHI_CFG_DIR="$CFG_DIR" HIHI_STATE_DIR="$STATE_DIR" "$SHARE_DIR/schedule/schedule.sh" _uninstall
+    fi
+    if [ -x "$SHARE_DIR/remote/remote.sh" ]; then
+        HIHI_STATE_DIR="$STATE_DIR" "$SHARE_DIR/remote/remote.sh" off
+    fi
+    stop_containers all
+    prune_resources uninstall
+    # Only installed program entries are disposable, not state, logs or credentials.
+    for f in container config agents remote schedule VERSION safe; do rm -rf "${INSTALL_DIR:?}/$f"; done
+    rm -f "$BIN" "$STATE_DIR/source_dir"
+    printf '[hihi] uninstalled. Kept %s and %s (including schedules and logs).\n' "$(short_path "$CFG_DIR")" "$(short_path "$STATE_DIR")"
+}
+
+snapshot_hash() {
+    (cd "$1" && find . -type f ! -path './manifest' ! -name .DS_Store -exec "${HASH_CMD[@]}" {} + | LC_ALL=C sort | "${HASH_CMD[@]}" | awk '{print $1}')
+}
+
+save_safe() {
+    local tree cli_id vpn_id f ref id
+    begin_stage
+    tree="$stage/safe"
+    mkdir "$tree"
+    cp "$BIN" "$tree/hihi"
+    for f in container config agents remote schedule VERSION; do cp -R "$INSTALL_DIR/$f" "$tree/"; done
+    validate_tree "$tree"
+    CLI_IMAGE=${CLI_IMAGE:-hihi-cli:latest}
+    [ "$CLI_IMAGE" != "$VPN_IMAGE" ] || die "CLI and VPN images must differ"
+    cli_id=$(image_id "$CLI_IMAGE") || die "missing $CLI_IMAGE"
+    vpn_id=$(image_id "$VPN_IMAGE") || die "missing $VPN_IMAGE"
+    printf '%s\n%s\n' "$cli_id" "$vpn_id" > "$tree/images"
+    for id in "$cli_id" "$vpn_id"; do
+        [[ "$id" =~ ^sha256:[0-9a-f]{64}$ ]] || die "invalid image ID"
+        ref="hihi-cli:safe-${id#sha256:}"
+        if [ "$id" = "$vpn_id" ]; then ref="hihi-gw:safe-${id#sha256:}"; fi
+        if image_id "$ref" >/dev/null 2>&1; then
+            [ "$(image_id "$ref")" = "$id" ] || die "recovery tag already in use"
+        else
+            docker tag "$id" "$ref"
+            tag_undo+=("$ref ")
+        fi
+    done
+    snapshot_hash "$tree" > "$tree/manifest"
+    replace_entry "$tree" "$INSTALL_DIR/safe"
+    undo=() tag_undo=()
+    printf '[hihi] saved safe snapshot (v%s)\n' "$(read_version_file "$INSTALL_DIR/safe/VERSION")"
+}
+
+verify_snapshot() {
+    local digest
+    validate_tree "$1"
+    digest=$(snapshot_hash "$1") || die "cannot verify snapshot"
+    [ -s "$1/manifest" ] && [ "$digest" = "$(<"$1/manifest")" ] || die "safe snapshot incomplete or modified"
+}
+
+load_safe() {
+    local cli_id vpn_id id
+    verify_snapshot "$SHARE_DIR"
+    { read -r cli_id; read -r vpn_id; } < "$SHARE_DIR/images"
+    for id in "$cli_id" "$vpn_id"; do
+        [[ "$id" =~ ^sha256:[0-9a-f]{64}$ ]] && [ "$(image_id "$id")" = "$id" ] || die "saved image unavailable: $id"
+    done
+    export HIHI_CLI_IMAGE="$cli_id" HIHI_VPN_IMAGE="$vpn_id"
+    CLI_IMAGE="$cli_id" VPN_IMAGE="$vpn_id"
+}
+
+main() {
+[ -n "${HIHI_CONTAINER:-}" ] && die "already inside a hihi container (use 'hihi' for status/vpn)"
+debug=0 verbose=0 watch=0 remote=0 update_all=0 cli_vpn="" cli_browser="" cli_port="" cli_clipboard="" cli_dl="" cli_dl_pwd=0 cli_path="" cli_args=() mode="shell"
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --debug) debug=1; shift ;;
+        --remote) remote=1; shift ;;
+        --browser) cli_browser=1; shift ;;
+        --clipboard) cli_clipboard=1; shift ;;
+        --download) cli_dl_pwd=1; shift ;;
+        --download-dir) [ $# -ge 2 ] || die "--download-dir requires a directory"; cli_dl="$2"; shift 2 ;;
+        --download-dir=*) cli_dl="${1#*=}"; shift ;;
+        --port) [ $# -ge 2 ] || die "--port requires a port number"; cli_port="$2"; shift 2 ;;
+        --port=*) cli_port="${1#*=}"; shift ;;
+        --path) [ $# -ge 2 ] || die "--path requires a directory"; cli_path="$2"; shift 2 ;;
+        --path=*) cli_path="${1#*=}"; shift ;;
+        --vpn) [ $# -ge 2 ] || die "--vpn requires on|off"; cli_vpn="$2"; shift 2 ;;
+        --vpn=*) cli_vpn="${1#*=}"; shift ;;
+        help) usage; exit 0 ;;
+        ls|status) shift; mode="status"; while [ $# -gt 0 ]; do case "$1" in --debug) debug=1; shift ;; -v|--verbose) verbose=1; shift ;; -w|--watch) watch=1; shift ;; *) die "unexpected arg '$1' after status" ;; esac; done; break ;;
+        stop) shift; mode="stop"; cli_args=("$@"); break ;;
+        update) shift; mode="update"; while [ $# -gt 0 ]; do case "$1" in --all) update_all=1; shift ;; *) die "unexpected arg '$1' after update" ;; esac; done; break ;;
+        install) shift; [ $# -eq 0 ] || die "unexpected arg '$1' after install"; mode="install"; break ;;
+        uninstall) shift; [ $# -eq 0 ] || die "unexpected arg '$1' after uninstall"; mode="uninstall"; break ;;
+        safe) shift; mode="safe"; cli_args=("$@"); break ;;
+        --) shift; mode="exec"; cli_args=("$@"); break ;;
+        remote) shift; mode="remote"; cli_args=("$@"); break ;;
+        schedule) shift; mode="schedule"; cli_args=("$@"); break ;;
+        browser)
+            shift; mode="browser"
+            while [ $# -gt 0 ]; do
+                case "$1" in
+                    --clipboard) cli_clipboard=1; shift ;;
+                    --download) cli_dl_pwd=1; shift ;;
+                    --download-dir) [ $# -ge 2 ] || die "--download-dir requires a directory"; cli_dl="$2"; shift 2 ;;
+                    --download-dir=*) cli_dl="${1#*=}"; shift ;;
+                    --debug) debug=1; shift ;;
+                    --port) [ $# -ge 2 ] || die "--port requires a port number"; cli_port="$2"; shift 2 ;;
+                    --port=*) cli_port="${1#*=}"; shift ;;
+                    --vpn) [ $# -ge 2 ] || die "--vpn requires on|off"; cli_vpn="$2"; shift 2 ;;
+                    --vpn=*) cli_vpn="${1#*=}"; shift ;;
+                    --) shift; cli_args+=("$@"); break ;;
+                    *) cli_args+=("$1"); shift ;;
+                esac
+            done
+            break ;;
+        pi) mode="exec"; cli_args=("$@"); break ;;
+        *) die "unknown subcommand '$1' (use 'hihi -- $1 ...' to run in container)" ;;
+    esac
+done
+
+if [ -n "$cli_path" ]; then
+    cli_path=$(expand_tilde "$cli_path")
+    [ -d "$cli_path" ] || die "directory not found: $cli_path"
+    cd "$cli_path" || die "cannot enter directory: $cli_path"
+    PROJ_DIR="$PWD/.hihi"
+fi
+
+if [ "${HIHI_SAFE:-0}" = 1 ]; then
+    case "$mode" in install|update|uninstall|safe) die "installation changes are disabled in Safe Mode" ;; esac
+    init_hash_cmd
+    load_safe
+fi
+
+if [ "$mode" = "uninstall" ]; then
+    uninstall_hihi
+    exit 0
+fi
+
+if [ "$mode" = "install" ]; then
+    install_hihi
+    exit 0
+fi
+
+if [ "$mode" = safe ]; then
+    command -v docker >/dev/null 2>&1 || die "docker not found"
+    if [ "${cli_args[0]:-}" = "--save" ] || [ "${cli_args[0]:-}" = save ]; then
+        bootstrap_install
+        init_hash_cmd
+        load_kv cfg "$SHARE_DIR/config/hihi.conf" "$CFG_DIR/hihi.conf"
+        save_safe
+        exit 0
+    fi
+    [ -x "$INSTALL_DIR/safe/hihi" ] || die "no safe snapshot (run hihi safe --save first)"
+    init_hash_cmd
+    verify_snapshot "$INSTALL_DIR/safe"
+    exec env HIHI_SAFE=1 "$INSTALL_DIR/safe/hihi" ${cli_args[@]:+"${cli_args[@]}"}
+fi
+
+if [ "$mode" = update ]; then
+    command -v docker >/dev/null 2>&1 || die "docker not found"
+    prepare_install
+else
+    bootstrap_install
+fi
+
+if [ "$mode" != "update" ] && [ "$mode" != "install" ] && [ "$mode" != "uninstall" ] && [ "$mode" != "help" ] && [ "$SCRIPT_DIR" != "$SHARE_DIR" ] && [ -f "$SCRIPT_DIR/VERSION" ] && [ -f "$SHARE_DIR/VERSION" ]; then
+    inst_ver=$(read_version_file "$SHARE_DIR/VERSION" || true)
+    [ -n "$inst_ver" ] && [ "$HIHI_VERSION" != "$inst_ver" ] && \
+        printf '\033[1;33m[hihi]\033[0m repo v%s != installed v%s (run \x27hihi update\x27 to sync)\n' "$HIHI_VERSION" "$inst_ver" >&2 || true
+fi
+
+if [ "$mode" = "schedule" ]; then
+    [ -x "$SHARE_DIR/schedule/schedule.sh" ] || die "schedule module not installed (run 'hihi update' from the repo)"
+    hihi_bin="$BIN"
+    [ -x "$hihi_bin" ] || hihi_bin="$src"
+    HIHI_CFG_DIR="$CFG_DIR" HIHI_STATE_DIR="$STATE_DIR" HIHI_BIN="$hihi_bin" HIHI_VPN_OPT="$cli_vpn" HIHI_DEBUG="$debug" \
+        exec "$SHARE_DIR/schedule/schedule.sh" ${cli_args[@]:+"${cli_args[@]}"}
+fi
+
+command -v docker >/dev/null 2>&1 || die "docker not found"
+
+if [ "$mode" = update ]; then
+    load_kv cfg "$SHARE_DIR/config/hihi.conf" "$CFG_DIR/hihi.conf"
+else
+    load_kv cfg "$SHARE_DIR/config/hihi.conf" "$CFG_DIR/hihi.conf" "$PROJ_DIR/hihi.conf"
+fi
+[ -n "$cli_vpn" ] && USE_VPN="$cli_vpn"
+case "$USE_VPN" in 0|off|OFF|false|FALSE|no|NO) USE_VPN=0 ;; 1|on|ON|true|TRUE|yes|YES) USE_VPN=1 ;; *) die "invalid --vpn '$USE_VPN'" ;; esac
+[ -n "$cli_browser" ] && USE_BROWSER="$cli_browser"
+[ -n "$cli_clipboard" ] && BROWSER_CLIPBOARD="$cli_clipboard"
+[ -n "$cli_port" ] && {
+    [[ "$cli_port" =~ ^(auto|0|[1-9][0-9]{0,4})$ ]] && { [ "$cli_port" = auto ] || [ "$cli_port" -le 65535 ]; } || die "invalid --port '$cli_port'"
+    BROWSER_PORT="$cli_port"
+}
+
+init_hash_cmd
+
+if [ "$mode" = "stop" ]; then
+    [ "${#cli_args[@]}" -le 1 ] || die "Usage: hihi stop <id|remote|all> (run 'hihi ls' to see ids)"
+    stop_containers "${cli_args[0]:-}"
+    exit 0
+fi
+
+if [ "$mode" = "remote" ]; then
+    [ -x "$SHARE_DIR/remote/remote.sh" ] || die "remote module not installed"
+    # Never pass tunnel credentials to an image built from project packages.
+    [ -n "$CLI_IMAGE" ] || CLI_IMAGE=hihi-cli:latest
+    unset HIHI_INTERNAL
+    HIHI_DEBUG="$debug" HIHI_STATE_DIR="$STATE_DIR" HIHI_CLI_IMAGE="$CLI_IMAGE" exec "$SHARE_DIR/remote/remote.sh" ${cli_args[@]:+"${cli_args[@]}"}
+fi
+
+if [ "$mode" = "update" ]; then
+    prepare_shared
+    u_pick="1"
+    if [ "$update_all" -eq 1 ]; then
+        u_pick="4"
+    elif [ -t 0 ]; then
+        printf '\n\033[1;35m[hihi]\033[0m Update hihi for all workspaces\n\n' >&2
+        printf '  \033[1;36m1)\033[0m Normal update       \033[1;32mRecommended\033[0m · rebuild only what changed\n' >&2
+        printf '  \033[1;36m2)\033[0m Refresh Pi & npm    Get the latest compatible tool versions\n' >&2
+        printf '  \033[1;36m3)\033[0m Rebuild CLI         For CLI problems · skip the CLI cache\n' >&2
+        printf '  \033[1;36m4)\033[0m Rebuild CLI + VPN   For VPN or persistent problems · skip both caches\n' >&2
+        printf '  \033[1;36mq)\033[0m Cancel\n\n' >&2
+        printf 'Choose [1-4/q] or press Enter for 1: ' >&2
+        IFS= read -r u_pick || u_pick="1"
+        u_pick="${u_pick%$'\r'}"
+        [ -n "$u_pick" ] || u_pick="1"
+    fi
+    case "$u_pick" in 1|2|3|4) ;; q|Q) printf '\n' >&2; exit 0 ;; *) die "invalid choice '$u_pick'" ;; esac
+    force=0 fresh=0 bust=""
+    if [ "$u_pick" = 4 ]; then force=1 fresh=1; fi
+    ensure_image "$VPN_IMAGE" "$SHARE_DIR/container/vpn.Dockerfile" "$force" "$fresh"
+    case "$u_pick" in 2) force=1; bust=$(date +%s) ;; 3) force=1; fresh=1 ;; esac
+    ensure_image "$CLI_IMAGE" "$SHARE_DIR/container/cli.Dockerfile" "$force" "$fresh" "$scratch/packages" "$bust"
+    if [ "$u_pick" = 4 ] || [ "$USE_BROWSER" = 1 ] || image_id "$BROWSER_IMAGE" >/dev/null 2>&1; then
+        ensure_image "$BROWSER_IMAGE" "$SHARE_DIR/container/browser.Dockerfile" "$force" "$fresh"
+    fi
+    publish_images
+    commit_install
+    scratch=""
+    prune_resources
+    exit 0
+fi
+
+if [ "$remote" -eq 1 ]; then
+    [ "$mode" = "exec" ] && [ "${cli_args[0]:-}" = "pi" ] || die "--remote only supports 'pi' (use 'hihi --remote pi')"
+    cli_args=(tail -f /dev/null)
+fi
+
+if [ "$mode" = "status" ]; then
+    show_wg_layer() {
+        local layer_dir="$1"
+        [ -n "$WG_CONF" ] || return 0
+        case "$WG_CONF" in "$layer_dir"/*) ;; *) return 0 ;; esac
+        printf '  \033[1;34m%-10s\033[0m %s  \033[2m(%s)\033[0m\n' "vpn" "$([ "$USE_VPN" -eq 1 ] && echo on || echo off)" "$(short_path "$WG_CONF")"
+        [ -r "$WG_CONF" ] && awk -F'=' '/^[[:space:]]*(Endpoint|Address|DNS)[[:space:]]*=/{gsub(/^[ \t]+|[ \t\r]+$/,"",$1);gsub(/[ \r]/,"",$2);printf "  \033[1;34m%-10s\033[0m %s\n",tolower($1),$2}' "$WG_CONF"
+    }
+
+    has_proj_agents() {
+        local d="$1/.hihi/agents" sub
+        [ -d "$d" ] || return 1
+        [ -s "$d/AGENTS.md" ] || [ -s "$d/ENVIRONMENT.md" ] && return 0
+        for sub in skills prompts extensions themes; do
+            [ -d "$d/$sub" ] && [ -n "$(ls -A "$d/$sub" 2>/dev/null || true)" ] && return 0
+        done
+        return 1
+    }
+
+    trunc_path() {
+        local p="$1" max="$2"
+        [ "${#p}" -le "$max" ] && { printf '%s' "$p"; return 0; }
+        [ "$max" -lt 6 ] && { printf '%s' "${p:0:$max}"; return 0; }
+        case "$p" in
+            "~/"*)
+                local rest="${p#\~/}" tail="" seg
+                while [ -n "$rest" ]; do
+                    seg="${rest%%/*}"
+                    if [ "$rest" = "$seg" ]; then rest=""; else rest="${rest#*/}"; fi
+                    if [ -z "$tail" ]; then tail="$seg"; else tail="$tail/$seg"; fi
+                    if [ $((5 + ${#rest} + ${#tail})) -le "$max" ] && [ -n "$rest" ]; then
+                        tail="$rest"
+                        break
+                    fi
+                done
+                if [ $((5 + ${#tail})) -le "$max" ]; then
+                    printf '~/.../%s' "$tail"
+                    return 0
+                fi
+                ;;
+        esac
+        printf '...%s' "${p: -$((max - 3))}"
+    }
+
+    compact_uptime() {
+        local s="$1"
+        s="${s#Up }"
+        s="${s%% (*}"
+        case "$s" in
+            "Less than a second") printf '<1s' ;;
+            "About a minute") printf '~1m' ;;
+            "About an hour") printf '~1h' ;;
+            *" seconds"|*" second") printf '%ss' "${s%% *}" ;;
+            *" minutes"|*" minute") printf '%sm' "${s%% *}" ;;
+            *" hours"|*" hour") printf '%sh' "${s%% *}" ;;
+            *" days"|*" day") printf '%sd' "${s%% *}" ;;
+            *" weeks"|*" week") printf '%sw' "${s%% *}" ;;
+            *) printf '%s' "${s:0:8}" ;;
+        esac
+    }
+
+    format_vpn_cell() {
+        local f="$1" line exit_val="" hs="" v6="" raw=""
+        [ -s "$f" ] || { printf '\033[1;31munavailable\033[0m|unavailable'; return 0; }
+        while IFS= read -r line; do
+            raw="${raw}${line}\n"
+            case "$line" in
+                *"exit "*)
+                    exit_val="${line#*exit}"
+                    exit_val=$(printf '%s' "$exit_val" | sed 's/^[[:space:]]*//; s/ · /·/g')
+                    ;;
+                *"vpn "*)
+                    case "$line" in
+                        *"handshake: pending"*) hs="pending" ;;
+                        *"handshake: unknown"*) hs="unknown" ;;
+                        *"unavailable"*) hs="down" ;;
+                    esac
+                    ;;
+                *"ipv6 "*)
+                    case "$line" in
+                        *disabled*) ;;
+                        *) v6="ipv6!" ;;
+                    esac
+                    ;;
+                "isolated "*)
+                    printf '\033[1;32mgw isolated\033[0m|gw isolated'
+                    return 0
+                    ;;
+                "VPN status unavailable"|"gateway unavailable")
+                    printf '\033[1;31munavailable\033[0m|unavailable'
+                    return 0
+                    ;;
+            esac
+        done < "$f"
+        if [ -n "$exit_val" ]; then
+            if [ -n "$v6" ]; then
+                printf '\033[1;33m%s (ipv6!)\033[0m|%s (ipv6!)' "$exit_val" "$exit_val"
+            elif [ -n "$hs" ]; then
+                printf '\033[1;33m%s (%s)\033[0m|%s (%s)' "$exit_val" "$hs" "$exit_val" "$hs"
+            else
+                printf '\033[1;32m%s\033[0m|%s' "$exit_val" "$exit_val"
+            fi
+        elif [ -n "$hs" ]; then
+            printf '\033[1;31m%s\033[0m|%s' "$hs" "$hs"
+        else
+            printf '\033[1;31munavailable\033[0m|unavailable'
+        fi
+    }
+
+    render_status() {
+        local parsed_pairs vpn_tmp cols term_lines layout
+        local -a p_id p_cli p_cs p_gw p_gs p_br p_bs p_sf p_ws p_rm p_pa p_cnt p_flg
+        local -a vpn_pids bg_pids
+        local pid cli_id cs gw_id gs br_id bs sf ws rm_flag
+
+        # Pin probes to the IDs returned by the owner-filtered inventory. A name
+        # could have been reused by a different container by the time we probe it.
+        parsed_pairs=$(docker ps --no-trunc --filter "label=$owner_label" \
+            --format '{{.Names}}\t{{.ID}}\t{{.Status}}\t{{.Label "hihi.safe"}}\t{{.Label "hihi.workspace"}}\t{{.Label "hihi.remote"}}' |
+            awk -F'\t' '
+            $1 ~ /^hihi-(cli|gw|browser)-[0-9]+$/ && length($2)==64 && $2 ~ /^[0-9a-f]+$/ {
+                id=$1; sub(/^hihi-(cli|gw|browser)-/,"",id); if(length(id)!=5) next
+                if(!seen[id]++) order[++n]=id
+                if($1~/^hihi-cli-/){cli[id]=$2; cs[id]=$3}
+                else if($1~/^hihi-browser-/){br[id]=$2; bs[id]=$3}
+                else {gw[id]=$2; gs[id]=$3}
+                if($4=="1") sf[id]=1
+                if($5!="" && !ws[id]) ws[id]=$5
+                if($6=="1") rm[id]=1
+            }
+            END { for(i=1;i<=n;i++){id=order[i]; printf "%s|%s|%s|%s|%s|%s|%s|%s|%s|%s\n",id,cli[id],cs[id],gw[id],gs[id],br[id],bs[id],sf[id]+0,ws[id],rm[id]+0} }') || die "cannot list Docker containers"
+
+        vpn_tmp=$(mktemp -d)
+        vpn_pids=()
+        bg_pids=()
+        p_id=() p_cli=() p_cs=() p_gw=() p_gs=() p_br=() p_bs=() p_sf=() p_ws=() p_rm=() p_pa=() p_cnt=() p_flg=()
+
+        if [ -n "$parsed_pairs" ]; then
+            while IFS='|' read -r pid cli_id cs gw_id gs br_id bs sf ws rm_flag; do
+                [ -z "$ws" ] && [ -n "$cli_id" ] && ws=$(docker inspect -f '{{range .Mounts}}{{if eq .Destination "/home/hihi"}}{{.Source}}{{end}}{{end}}' "$cli_id" 2>/dev/null || true)
+                p_id+=("$pid"); p_cli+=("$cli_id"); p_cs+=("$cs"); p_gw+=("$gw_id"); p_gs+=("$gs")
+                p_br+=("$br_id"); p_bs+=("$bs"); p_sf+=("$sf"); p_ws+=("$ws"); p_rm+=("$rm_flag")
+                local pa=0
+                [ -n "$ws" ] && has_proj_agents "$ws" && pa=1
+                p_pa+=("$pa")
+
+                local cnt="" up=""
+                [ -n "$cli_id" ] && { cnt="cli"; up=$(compact_uptime "$cs"); }
+                [ -n "$br_id" ] && { cnt="${cnt:+$cnt, }br"; [ -z "$up" ] && up=$(compact_uptime "$bs"); }
+                [ -n "$gw_id" ] && { cnt="${cnt:+$cnt, }gw"; [ -z "$up" ] && up=$(compact_uptime "$gs"); }
+                [ -n "$up" ] && cnt="$cnt ($up)"
+                p_cnt+=("$cnt")
+
+                local flg=""
+                [ "$rm_flag" = "1" ] && flg="r"
+                [ "$sf" = "1" ] && flg="${flg:+$flg, }s"
+                [ "$pa" = "1" ] && flg="${flg:+$flg, }pa"
+                p_flg+=("$flg")
+
+                if [ -n "$gw_id" ]; then
+                    vpn_pids+=("$pid")
+                    (
+                        if [ -n "$cli_id" ]; then
+                            docker exec "$cli_id" /usr/local/bin/hihi vpn 2>/dev/null || printf 'VPN status unavailable\n'
+                        else
+                            docker exec "$gw_id" sh -c 'echo status | /usr/local/bin/entrypoint.sh ctl' 2>/dev/null || printf 'gateway unavailable\n'
+                        fi
+                    ) > "$vpn_tmp/$pid.raw" && mv "$vpn_tmp/$pid.raw" "$vpn_tmp/$pid.done" &
+                    bg_pids+=("$!")
+                fi
+            done <<< "$parsed_pairs"
+        fi
+
+        if [ "$verbose" -eq 1 ]; then
+            printf '\033[1;35mhihi\033[0m \033[2mv%s\033[0m\n\n' "$HIHI_VERSION"
+
+            printf '\033[1;36mLayer 1 - Default:\033[0m\n'
+            [ -f "$SHARE_DIR/config/hihi.conf" ] && printf '  \033[1;34m%-10s\033[0m %s\n' "config" "$(short_path "$SHARE_DIR/config/hihi.conf")"
+            [ -f "$SHARE_DIR/config/packages.conf" ] && printf '  \033[1;34m%-10s\033[0m %s\n' "packages" "$(short_path "$SHARE_DIR/config/packages.conf")"
+            [ -d "$SHARE_DIR/agents" ] && printf '  \033[1;34m%-10s\033[0m %s -> /tmp/settings/pi/ (ro)\n' "agents" "$(short_path "$SHARE_DIR/agents")"
+            show_wg_layer "$SHARE_DIR"
+            [ -z "$WG_CONF" ] && printf '  \033[1;34m%-10s\033[0m %s\n' "vpn" "$([ "$USE_VPN" -eq 1 ] && echo on || echo off)"
+
+            printf '\n\033[1;36mLayer 2 - User:\033[0m\n'
+            printf '  \033[1;34m%-10s\033[0m %s\n' "config" "$(short_path "$CFG_DIR/hihi.conf")$([ -f "$CFG_DIR/hihi.conf" ] || printf ' (missing)')"
+            printf '  \033[1;34m%-10s\033[0m %s\n' "packages" "$(short_path "$CFG_DIR/packages.conf")$([ -f "$CFG_DIR/packages.conf" ] || printf ' (missing)')"
+            printf '  \033[1;34m%-10s\033[0m %s -> /tmp/settings/pi\n' "settings" "$(short_path "$CFG_DIR/settings/pi")"
+            [ -d "$CFG_DIR/agents" ] && printf '  \033[1;34m%-10s\033[0m %s -> /tmp/settings/pi/ (ro)\n' "agents" "$(short_path "$CFG_DIR/agents")"
+            show_wg_layer "$CFG_DIR"
+
+            printf '\n\033[1;36mLayer 3 - Project:\033[0m\n'
+            if [ "${#p_id[@]}" -eq 0 ]; then
+                printf '  \033[1;35mRunning pair:\033[0m \033[2mnone\033[0m\n\n'
+            else
+                local i
+                for ((i=0; i<${#p_id[@]}; i++)); do
+                    pid="${p_id[$i]}" cli_id="${p_cli[$i]}" cs="${p_cs[$i]}" gw_id="${p_gw[$i]}" gs="${p_gs[$i]}"
+                    br_id="${p_br[$i]}" bs="${p_bs[$i]}" sf="${p_sf[$i]}" ws="${p_ws[$i]}" rm_flag="${p_rm[$i]}"
+                    printf '  \033[1;35mRunning pair %s\033[0m' "$pid"
+                    [ "$rm_flag" = "1" ] && printf ' \033[1;32m[remote]\033[0m'
+                    [ "$sf" = "1" ] && printf ' \033[1;33m[safe]\033[0m'
+                    [ -n "$ws" ] && printf '  \033[2m(%s)\033[0m' "$(short_path "$ws")"
+                    printf '\n'
+                    if [ -n "$cli_id" ]; then
+                        printf '    \033[1;34m%-9s\033[0m %s \033[2m(%s)\033[0m\n' "cli" "hihi-cli-$pid" "$cs"
+                        [ -n "$ws" ] && {
+                            printf '    \033[1;34m%-9s\033[0m %s -> /home/hihi\n' "home" "$(short_path "$ws")"
+                            printf '    \033[1;34m%-9s\033[0m %s -> /tmp/settings/pi\n' "settings" "$(short_path "$CFG_DIR/settings/pi")"
+                            printf '    \033[1;34m%-9s\033[0m %s -> /home/hihi/.chat/pi\n' "sessions" "$(short_path "$ws/.chat/pi")"
+                            [ -d "$ws/.hihi/agents" ] && printf '    \033[1;34m%-9s\033[0m %s -> /tmp/settings/pi/ (ro)\n' "agents" "$(short_path "$ws/.hihi/agents")"
+                        }
+                    fi
+                    [ -n "$br_id" ] && printf '    \033[1;34m%-9s\033[0m %s \033[2m(%s)\033[0m\n' "browser" "hihi-browser-$pid" "$bs"
+                    [ -n "$gw_id" ] && printf '    \033[1;34m%-9s\033[0m %s \033[2m(%s)\033[0m\n' "gw" "hihi-gw-$pid" "$gs"
+                    printf '\n'
+                done
+            fi
+            show_unmanaged_containers
+            [ -x "$SHARE_DIR/remote/remote.sh" ] && HIHI_INTERNAL=1 HIHI_STATE_DIR="$STATE_DIR" HIHI_DEBUG="$debug" "$SHARE_DIR/remote/remote.sh" _status || true
+            for bpid in ${bg_pids[@]:+"${bg_pids[@]}"}; do wait "$bpid" 2>/dev/null || true; done
+            if [ "${#vpn_pids[@]}" -gt 0 ]; then
+                printf '\033[1;36mVPN Status:\033[0m\n'
+                local i
+                for ((i=0; i<${#p_id[@]}; i++)); do
+                    [ -n "${p_gw[$i]}" ] || continue
+                    pid="${p_id[$i]}"
+                    printf '  \033[1;35m%s\033[0m' "$pid"
+                    [ "${p_sf[$i]}" = "1" ] && printf ' \033[1;33m[safe]\033[0m'
+                    printf '\n'
+                    if [ -s "$vpn_tmp/$pid.done" ]; then
+                        cat "$vpn_tmp/$pid.done"
+                    else
+                        printf '    VPN status unavailable\n'
+                    fi
+                done
+                printf '\n'
+            fi
+            rm -rf "$vpn_tmp"
+            return 0
+        fi
+
+        # Compact / responsive mode
+        cols="${COLUMNS:-}"
+        [ -n "$cols" ] || cols=$(tput cols 2>/dev/null || echo 100)
+        case "$cols" in ''|*[!0-9]*) cols=100 ;; esac
+        term_lines=$(tput lines 2>/dev/null || echo 40)
+        case "$term_lines" in ''|*[!0-9]*) term_lines=40 ;; esac
+        if [ "$cols" -ge 95 ]; then layout="table"; else layout="list"; fi
+
+        local wg_ep="" wg_addr="" vpn_hdr=""
+        if [ "$USE_VPN" -eq 1 ] && [ -n "$WG_CONF" ] && [ -r "$WG_CONF" ]; then
+            wg_ep=$(awk -F'=' '/^[[:space:]]*Endpoint[[:space:]]*=/{gsub(/[ \t\r]/,"",$2);sub(/:.*/,"",$2);print $2;exit}' "$WG_CONF")
+            wg_addr=$(awk -F'=' '/^[[:space:]]*Address[[:space:]]*=/{gsub(/[ \t\r]/,"",$2);print $2;exit}' "$WG_CONF")
+            vpn_hdr="vpn on (${wg_ep:-wg0}${wg_addr:+ · $wg_addr})"
+        elif [ "$USE_VPN" -eq 1 ]; then
+            vpn_hdr="vpn on"
+        else
+            vpn_hdr="vpn off"
+        fi
+
+        local footer_text="" unmanaged_out="" remote_out="" config_out=""
+        unmanaged_out=$(show_unmanaged_containers)
+        [ -x "$SHARE_DIR/remote/remote.sh" ] && remote_out=$(HIHI_INTERNAL=1 HIHI_STATE_DIR="$STATE_DIR" HIHI_DEBUG="$debug" HIHI_COLS="$cols" "$SHARE_DIR/remote/remote.sh" _status --compact || true)
+        config_out=$(printf '\033[1;36mConfig:\033[0m\n  L1 %s  \033[2m·\033[0m  L2 %s\n  \033[2mRun `hihi ls -v` for full mounts, DNS/IPv6, and device timestamps.\033[0m\n' "$(short_path "$SHARE_DIR")" "$(short_path "$CFG_DIR")")
+        footer_text="${unmanaged_out}${remote_out}${config_out}"
+        local footer_lines=0
+        if [ -n "$footer_text" ]; then
+            footer_lines=$(printf '%s\n' "$footer_text" | wc -l | tr -d ' ')
+        fi
+
+        local n="${#p_id[@]}" pair_lines=0
+        if [ "$n" -eq 0 ]; then
+            pair_lines=2
+        elif [ "$layout" = "table" ]; then
+            pair_lines=$((n + 3))
+        else
+            pair_lines=$((n * 2 + 2))
+        fi
+        local total_lines=$((3 + pair_lines + footer_lines))
+
+        local live=0
+        if [ -t 1 ] && [ "${#vpn_pids[@]}" -gt 0 ] && [ "$total_lines" -lt "$term_lines" ]; then
+            live=1
+        fi
+
+        if [ "$live" -eq 0 ]; then
+            for bpid in ${bg_pids[@]:+"${bg_pids[@]}"}; do wait "$bpid" 2>/dev/null || true; done
+        fi
+
+        local ws_w=$((cols - 68))
+        [ "$ws_w" -lt 24 ] && ws_w=24
+        [ "$ws_w" -gt 48 ] && ws_w=48
+
+        print_pair_entry() {
+            local idx="$1" vpn_spec="$2"
+            local pid="${p_id[$idx]}" ws_s cnt="${p_cnt[$idx]}" flg="${p_flg[$idx]}"
+            ws_s=$(short_path "${p_ws[$idx]}")
+            local vpn_col="${vpn_spec%%|*}" vpn_raw="${vpn_spec#*|}"
+            if [ "$layout" = "table" ]; then
+                local ws_t pad=""
+                ws_t=$(trunc_path "$ws_s" "$ws_w")
+                local pad_n=$((26 - ${#vpn_raw}))
+                [ "$pad_n" -gt 0 ] && printf -v pad '%*s' "$pad_n" ''
+                printf '  \033[1;35m%-5s\033[0m  %-*s  %-15s  %b%s  %s' "$pid" "$ws_w" "$ws_t" "$cnt" "$vpn_col" "$pad" "$flg"
+            else
+                local flg_tag="" max_ws=$((cols - 11))
+                [ -n "$flg" ] && { flg_tag=" [$flg]"; max_ws=$((max_ws - ${#flg_tag})); }
+                local ws_t
+                ws_t=$(trunc_path "$ws_s" "$max_ws")
+                printf '  \033[1;35m%-5s\033[0m  %s\033[2m%s\033[0m\n         %s \033[2m·\033[0m %b' "$pid" "$ws_t" "$flg_tag" "$cnt" "$vpn_col"
+            fi
+        }
+
+        printf '\033[1;35mhihi\033[0m \033[2mv%s  ·  %s\033[0m\n\n' "$HIHI_VERSION" "$vpn_hdr"
+        if [ "$n" -eq 0 ]; then
+            printf '\033[1;36mPairs:\033[0m \033[2mnone\033[0m\n\n'
+        else
+            printf '\033[1;36mPairs\033[0m \033[2m(%d running)\033[0m\n' "$n"
+            if [ "$layout" = "table" ]; then
+                printf '  \033[2m%-5s  %-*s  %-15s  %-26s  %s\033[0m\n' "ID" "$ws_w" "WORKSPACE" "CONTAINERS" "VPN EXIT" "FLAGS"
+            fi
+            local i vspec
+            for ((i=0; i<n; i++)); do
+                if [ -z "${p_gw[$i]}" ]; then
+                    vspec='\033[2m-\033[0m|-'
+                elif [ "$live" -eq 1 ]; then
+                    vspec='\033[2mchecking...\033[0m|checking...'
+                else
+                    vspec=$(format_vpn_cell "$vpn_tmp/${p_id[$i]}.done")
+                fi
+                print_pair_entry "$i" "$vspec"
+                printf '\n'
+            done
+            printf '  \033[2mflags: r = remote · s = safe · pa = project-agents\033[0m\n\n'
+        fi
+
+        [ -n "$footer_text" ] && printf '%s\n' "$footer_text"
+
+        if [ "$live" -eq 1 ]; then
+            local pending="${#vpn_pids[@]}"
+            local -a done_arr=()
+            local i
+            for ((i=0; i<n; i++)); do done_arr+=(0); done
+            while [ "$pending" -gt 0 ]; do
+                local progressed=0
+                for ((i=0; i<n; i++)); do
+                    [ "${done_arr[$i]}" -eq 0 ] || continue
+                    [ -n "${p_gw[$i]}" ] || { done_arr[$i]=1; continue; }
+                    pid="${p_id[$i]}"
+                    if [ -f "$vpn_tmp/$pid.done" ]; then
+                        done_arr[$i]=1
+                        pending=$((pending - 1))
+                        progressed=1
+                        local vspec up_lines
+                        vspec=$(format_vpn_cell "$vpn_tmp/$pid.done")
+                        if [ "$layout" = "table" ]; then
+                            up_lines=$(( (n - 1 - i) + 2 + footer_lines ))
+                            printf '\033[%dA\r\033[K' "$up_lines"
+                            print_pair_entry "$i" "$vspec"
+                            printf '\033[%dB\r' "$up_lines"
+                        else
+                            up_lines=$(( (n - 1 - i) * 2 + 2 + footer_lines ))
+                            printf '\033[%dA\r\033[K' "$up_lines"
+                            local vpn_col="${vspec%%|*}"
+                            printf '         %s \033[2m·\033[0m %b' "${p_cnt[$i]}" "$vpn_col"
+                            printf '\033[%dB\r' "$up_lines"
+                        fi
+                    fi
+                done
+                [ "$pending" -gt 0 ] && [ "$progressed" -eq 0 ] && sleep 0.1
+            done
+            for bpid in ${bg_pids[@]:+"${bg_pids[@]}"}; do wait "$bpid" 2>/dev/null || true; done
+        fi
+
+        rm -rf "$vpn_tmp"
+    }
+
+    if [ "$watch" -eq 1 ] && [ -t 1 ]; then
+        trap 'printf "\033[?25h"; exit 0' INT TERM
+        while true; do
+            printf '\033[H\033[2J'
+            render_status
+            sleep 3
+        done
+    else
+        render_status
+    fi
+    exit 0
+fi
+
+if [ "$mode" != "browser" ]; then
+    for d in "$PROJ_DIR" "$PWD/.chat" "$PWD/.chat/pi"; do
+        [ ! -L "$d" ] || die "refusing linked workspace state: $d"
+        mkdir -p "$d"
+    done
+    if [ ! -e "$PROJ_DIR/.gitignore" ]; then (set -C; printf '*\n!.gitignore\n!agents/\n!agents/**\n' > "$PROJ_DIR/.gitignore"); fi
+    if [ ! -e "$PWD/.chat/.gitignore" ]; then (set -C; printf '*\n' > "$PWD/.chat/.gitignore"); fi
+    seed_config "$PROJ_DIR"
+fi
+mkdir -p "$CFG_DIR/settings/pi" "$STATE_DIR"
+
+scratch=$(mktemp -d)
+pkg_tmp="$scratch/packages" env_file="$scratch/env"
+if [ "$mode" != "browser" ]; then
+    CLI_IMAGE=${CLI_IMAGE:-hihi-cli:latest}
+    [ "$CLI_IMAGE" != "$VPN_IMAGE" ] || die "CLI and VPN images must differ"
+    if [ "$CLI_IMAGE" = hihi-cli:latest ]; then
+        merge_packages_conf "$pkg_tmp" "$PROJ_DIR/packages.conf"
+    elif [ "${HIHI_SAFE:-0}" != 1 ]; then
+        # An explicit user/host image is self-managed. Never build into its tag.
+        image_id "$CLI_IMAGE" >/dev/null || die "custom image not found locally: $CLI_IMAGE"
+    fi
+fi
+if [ "$USE_VPN" = 1 ]; then
+    [ -n "$WG_CONF" ] && [ -f "$WG_CONF" ] && [ -r "$WG_CONF" ] || die "WireGuard [Interface] not found in user configuration"
+    ensure_image "$VPN_IMAGE" "$SHARE_DIR/container/vpn.Dockerfile" 0 0
+fi
+if [ "$mode" = "browser" ] || [ "$USE_BROWSER" = 1 ]; then
+    ensure_image "$BROWSER_IMAGE" "$SHARE_DIR/container/browser.Dockerfile" 0 0
+fi
+if [ "$mode" != "browser" ] && [ "$CLI_IMAGE" = hihi-cli:latest ]; then
+    ensure_image "$CLI_IMAGE" "$SHARE_DIR/container/cli.Dockerfile" 0 0 "$pkg_tmp"
+fi
+publish_images
+if [ "$mode" != "browser" ] && [ -s "$pkg_tmp.project" ]; then
+    # Keep one tag per package set. A refreshed shared image invalidates its build hash.
+    base_id=$(image_id "$CLI_IMAGE") || die "missing shared CLI image"
+    [[ "$base_id" =~ ^sha256:[0-9a-f]{64}$ ]] || die "invalid shared image ID"
+    pkg_hash=$("${HASH_CMD[@]}" "$pkg_tmp.project" | awk '{print substr($1,1,12)}')
+    CLI_IMAGE="hihi-cli:pkg-$pkg_hash"
+    [ "$CLI_IMAGE" != "$VPN_IMAGE" ] || die "CLI and VPN images must differ"
+    ensure_image "$CLI_IMAGE" "$SHARE_DIR/container/cli.Dockerfile" 0 0 "$pkg_tmp.project" "" "$base_id"
+    publish_images
+fi
+
+# Docker reserves names atomically. Never use a requested name as proof of ownership.
+names=$(docker ps -a --format '{{.Names}}') || die "cannot list Docker containers"
+for ((i=0; i<10; i++)); do
+    rid=$(printf '%05d' $(( (RANDOM * 3 + $$) % 90000 + 10000 )))
+    case $'\n'"$names"$'\n' in *$'\n'"hihi-cli-$rid"$'\n'*|*$'\n'"hihi-gw-$rid"$'\n'*|*$'\n'"hihi-browser-$rid"$'\n'*) continue ;; esac
+    break
+done
+[ "$i" -lt 10 ] || die "no free container pair ID"
+vpn_name="hihi-gw-$rid" cli_name="hihi-cli-$rid" browser_name="hihi-browser-$rid" log_pid="" bg_started=0 remote_bg=0
+[ "$remote" -eq 1 ] && [ "$debug" -eq 0 ] && remote_bg=1
+prune_sessions || true
+agents_tmp=$(mktemp -d "$STATE_DIR/agents-$rid.XXXXXXXX")
+cleanup() {
+    local rc=$? file cid left retained=0
+    trap - EXIT
+    set +e
+    rm -rf "$scratch"
+    [ -z "$log_pid" ] || { pkill -P "$log_pid" 2>/dev/null; kill "$log_pid" 2>/dev/null; }
+    if [ "$bg_started" = 0 ]; then
+        for file in "$agents_tmp/cli.cid" "$agents_tmp/browser.cid" "$agents_tmp/gw.cid"; do
+            [ -s "$file" ] || continue
+            cid=$(<"$file")
+            [[ "$cid" =~ ^[0-9a-f]{64}$ ]] || { retained=1; continue; }
+            if ! docker rm -f "$cid" >/dev/null 2>&1; then
+                left=$(docker ps -aq --no-trunc --filter "id=$cid") || retained=1
+                [ -z "$left" ] || retained=1
+            fi
+        done
+        [ "$retained" = 1 ] || rm -rf "$agents_tmp"
+        if [ "$remote" = 1 ]; then HIHI_INTERNAL=1 HIHI_STATE_DIR="$STATE_DIR" "$SHARE_DIR/remote/remote.sh" _cleanup; fi
+    fi
+    exit "$rc"
+}
+trap cleanup EXIT
+labels=(--label "$owner_label" --label com.docker.compose.project=hihi --label "hihi.workspace=$PWD"
+        --label "hihi.remote=$remote" --label "hihi.session=${agents_tmp##*/}" --label "hihi.safe=${HIHI_SAFE:-0}")
+
+if [ "$USE_VPN" -eq 1 ]; then
+    dns_args=()
+    # Limit the gateway mount to WireGuard sections. Do not expose [env] or tunnel credentials.
+    awk '/^[[:space:]]*\[/{wg=($0 ~ /^[[:space:]]*\[(Interface|Peer)\][[:space:]]*(#.*)?$/)} wg' "$WG_CONF" > "$scratch/wg.conf"
+    grep -Eq '^[[:space:]]*\[Interface\]' "$scratch/wg.conf" || die "no WireGuard interface in $WG_CONF"
+    # The gateway drops DAC_OVERRIDE. Its one read-only input lives in our private 0700 scratch directory.
+    chmod 0444 "$scratch/wg.conf"
+    dns_list=$(awk -F'=' '/^[[:space:]]*DNS[[:space:]]*=/{sub(/#.*/,"",$2);gsub(/[, \r]/," ",$2); print $2; exit}' "$scratch/wg.conf")
+    [[ "$dns_list" != *[!0-9.\ ]* ]] || die "WireGuard DNS must contain IPv4 addresses"
+    for d in $dns_list; do
+        valid_ip "$d" || die "invalid IPv4 DNS address"
+        dns_args+=(--dns="$d")
+    done
+    [ "${#dns_args[@]}" -gt 0 ] || dns_args=(--dns=162.252.172.57 --dns=149.154.159.92)
+
+    gw_extra=()
+    if [ "$mode" = "browser" ]; then
+        bind_port="$BROWSER_PORT"
+        [ "$bind_port" = auto ] && bind_port=0
+        gw_extra+=(-e "HIHI_BROWSER_PORT=6080" -p "127.0.0.1:${bind_port}:6080")
+    fi
+    docker run -d --cidfile "$agents_tmp/gw.cid" --name "$vpn_name" --add-host=host.docker.internal:host-gateway "${labels[@]}" --label "com.docker.compose.service=$vpn_name" \
+        --cap-drop=ALL --cap-add=NET_ADMIN --security-opt=no-new-privileges:true \
+        --sysctl net.ipv6.conf.all.disable_ipv6=1 --sysctl net.ipv6.conf.default.disable_ipv6=1 \
+        --read-only --tmpfs /run:rw,nosuid,nodev,noexec,size=4m --tmpfs /tmp:rw,nosuid,nodev,noexec,size=4m \
+        ${HIHI_VPN_MTU:+-e "HIHI_VPN_MTU=$HIHI_VPN_MTU"} \
+        ${HIHI_HOST_PORTS:+-e "HIHI_HOST_PORTS=$HIHI_HOST_PORTS"} \
+        ${HIHI_HOST_IP:+-e "HIHI_HOST_IP=$HIHI_HOST_IP"} \
+        ${gw_extra[@]:+"${gw_extra[@]}"} \
+        -v "$scratch/wg.conf:/etc/wireguard/wg0.conf:ro" "${dns_args[@]}" "$VPN_IMAGE" >/dev/null
+    gw_id=$(<"$agents_tmp/gw.cid")
+    [[ "$gw_id" =~ ^[0-9a-f]{64}$ ]] || die "missing gateway ID"
+    if ! docker exec "$gw_id" sh -c 'i=0; until test -f /run/wg.ready; do i=$((i+1)); [ "$i" -lt 50 ] || exit 1; sleep 0.2; done'; then
+        docker logs --tail 15 "$gw_id" >&2 || true
+        die "VPN exited or was not ready in 10 seconds. Check endpoint, DNS and WireGuard settings."
+    fi
+    rm -f "$scratch/wg.conf"
+    if [ "$debug" -eq 1 ]; then
+        printf '[hihi] conf=%s dns=%s\n' "$WG_CONF" "${dns_args[*]}" >&2
+        docker exec "$gw_id" sh -c 'wg show wg0; ip -4 route; iptables -L -n -v' >&2
+    fi
+fi
+
+uid=$(id -u); gid=$(id -g)
+if [ "$mode" = "browser" ]; then
+    bind_port="$BROWSER_PORT"
+    [ "$bind_port" = auto ] && bind_port=0
+    browser_args=(--cidfile "$agents_tmp/browser.cid" --name "$browser_name" "${labels[@]}" --label "com.docker.compose.service=$browser_name"
+        --cap-drop=ALL --security-opt=no-new-privileges:true --read-only
+        --tmpfs "/tmp:rw,nosuid,nodev,size=512m,uid=$uid,gid=$gid,mode=0700" --shm-size=512m --user "$uid:$gid"
+        -e "HIHI_BROWSER_CLIPBOARD=$BROWSER_CLIPBOARD")
+    [ "$cli_dl_pwd" = 1 ] && [ -z "$cli_dl" ] && cli_dl="$PWD"
+    if [ -n "$cli_dl" ]; then
+        cli_dl=$(expand_tilde "$cli_dl")
+        [ ! -L "$cli_dl" ] || die "refusing linked download directory: $cli_dl"
+        [ -d "$cli_dl" ] || die "download directory not found: $cli_dl"
+        browser_args+=(-v "$cli_dl:/tmp/Downloads:rw")
+    fi
+    if [ "$USE_VPN" -eq 1 ]; then
+        browser_args+=(--network="container:$gw_id")
+    else
+        browser_args+=(-p "127.0.0.1:${bind_port}:6080")
+    fi
+    docker run -d "${browser_args[@]}" "$BROWSER_IMAGE" disposable ${cli_args[@]:+"${cli_args[@]}"} >/dev/null
+    browser_id=$(<"$agents_tmp/browser.cid")
+    [[ "$browser_id" =~ ^[0-9a-f]{64}$ ]] || die "missing browser container ID"
+    if [ "$bind_port" = 0 ]; then
+        port_src="$browser_id"
+        [ "$USE_VPN" -eq 1 ] && port_src="$gw_id"
+        actual_port=$(docker port "$port_src" 6080/tcp 2>/dev/null | awk -F: 'NR==1{print $NF; exit}')
+        [[ "$actual_port" =~ ^[1-9][0-9]{0,4}$ ]] || die "could not determine assigned browser port"
+    else
+        actual_port="$bind_port"
+    fi
+    i=0
+    while [ "$i" -lt 50 ]; do
+        if curl -fsS "http://127.0.0.1:${actual_port}/vnc.html" >/dev/null 2>&1; then break; fi
+        [ "$(docker inspect -f '{{.State.Running}}' "$browser_id" 2>/dev/null || echo false)" = "true" ] || {
+            docker logs --tail 20 "$browser_id" >&2 || true
+            die "browser container exited unexpectedly"
+        }
+        i=$((i + 1))
+        sleep 0.2
+    done
+    [ "$i" -lt 50 ] || die "browser UI did not become ready on 127.0.0.1:${actual_port}"
+    browser_url="http://127.0.0.1:${actual_port}/vnc.html?autoconnect=1&resize=remote"
+    printf '\033[1;35m[hihi-browser]\033[0m disposable browser ready: \033[1;36m%s\033[0m\n' "$browser_url"
+    [ -z "$cli_dl" ] || printf '\033[2m  Downloads: %s -> /tmp/Downloads\033[0m\n' "$(short_path "$cli_dl")"
+    printf '\033[2m  Press Ctrl+C or close the browser window to stop and wipe session data.\033[0m\n'
+    if [ -t 0 ] && command -v open >/dev/null 2>&1; then open "$browser_url" >/dev/null 2>&1 || true; fi
+    rc=0
+    docker wait "$browser_id" >/dev/null || rc=$?
+    exit "$rc"
+fi
+
+if [ "$USE_BROWSER" = 1 ]; then
+    browser_args=(--cidfile "$agents_tmp/browser.cid" --name "$browser_name" "${labels[@]}" --label "com.docker.compose.service=$browser_name"
+        --cap-drop=ALL --security-opt=no-new-privileges:true --read-only
+        --tmpfs "/tmp:rw,nosuid,nodev,size=512m,uid=$uid,gid=$gid,mode=0700" --shm-size=512m --user "$uid:$gid")
+    if [ "$USE_VPN" -eq 1 ]; then
+        browser_args+=(--network="container:$gw_id")
+    else
+        browser_args+=(--add-host=host.docker.internal:host-gateway)
+    fi
+    docker run -d "${browser_args[@]}" "$BROWSER_IMAGE" headless >/dev/null
+    browser_id=$(<"$agents_tmp/browser.cid")
+    [[ "$browser_id" =~ ^[0-9a-f]{64}$ ]] || die "missing headless browser ID"
+    i=0
+    while [ "$i" -lt 50 ]; do
+        if docker exec "$browser_id" sh -c 'grep -q ":2406 " /proc/net/tcp' 2>/dev/null; then break; fi
+        [ "$(docker inspect -f '{{.State.Running}}' "$browser_id" 2>/dev/null || echo false)" = "true" ] || {
+            docker logs --tail 20 "$browser_id" >&2 || true
+            die "headless browser exited unexpectedly"
+        }
+        i=$((i + 1))
+        sleep 0.2
+    done
+    [ "$i" -lt 50 ] || die "headless browser CDP did not become ready on 127.0.0.1:9222"
+fi
+
+load_kv env "$env_file" "$SHARE_DIR/config/hihi.conf" "$CFG_DIR/hihi.conf" "$PROJ_DIR/hihi.conf"
+
+host_pwd=$(short_path "$PWD")
+run_args=(--cidfile "$agents_tmp/cli.cid" --name "$cli_name" "${labels[@]}" --label "com.docker.compose.service=$cli_name"
+    --cap-drop=ALL --security-opt=no-new-privileges:true --read-only --tmpfs "/tmp:rw,nosuid,nodev,size=512m,uid=$uid,gid=$gid,mode=0700"
+    --user "$uid:$gid" -e HOME=/home/hihi -e HIHI_VERSION="$HIHI_VERSION" -e HIHI_CONTAINER="$cli_name" -e HIHI_HOST_PWD="$host_pwd"
+    -e HIHI_PROJECT="${PWD##*/}" -e PI_CODING_AGENT_DIR=/tmp/settings/pi -e PI_CODING_AGENT_SESSION_DIR=/home/hihi/.chat/pi
+    ${HIHI_HOST_IP:+-e "HIHI_HOST_IP=$HIHI_HOST_IP"} --env-file "$env_file" -v "$CFG_DIR/settings/pi:/tmp/settings/pi" -v "$PWD:/home/hihi" -w /home/hihi)
+if [ "$USE_BROWSER" = 1 ]; then
+    run_args+=(-e HIHI_BROWSER_CDP=http://127.0.0.1:9222)
+fi
+if [ "${HIHI_SCHEDULE_RUN:-0}" = 1 ] && [ "${cli_args[0]:-}" = pi ]; then
+    progress=/tmp/hihi-schedule.ts
+    cp "$SHARE_DIR/schedule/progress.ts" "$agents_tmp/progress.ts"
+    run_args+=(-v "$agents_tmp/progress.ts:$progress:ro")
+    cli_args=(pi --extension "$progress" "${cli_args[@]:1}")
+    printf '[hihi] starting Pi in %s\n' "$cli_name" >&2
+fi
+for layer in "$SHARE_DIR/agents" "$CFG_DIR/agents" "$PROJ_DIR/agents"; do
+    [ -d "$layer" ] || continue
+    [ ! -L "$layer" ] || die "refusing linked agent layer: $layer"
+    for f in AGENTS.md ENVIRONMENT.md skills references extensions; do
+        [ ! -L "$layer/$f" ] || die "refusing linked agent input: $layer/$f"
+    done
+    if [ -f "$layer/AGENTS.md" ]; then { cat "$layer/AGENTS.md"; printf '\n'; } >> "$agents_tmp/AGENTS.md"; fi
+    if [ -f "$layer/ENVIRONMENT.md" ]; then cp "$layer/ENVIRONMENT.md" "$agents_tmp/ENVIRONMENT.md"; fi
+    for d in skills references extensions; do
+        [ -d "$layer/$d" ] || continue
+        # Link immutable installed assets into a session, so an update cannot empty live mounts.
+        if [ "$layer" = "$SHARE_DIR/agents" ]; then
+            if [[ "$OSTYPE" = darwin* ]]; then copy_mode=-cR; else copy_mode=-al; fi
+            if ! cp "$copy_mode" "$layer/$d" "$agents_tmp/$d" 2>/dev/null; then
+                rm -rf "${agents_tmp:?}/$d"
+                cp -R "$layer/$d" "$agents_tmp/$d"
+            fi
+            continue
+        fi
+        mkdir -p "$agents_tmp/$d"
+        for entry in "$layer/$d/"*; do
+            [ -e "$entry" ] || continue
+            [ ! -L "$entry" ] || die "refusing linked agent entry: $entry"
+            dest="$agents_tmp/$d/${entry##*/}"
+            rm -rf "$dest"
+            cp -R "$entry" "$dest"
+        done
+    done
+done
+for f in AGENTS.md ENVIRONMENT.md; do
+    [ ! -L "$CFG_DIR/settings/pi/$f" ] || die "refusing linked settings file: $f"
+    if [ -s "$agents_tmp/$f" ]; then
+        [ -e "$CFG_DIR/settings/pi/$f" ] || (set -C; : > "$CFG_DIR/settings/pi/$f")
+        run_args+=(-v "$agents_tmp/$f:/tmp/settings/pi/$f:ro")
+    fi
+done
+for d in skills references extensions; do
+    [ -d "$agents_tmp/$d" ] && { mkdir -p "$CFG_DIR/settings/pi/$d"; run_args+=(-v "$agents_tmp/$d:/tmp/settings/pi/$d:ro"); }
+done
+if [ "$USE_VPN" -eq 1 ]; then
+    run_args+=(--network="container:$gw_id" -e HIHI_GATEWAY=1)
+elif [ "$USE_BROWSER" = 1 ]; then
+    run_args+=(--network="container:$browser_id")
+else
+    run_args+=(--add-host=host.docker.internal:host-gateway)
+fi
+if [ "$remote" -eq 1 ]; then
+    run_args+=(-i --rm)
+    [ -x "$SHARE_DIR/remote/remote.sh" ] || die "remote module not installed"
+    HIHI_INTERNAL=1 HIHI_STATE_DIR="$STATE_DIR" "$SHARE_DIR/remote/remote.sh" _ensure
+elif [ -t 0 ] && [ -t 1 ]; then
+    run_args+=(-it)
+else
+    run_args+=(-i)
+fi
+
+printf 'time=%s\nworkspace=%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$PWD" > "$STATE_DIR/last_run"
+rc=0
+if [ "$remote_bg" -eq 1 ]; then
+    docker run -d "${run_args[@]}" "$CLI_IMAGE" ${cli_args[@]:+"${cli_args[@]}"} >/dev/null
+    [[ "$(<"$agents_tmp/cli.cid")" =~ ^[0-9a-f]{64}$ ]] || die "missing remote container ID"
+    bg_started=1
+    printf '\033[1;35m[hihi-remote]\033[0m started \033[1;32m%s\033[0m \033[2m(%s)\033[0m · stop with \x27hihi stop %s\x27\n\n' "$cli_name" "$host_pwd" "$rid"
+    exit 0
+elif [ "$remote" -eq 1 ]; then
+    touch "$STATE_DIR/remote.log"
+    ( trap 'exit 0' INT TERM; tail -n 0 -F "$STATE_DIR/remote.log" 2>/dev/null | awk -v tag="[$cli_name]" 'index($0, tag) { print; fflush() }' ) &
+    log_pid=$!
+    docker run "${run_args[@]}" "$CLI_IMAGE" ${cli_args[@]:+"${cli_args[@]}"} >/dev/null &
+    dr_pid=$!
+    wait "$dr_pid" || rc=$?
+    pkill -P "$log_pid" 2>/dev/null || true
+    kill "$log_pid" 2>/dev/null || true
+    wait "$log_pid" 2>/dev/null || true
+    log_pid=""
+else
+    docker run "${run_args[@]}" "$CLI_IMAGE" ${cli_args[@]:+"${cli_args[@]}"} || rc=$?
+fi
+if [ "${HIHI_SCHEDULE_RUN:-0}" != 1 ]; then printf '\n'; fi
+exit "$rc"
+}
+
+main "$@"

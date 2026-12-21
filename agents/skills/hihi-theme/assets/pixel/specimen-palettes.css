@@ -1,0 +1,40 @@
+/* Sample palettes for the offline specimen; not part of the pixel UI theme. */
+.px-ui {
+  --px-paper: #f1eee5;
+  --px-page: #faf8f1;
+  --px-ink: #343c31;
+  --px-muted: #626b5c;
+  --px-line: #d9d9ca;
+  --px-edge: #7d8174;
+  --px-primary: #586c49;
+  --px-primary-strong: #394d31;
+  --px-on-primary: #faf8f1;
+  --px-focus: #394d31;
+  --px-soft: #e7ebdc;
+  --px-ochre: #b78943;
+  --px-rose: #b77767;
+  --px-blue: #6c8c93;
+  --px-warm-ink: #805e29;
+  --px-alert-ink: #8c5146;
+  --px-cool-ink: #48676e;
+  --px-shadow: #d8dccd;
+  color-scheme: light;
+}
+
+.px-ui[data-px-theme="clay"] {
+  --px-paper: #f3ece2;
+  --px-page: #fffaf2;
+  --px-ink: #44392f;
+  --px-muted: #716052;
+  --px-line: #ded0bc;
+  --px-edge: #8c7666;
+  --px-primary: #835738;
+  --px-primary-strong: #61402c;
+  --px-on-primary: #fffaf2;
+  --px-focus: #61402c;
+  --px-warm-ink: #805321;
+  --px-alert-ink: #8c453f;
+  --px-cool-ink: #45666f;
+  --px-soft: #ebe0d0;
+  --px-shadow: #ddcdb9;
+}

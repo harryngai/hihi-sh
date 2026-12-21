@@ -1,0 +1,40 @@
+{
+  "deckId": "welcome-to-hihi",
+  "revision": "1.0.0",
+  "pages": 10,
+  "pageIds": [
+    "p01",
+    "p02",
+    "p03",
+    "p04",
+    "p05",
+    "p06",
+    "p07",
+    "p08",
+    "p09",
+    "p10"
+  ],
+  "stateIds": [
+    "p01-complete",
+    "p02-complete",
+    "p03-complete",
+    "p04-complete",
+    "p05-complete",
+    "p06-complete",
+    "p07-complete",
+    "p08-complete",
+    "p09-complete",
+    "p10-complete"
+  ],
+  "static": true,
+  "fallbacks": {
+    "light": [],
+    "dark": []
+  },
+  "files": [
+    "welcome-to-hihi-light.pptx",
+    "welcome-to-hihi-light.pdf",
+    "welcome-to-hihi-dark.pptx",
+    "welcome-to-hihi-dark.pdf"
+  ]
+}

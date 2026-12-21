@@ -1,0 +1,81 @@
+# ---
+# name: hihi.conf.template
+# description: User and project override template for hihi (settings, env keys, and WireGuard).
+# version: 1.12.13
+# updated: 2026.12.18
+# ---
+# Host: ~/.config/hihi/hihi.conf. Project: .hihi/hihi.conf. Keep both private (0600).
+# Uncomment section headers as well as keys. Use one KEY = value per line.
+# Project may set HIHI_AUTO_BUILD, HIHI_BROWSER and literal [env] values only.
+# Other [hihi] settings, host inheritance and WireGuard are user-only.
+
+# [hihi]
+# HIHI_AUTO_BUILD = 1             # rebuild changed shared inputs on startup (default 0)
+#
+# -- User only: container images --
+# The standard CLI adds Project packages on launch. Other images must exist
+# locally and are never rebuilt or extended by hihi.
+# HIHI_CLI_IMAGE = hihi-cli:latest
+# HIHI_VPN_IMAGE = hihi-gw:latest
+# HIHI_BROWSER_IMAGE = hihi-browser:latest
+# HIHI_BROWSER = 0                # attach headless Chromium sidecar (HIHI_BROWSER_CDP) for Pi
+# HIHI_BROWSER_PORT = auto        # host loopback port for 'hihi browser' (auto = random free port)
+# HIHI_BROWSER_CLIPBOARD = 0      # allow clipboard sync with host in 'hihi browser' (off by default)
+#
+# -- VPN / WireGuard --
+# HIHI_VPN = 1
+# HIHI_VPN_MTU = 1380
+# HIHI_HOST_PORTS = 11434,1234    # local model TCP ports through the gateway, or none
+# HIHI_HOST_IP = 192.168.1.10     # optional IPv4 address of a trusted local model host
+# HIHI_CONF = /path/to/wg0.conf   # optional: external WireGuard file instead of [Interface]/[Peer] below
+#
+# -- Remote UI --
+# HIHI_REMOTE_PORT = 8765
+# HIHI_REMOTE_CF = 1
+# HIHI_REMOTE_LOCAL = 1
+# HIHI_REMOTE_LAN = 0             # Warning: plain HTTP for local testing only; do not use on public Wi-Fi
+# HIHI_REMOTE_AUTH = auto         # auto | totp | passkey | none (no second factor)
+# Use hihi remote setup <hostname> on the host to populate HIHI_CF_URL and HIHI_CF_TOKEN.
+
+# [env]
+# A non-empty value is passed literally. An empty USER key opts into inheriting
+# that one host variable. Omitted and commented keys do not import host secrets.
+# Values here are visible to all code in the container. Avoid global credentials.
+# -- Cloud AI Providers --
+# ANTHROPIC_API_KEY =
+# OPENAI_API_KEY =
+# GEMINI_API_KEY =
+# OPENROUTER_API_KEY =
+# XAI_API_KEY =
+# GROQ_API_KEY =
+# MISTRAL_API_KEY =
+# DEEPSEEK_API_KEY =
+#
+# -- Ollama (Host / LAN) --
+# OLLAMA_BASE_URL = http://host.docker.internal:11434/v1   # optional: auto-detected if unset
+# OLLAMA_API_KEY =                # optional: only needed behind an authenticated proxy
+# OLLAMA_MODELS = qwen2.5-coder:7b,llama3.2   # comma-separated model IDs (leave empty to auto-discover)
+#
+# -- LM Studio (Host / LAN) --
+# LMSTUDIO_BASE_URL = http://host.docker.internal:1234/v1  # optional: auto-detected if unset
+# LMSTUDIO_API_KEY =              # optional: only needed behind an authenticated proxy
+# LMSTUDIO_MODELS = qwen3-coder-30b,deepseek-r1-distill-qwen-14b   # comma-separated model IDs (leave empty to auto-discover)
+#
+# -- Tools & Deployment --
+# Prefer host-only Cloudflare credentials for remote setup, outside [env].
+# GH_TOKEN =
+# GITHUB_TOKEN =
+# CLOUDFLARE_API_TOKEN =
+# CLOUDFLARE_ACCOUNT_ID =
+
+# -- WireGuard Tunnel (used when HIHI_VPN = 1 and HIHI_CONF is unset) --
+# [Interface]
+# PrivateKey = <YOUR_SURFSHARK_PRIVATE_KEY>
+# Address = 10.14.0.2/16
+# DNS = 162.252.172.57, 149.154.159.92
+
+# [Peer]
+# PublicKey = <SURFSHARK_SERVER_PUBLIC_KEY>
+# AllowedIPs = 0.0.0.0/0
+# Endpoint = xx-xxx.prod.surfshark.com:51820
+# PersistentKeepalive = 25

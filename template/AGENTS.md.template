@@ -1,0 +1,5 @@
+<!--
+User / Project Agent Rules (appended after default AGENTS.md; later rules take precedence).
+Loaded together with default rules for all agents (Pi, Codex, Claude, Grok, Gemini).
+For agent-specific overrides, add CLAUDE.md or GEMINI.md in this same directory.
+-->

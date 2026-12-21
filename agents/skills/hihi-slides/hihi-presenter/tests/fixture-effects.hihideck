@@ -1,0 +1,251 @@
+{
+ "schema": "hihi-deck/1.0",
+ "id": "effects-check",
+ "revision": "1.0.0",
+ "title": "Effects check",
+ "language": "en",
+ "renderer": "svg/1",
+ "requires": [
+  "shared-objects",
+  "timing-windows",
+  "paired-themes",
+  "paths",
+  "gradients",
+  "glow",
+  "trace"
+ ],
+ "width": 1200,
+ "height": 675,
+ "themes": {
+  "light": {
+   "background": "#F5F1E8",
+   "surface": "#EAE2D3",
+   "text": "#242B28",
+   "muted": "#59615A",
+   "border": "#A0A99E",
+   "accent": "#A4512B",
+   "accentText": "#FFFFFF",
+   "focus": "#35745C",
+   "line": "#C4CBBD",
+   "mark": "#A4512B"
+  },
+  "dark": {
+   "background": "#17231E",
+   "surface": "#25382D",
+   "text": "#F4F0E4",
+   "muted": "#B4C3B7",
+   "border": "#77917E",
+   "accent": "#F2B186",
+   "accentText": "#17231E",
+   "focus": "#BAE9CC",
+   "line": "#425D4B",
+   "mark": "#F2B186"
+  }
+ },
+ "pages": [
+  {
+   "id": "fx",
+   "title": "Gradients, glow and tracing",
+   "entryStep": "fx-entry",
+   "completeStep": "fx-complete",
+   "steps": [
+    {
+     "id": "fx-entry",
+     "duration": 1,
+     "nodes": [
+      {
+       "id": "background",
+       "kind": "rect",
+       "x": 0,
+       "y": 0,
+       "w": 1200,
+       "h": 675,
+       "fill": "background"
+      },
+      {
+       "id": "title",
+       "kind": "text",
+       "x": 64,
+       "y": 96,
+       "text": "Gradients, glow and tracing",
+       "fontSize": 40,
+       "weight": 700,
+       "fill": "text"
+      },
+      {
+       "id": "panel",
+       "kind": "rect",
+       "x": 64,
+       "y": 160,
+       "w": 460,
+       "h": 300,
+       "r": 24,
+       "gradient": {
+        "type": "linear",
+        "angle": 30,
+        "stops": [
+         [
+          0,
+          "accent"
+         ],
+         [
+          1,
+          "surface"
+         ]
+        ]
+       }
+      },
+      {
+       "id": "orb",
+       "kind": "circle",
+       "x": 800,
+       "y": 310,
+       "r": 110,
+       "glow": 2,
+       "gradient": {
+        "type": "radial",
+        "stops": [
+         [
+          0,
+          "accent"
+         ],
+         [
+          1,
+          "background"
+         ]
+        ]
+       }
+      },
+      {
+       "id": "link",
+       "kind": "line",
+       "x": 560,
+       "y": 520,
+       "x2": 1130,
+       "y2": 520,
+       "stroke": "accent",
+       "strokeWidth": 6,
+       "trace": 0
+      }
+     ]
+    },
+    {
+     "id": "fx-complete",
+     "duration": 1.6,
+     "nodes": [
+      {
+       "id": "background",
+       "kind": "rect",
+       "x": 0,
+       "y": 0,
+       "w": 1200,
+       "h": 675,
+       "fill": "background"
+      },
+      {
+       "id": "title",
+       "kind": "text",
+       "x": 64,
+       "y": 96,
+       "text": "Gradients, glow and tracing",
+       "fontSize": 40,
+       "weight": 700,
+       "fill": "text"
+      },
+      {
+       "id": "panel",
+       "kind": "rect",
+       "x": 64,
+       "y": 160,
+       "w": 460,
+       "h": 300,
+       "r": 24,
+       "gradient": {
+        "type": "linear",
+        "angle": 30,
+        "stops": [
+         [
+          0,
+          "accent"
+         ],
+         [
+          1,
+          "surface"
+         ]
+        ]
+       }
+      },
+      {
+       "id": "orb",
+       "kind": "circle",
+       "x": 800,
+       "y": 310,
+       "r": 110,
+       "glow": 14,
+       "gradient": {
+        "type": "radial",
+        "stops": [
+         [
+          0,
+          "accent"
+         ],
+         [
+          1,
+          "background"
+         ]
+        ]
+       }
+      },
+      {
+       "id": "link",
+       "kind": "line",
+       "x": 560,
+       "y": 520,
+       "x2": 1130,
+       "y2": 520,
+       "stroke": "accent",
+       "strokeWidth": 6,
+       "trace": 1
+      },
+      {
+       "id": "wave",
+       "kind": "path",
+       "x": 64,
+       "y": 500,
+       "w": 460,
+       "h": 120,
+       "d": "M0 60 C 80 0 160 120 240 60 S 400 0 460 60",
+       "stroke": "accent",
+       "strokeWidth": 5,
+       "fill": "none",
+       "enter": "trace"
+      },
+      {
+       "id": "blob",
+       "kind": "path",
+       "x": 1000,
+       "y": 120,
+       "w": 140,
+       "h": 120,
+       "d": "M0 60 C 0 0 140 0 140 60 C 140 120 0 120 0 60 Z",
+       "gradient": {
+        "type": "linear",
+        "angle": 90,
+        "stops": [
+         [
+          0,
+          "accent"
+         ],
+         [
+          1,
+          "mark"
+         ]
+        ]
+       }
+      }
+     ]
+    }
+   ]
+  }
+ ]
+}

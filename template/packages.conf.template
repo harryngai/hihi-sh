@@ -1,0 +1,22 @@
+# ---
+# name: packages.conf.template
+# description: User and project extra packages template for hihi-cli (apt, npm, pip).
+# version: 1.12.3
+# updated: 2026.12.15
+# ---
+# Host: ~/.config/hihi/packages.conf. Project: .hihi/packages.conf.
+# Uncomment a section header and list one package per line. No command-line options.
+# Lists combine across layers. Identical entries are installed once per manager.
+# Review build inputs and package scripts before using a project. Never add secrets.
+# [run] is for trusted User or Default build steps only, not Project.
+# User changes: run hihi update once. Project additions: start a new session.
+# A custom CLI image is managed separately and does not receive package layers.
+
+# [apt]
+# jq
+
+# [npm]
+# typescript@5
+
+# [pip]
+# httpx==0.28.1

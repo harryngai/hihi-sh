@@ -1,0 +1,17 @@
+{
+  "schema": "hihi-notes/1.0",
+  "deckId": "welcome-to-hihi",
+  "revision": "1.0.0",
+  "notes": {
+    "p01": "Demonstration notes: A reusable stage for topic-specific motion. The presenter stays stable. The narrative stays yours.",
+    "p02": "Demonstration notes: Author the message, diagrams, and choreography. Keep navigation and window management in the shared runtime.",
+    "p03": "Demonstration notes: Declare scenes, identities, reading stops, and assets. The app validates compatibility before anything goes live.",
+    "p04": "Demonstration notes: Inspect any deck or slide without changing the audience. Go live is the deliberate handoff from preparation to output.",
+    "p05": "Demonstration notes: An anchor moves into the detail instead of vanishing. Persistent IDs and attached labels preserve the relationship.",
+    "p06": "Demonstration notes: Arrow keys navigate. Reveals stay distinct from pages. Pointer, highlights, and ink are overlays, not edits to your content.",
+    "p07": "Demonstration notes: Speaker notes are a separate, private file. Public decks, audience messages, and normal exports omit them.",
+    "p08": "Demonstration notes: Light and dark share structure, not identical colors. Motion preference and render quality remain independent.",
+    "p09": "Demonstration notes: PowerPoint and PDF are deliberate static companions. The complete export mapping preserves page order and count.",
+    "p10": "Demonstration notes: Import a new deck. Keep the same presenter. No server is required for these same-computer windows."
+  }
+}

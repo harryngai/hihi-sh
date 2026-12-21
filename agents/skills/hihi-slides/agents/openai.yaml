@@ -1,0 +1,6 @@
+interface:
+  display_name: "hihi-slides — Deck Author"
+  short_description: "Motion decks with presenter mode, notes, and PPTX/PDF"
+  default_prompt: "Use $hihi-slides to create a presentation about [TOPIC] for [AUDIENCE]."
+policy:
+  allow_implicit_invocation: true

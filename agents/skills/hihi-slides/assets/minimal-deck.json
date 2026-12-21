@@ -1,0 +1,129 @@
+{
+ "schema": "hihi-deck/1.0",
+ "id": "minimal-example",
+ "revision": "1.0.0",
+ "title": "Minimal example",
+ "language": "en",
+ "renderer": "svg/1",
+ "requires": [
+  "shared-objects",
+  "timing-windows",
+  "paired-themes"
+ ],
+ "width": 1200,
+ "height": 675,
+ "themes": {
+  "light": {
+   "background": "#F7F4EE",
+   "surface": "#FFFFFF",
+   "text": "#1B2430",
+   "muted": "#5A6472",
+   "border": "#D5D0C6",
+   "accent": "#B4470F",
+   "accentText": "#FFFFFF",
+   "focus": "#0E6E9C"
+  },
+  "dark": {
+   "background": "#10151C",
+   "surface": "#1A222C",
+   "text": "#EEF2F6",
+   "muted": "#9AA6B4",
+   "border": "#2E3946",
+   "accent": "#FF8A4C",
+   "accentText": "#10151C",
+   "focus": "#5CC8FF"
+  }
+ },
+ "assets": {},
+ "pages": [
+  {
+   "id": "cover",
+   "title": "Minimal example",
+   "steps": [
+    {
+     "id": "cover-a",
+     "duration": 1.2,
+     "nodes": [
+      {
+       "id": "bg",
+       "kind": "rect",
+       "x": 0,
+       "y": 0,
+       "w": 1200,
+       "h": 675,
+       "fill": "background"
+      },
+      {
+       "id": "title",
+       "kind": "text",
+       "x": 80,
+       "y": 300,
+       "text": "One idea per page",
+       "fontSize": 64,
+       "weight": 700,
+       "fill": "text",
+       "enter": "rise",
+       "fontFamily": "Inter, Helvetica, Arial, sans-serif"
+      },
+      {
+       "id": "mark",
+       "kind": "circle",
+       "x": 1000,
+       "y": 320,
+       "r": 60,
+       "fill": "accent",
+       "enter": "pop"
+      }
+     ]
+    },
+    {
+     "id": "cover-b",
+     "duration": 1.2,
+     "nodes": [
+      {
+       "id": "bg",
+       "kind": "rect",
+       "x": 0,
+       "y": 0,
+       "w": 1200,
+       "h": 675,
+       "fill": "background"
+      },
+      {
+       "id": "title",
+       "kind": "text",
+       "x": 80,
+       "y": 300,
+       "text": "One idea per page",
+       "fontSize": 64,
+       "weight": 700,
+       "fill": "text",
+       "fontFamily": "Inter, Helvetica, Arial, sans-serif"
+      },
+      {
+       "id": "mark",
+       "kind": "circle",
+       "x": 900,
+       "y": 320,
+       "r": 90,
+       "fill": "accent"
+      },
+      {
+       "id": "detail",
+       "kind": "text",
+       "x": 80,
+       "y": 370,
+       "text": "A reveal lists only what it adds or changes.",
+       "fontSize": 28,
+       "fill": "muted",
+       "enter": "fade",
+       "fontFamily": "Inter, Helvetica, Arial, sans-serif"
+      }
+     ]
+    }
+   ],
+   "entryStep": "cover-a",
+   "completeStep": "cover-b"
+  }
+ ]
+}

@@ -1,0 +1,93 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>My App</title>
+  <link rel="stylesheet" href="/style.css">
+  <style>
+    body {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      min-height: 100vh;
+    }
+
+    .container {
+      padding: 3rem 1.5rem;
+      width: 100%;
+    }
+
+    header {
+      margin-bottom: 2.5rem;
+    }
+
+    header h1 {
+      font-size: 2.75rem;
+      font-weight: 800;
+      letter-spacing: -0.035em;
+      margin-bottom: 0.4rem;
+    }
+
+    header p {
+      font-size: 1.05rem;
+      font-weight: 400;
+    }
+
+    .app-card .app-meta {
+      display: flex;
+      align-items: center;
+      gap: 0.5rem;
+      margin-top: 0.85rem;
+    }
+
+    .app-tag {
+      font-size: 0.7rem;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      padding: 0.2rem 0.55rem;
+      border-radius: 999px;
+      background: var(--bg-tertiary);
+      color: var(--text-secondary);
+    }
+
+    .app-tag.dynamic {
+      background: var(--accent-light);
+      color: var(--accent-color);
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <h1>My App</h1>
+      <p>Cloudflare Worker Project</p>
+    </header>
+
+    <div class="apps-grid">
+
+      <a href="/apps/example-static.html" class="app-card">
+        <span class="app-icon">📝</span>
+        <h2>Example — Static</h2>
+        <p>Client-side only page using shared style.css. No server logic needed.</p>
+        <div class="app-meta">
+          <span class="app-tag">Static</span>
+        </div>
+      </a>
+
+      <a href="/apps/example-dynamic.html" class="app-card">
+        <span class="app-icon">☁️</span>
+        <h2>Example — Dynamic</h2>
+        <p>Calls /api/example — server-side endpoint backed by KV storage.</p>
+        <div class="app-meta">
+          <span class="app-tag dynamic">API + KV</span>
+        </div>
+      </a>
+
+      <!-- Add more app cards here -->
+
+    </div>
+  </div>
+</body>
+</html>

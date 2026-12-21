@@ -1,0 +1,147 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Example — Static</title>
+  <link rel="stylesheet" href="/style.css">
+  <style>
+    .todo-container {
+      max-width: 600px;
+      margin: 0 auto;
+      background: var(--bg-primary);
+      padding: 2rem;
+      border-radius: var(--radius-xl);
+      box-shadow: var(--shadow-md);
+      border: 1px solid var(--border-color);
+    }
+
+    .todo-container h1 { font-size: 1.75rem; }
+
+    .add-form {
+      display: flex;
+      gap: 0.5rem;
+      margin-bottom: 1.5rem;
+    }
+
+    .add-form input { flex: 1; }
+
+    .todo-list { list-style: none; }
+
+    .todo-item {
+      display: flex;
+      align-items: center;
+      gap: 0.85rem;
+      padding: 0.85rem 1rem;
+      background: var(--bg-secondary);
+      border-radius: var(--radius-md);
+      margin-bottom: 0.4rem;
+      transition: box-shadow 0.15s ease;
+    }
+
+    .todo-item:hover { box-shadow: var(--shadow-sm); }
+
+    .todo-checkbox {
+      width: 1.25rem;
+      height: 1.25rem;
+      cursor: pointer;
+      accent-color: var(--accent-color);
+    }
+
+    .todo-text { flex: 1; font-size: 0.95rem; }
+
+    .todo-item.completed { opacity: 0.5; }
+    .todo-item.completed .todo-text { text-decoration: line-through; }
+
+    .stats {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 0.85rem 1rem;
+      background: var(--bg-secondary);
+      border-radius: var(--radius-md);
+      margin-top: 1.25rem;
+      font-size: 0.85rem;
+      color: var(--text-secondary);
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <a href="/" class="back-link">← Back to home</a>
+
+    <div class="todo-container">
+      <h1>Static Example</h1>
+      <p style="margin-bottom: 1.5rem; color: var(--text-secondary);">Client-side only — data stored in browser localStorage</p>
+
+      <div class="add-form">
+        <input type="text" id="todoInput" placeholder="Add a todo..." onkeypress="if(event.key==='Enter') addTodo()">
+        <button onclick="addTodo()">Add</button>
+      </div>
+
+      <ul class="todo-list" id="todoList"></ul>
+
+      <div class="stats">
+        <span id="stats">0 items</span>
+        <button onclick="clearDone()" class="danger sm">Clear done</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    let todos = JSON.parse(localStorage.getItem('example_todos') || '[]');
+
+    function save() {
+      localStorage.setItem('example_todos', JSON.stringify(todos));
+    }
+
+    function addTodo() {
+      const input = document.getElementById('todoInput');
+      const text = input.value.trim();
+      if (!text) return;
+      todos.push({ id: Date.now(), text, done: false });
+      input.value = '';
+      save();
+      render();
+    }
+
+    function toggle(id) {
+      const t = todos.find(t => t.id === id);
+      if (t) t.done = !t.done;
+      save();
+      render();
+    }
+
+    function remove(id) {
+      todos = todos.filter(t => t.id !== id);
+      save();
+      render();
+    }
+
+    function clearDone() {
+      todos = todos.filter(t => !t.done);
+      save();
+      render();
+    }
+
+    function render() {
+      const list = document.getElementById('todoList');
+      if (todos.length === 0) {
+        list.innerHTML = '<div class="empty-state">No items yet — add one above</div>';
+      } else {
+        list.innerHTML = todos.map(t => `
+          <li class="todo-item ${t.done ? 'completed' : ''}">
+            <input type="checkbox" class="todo-checkbox" ${t.done ? 'checked' : ''} onchange="toggle(${t.id})">
+            <span class="todo-text">${t.text}</span>
+            <button onclick="remove(${t.id})" class="danger sm">✕</button>
+          </li>
+        `).join('');
+      }
+      const active = todos.filter(t => !t.done).length;
+      document.getElementById('stats').textContent = `${active} active · ${todos.length - active} done`;
+    }
+
+    render();
+  </script>
+</body>
+</html>

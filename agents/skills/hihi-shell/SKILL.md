@@ -1,0 +1,21 @@
+---
+name: hihi-shell
+description: Shell/bash scripting craft for shell scripts, installers and container entrypoints. Covers runtime compatibility, set -e pitfalls, CRLF from read, TTY gating and input validation.
+metadata:
+  version: "1.0.1"
+  updated: "2026.11.17"
+---
+
+# Shell scripting craft
+
+Apply the relevant checks to the changed operation. A shell edit does not require testing unrelated prompts, platforms or services.
+
+- Target the project's declared shell and supported platforms. Use Bash 3.2 compatibility when macOS system Bash is supported, POSIX syntax for `/bin/sh`, and modern Bash only where that version is guaranteed. Bash 3.2 has no associative arrays or `${var,,}`. With `set -u`, expand possibly-empty arrays as `${arr[@]:+"${arr[@]}"}`.
+- Handle expected failures with an explicit conditional. `export` and `local` can mask a command substitution's exit status. Declare the variable first, assign separately and check the assignment, then export it if needed.
+- Validate anything user-typed before it reaches `sed`, paths, or arithmetic.
+- `read` may return a trailing `\r` (tmux/ssh/pty): anchor prompts at the start (`^[Yy]`, not `^[Yy]$`) and strip `\r` before numeric or path use.
+- Gate interactive prompts on `[[ -t 0 ]]` with an EOF fallback (`read … || x=default`) so pipes and cron proceed instead of hanging or dying under `set -e`.
+- Suppress only expected failures, such as an absent optional command. Preserve diagnostics for failures that affect the operation.
+- `cmd | grep -q …` under `set -o pipefail` can fail after a match when grep exits early and the writer receives SIGPIPE. For bounded output, capture the command result, check its status, then match with `case` or a here-string. For large output, use a temporary file or a consumer that drains the stream.
+- Under `set -e`, do not rely on checking `$?` after a command that may already have exited the script. Test the operation explicitly. When testing a function or command group in `if`, handle each relevant failure inside it because `errexit` is disabled in that conditional context.
+- Temp files need `mktemp`, not a fixed `/tmp/<tool>_err.txt`: a constant name collides between concurrent runs and can be pre-created as a symlink by anyone.

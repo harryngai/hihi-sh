@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Motion preview</title>
+  <style>
+    * { box-sizing: border-box; }
+    html, body { margin: 0; background: #17191d; color: #f7f7f5; font-family: system-ui, sans-serif; }
+    body { min-height: 100dvh; display: grid; grid-template-columns: minmax(0, 1fr); place-items: center; padding: 16px; }
+    main { width: min(100%, var(--preview-width, 440px)); min-width: 0; }
+    #stage { width: 100%; overflow: hidden; background: #24272b; }
+    #stage > svg { display: block; width: 100%; height: 100%; }
+    .controls { display: flex; align-items: center; gap: 10px; margin-top: 14px; min-width: 0; }
+    button { border: 1px solid #aeb8ba; border-radius: 4px; background: #edf2ec; color: #19221d; padding: 9px 12px; font: inherit; font-size: 13px; cursor: pointer; }
+    input { flex: 1; width: 0; min-width: 0; accent-color: #d6e9cc; }
+    #clock { white-space: nowrap; font-size: 12px; font-variant-numeric: tabular-nums; }
+    p { color: #b9c1c5; font-size: 12px; line-height: 1.6; }
+    button:focus-visible, input:focus-visible { outline: 3px solid #c8b3f3; outline-offset: 3px; }
+    #error { color: #ffd5bc; overflow-wrap: anywhere; }
+  </style>
+</head>
+<body>
+  <main>
+    <div id="stage" role="img" aria-label="Animated promotional film"></div>
+    <div class="controls">
+      <button id="toggle" type="button">Play</button>
+      <input id="seek" type="range" min="0" max="1" step="0.01" value="0" aria-label="Film time">
+      <span id="clock">0:00 / 0:00</span>
+    </div>
+    <p>Space: play / pause · ← →: seek · R: replay</p>
+    <p id="error" role="alert" hidden></p>
+  </main>
+  <script type="module">
+    const payload = __FILM_PAYLOAD__;
+    const stage = document.getElementById('stage');
+    const seek = document.getElementById('seek');
+    const toggle = document.getElementById('toggle');
+    const clock = document.getElementById('clock');
+    const {story} = payload.data;
+    const lastFrame = (Math.round(story.duration * story.fps) - 1) / story.fps;
+    let film, time = 0, playing = false, previous = 0, frameRequest = null;
+    const clamp = t => Math.max(0, Math.min(lastFrame, Number(t) || 0));
+    const stamp = t => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, '0')}`;
+    function draw() {
+      stage.innerHTML = film.frame(time);
+      seek.value = String(time);
+      clock.textContent = `${stamp(time)} / ${stamp(story.duration)}`;
+      toggle.textContent = playing ? 'Pause' : 'Play';
+      toggle.setAttribute('aria-label', playing ? 'Pause film' : 'Play film');
+    }
+    function syncClock() {
+      if (playing && !document.hidden) {
+        if (frameRequest === null) frameRequest = requestAnimationFrame(tick);
+      } else if (frameRequest !== null) {
+        cancelAnimationFrame(frameRequest);
+        frameRequest = null;
+      }
+    }
+    function setPlaying(next) {
+      playing = next;
+      previous = performance.now();
+      draw();
+      syncClock();
+    }
+    function tick(now) {
+      frameRequest = null;
+      if (!playing || document.hidden) return;
+      const next = time + Math.min(Math.max(0, now - previous) / 1000, .1);
+      if (next > lastFrame) {
+        time = story.loop ? 0 : lastFrame;
+        if (!story.loop) playing = false;
+      } else time = next;
+      previous = now;
+      draw();
+      syncClock();
+    }
+    const api = {
+      ready: null,
+      seek(t) { time = clamp(t); setPlaying(false); },
+      get time() { return time; },
+      get playing() { return playing; },
+      get fonts() { return payload.fonts.map(({family, weight, style}) => ({family, weight, style})); }
+    };
+    window.promoFilm = api;
+    api.ready = (async () => {
+      document.title = story.title;
+      document.documentElement.lang = story.lang || 'en';
+      stage.setAttribute('aria-label', story.title);
+      stage.style.aspectRatio = `${story.width} / ${story.height}`;
+      document.documentElement.style.setProperty('--preview-width', `${story.width > story.height ? 960 : 440}px`);
+      seek.max = String(lastFrame);
+      seek.step = String(1 / story.fps);
+      await Promise.all(payload.fonts.map(async f => {
+        const bytes = Uint8Array.from(atob(f.base64), c => c.charCodeAt(0));
+        const face = new FontFace(f.family, bytes, {weight: f.weight, style: f.style});
+        await face.load();
+        document.fonts.add(face);
+      }));
+      const module = await import(`data:text/javascript;base64,${payload.module}`);
+      film = module.createFilm(payload.data);
+      toggle.onclick = () => { if (time >= lastFrame) time = 0; setPlaying(!playing); };
+      seek.oninput = () => { time = clamp(seek.value); setPlaying(playing); };
+      document.addEventListener('keydown', event => {
+        if (event.target.closest('input, button, a, textarea, select, [contenteditable]')) return;
+        if (event.code === 'Space') {
+          event.preventDefault();
+          if (time >= lastFrame) time = 0;
+          setPlaying(!playing);
+        } else if (event.code === 'ArrowRight' || event.code === 'ArrowLeft') {
+          event.preventDefault();
+          api.seek(time + (event.code === 'ArrowRight' ? 1 : -1));
+        } else if (event.key.toLowerCase() === 'r') {
+          time = 0;
+          setPlaying(true);
+        }
+      });
+      document.addEventListener('visibilitychange', () => { previous = performance.now(); syncClock(); });
+      setPlaying(!matchMedia('(prefers-reduced-motion: reduce)').matches);
+      return true;
+    })();
+    api.ready.catch(error => {
+      playing = false;
+      document.getElementById('error').hidden = false;
+      document.getElementById('error').textContent = `Preview could not load: ${error.message}`;
+      console.error(error);
+    });
+  </script>
+</body>
+</html>

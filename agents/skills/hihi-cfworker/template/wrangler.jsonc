@@ -1,0 +1,29 @@
+{
+  "name": "my-app",
+  "main": "src/index.ts",
+  "compatibility_date": "2025-01-01",
+  "assets": {
+    "directory": "./public",
+    "binding": "ASSETS"
+  },
+  // KV namespaces: run ./setup.sh --provision only in the intended account
+  "kv_namespaces": [
+    {
+      "binding": "MY_APP_KV",
+      "id": "__MY_APP_KV_ID__",
+      "preview_id": "__MY_APP_KV_PREVIEW_ID__"
+    }
+  ]
+  // Optional: D1 database (uncomment and run setup.sh)
+  // "d1_databases": [
+  //   {
+  //     "binding": "MY_APP_DB",
+  //     "database_name": "my-app-db",
+  //     "database_id": "__MY_APP_DB_ID__"
+  //   }
+  // ]
+  // Optional: custom domain
+  // "routes": [
+  //   { "pattern": "my-app.example.com/*", "zone_name": "example.com" }
+  // ]
+}

@@ -1,0 +1,133 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Example — Dynamic</title>
+  <link rel="stylesheet" href="/style.css">
+  <style>
+    .demo-container {
+      max-width: 600px;
+      margin: 0 auto;
+      background: var(--bg-primary);
+      padding: 2rem;
+      border-radius: var(--radius-xl);
+      box-shadow: var(--shadow-md);
+      border: 1px solid var(--border-color);
+    }
+
+    .demo-container h1 { font-size: 1.75rem; }
+
+    .result-box {
+      background: var(--bg-secondary);
+      padding: 1.25rem;
+      border-radius: var(--radius-md);
+      margin-bottom: 1.25rem;
+    }
+
+    .result-label {
+      font-size: 0.75rem;
+      font-weight: 600;
+      color: var(--text-secondary);
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      margin-bottom: 0.5rem;
+    }
+
+    .result-data {
+      font-family: var(--font-mono);
+      font-size: 0.825rem;
+      line-height: 1.6;
+      white-space: pre-wrap;
+      word-break: break-word;
+      color: var(--text-primary);
+    }
+
+    .send-form {
+      display: flex;
+      gap: 0.5rem;
+      margin-bottom: 1rem;
+    }
+
+    .send-form input { flex: 1; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <a href="/" class="back-link">← Back to home</a>
+
+    <div class="demo-container">
+      <h1>Dynamic Example</h1>
+      <p style="margin-bottom: 1.5rem; color: var(--text-secondary);">
+        Calls <code>/api/example</code> — a Worker endpoint backed by Cloudflare KV.
+      </p>
+
+      <!-- GET result -->
+      <div class="result-box">
+        <div class="result-label">GET /api/example</div>
+        <div class="result-data" id="getData">
+          <div class="loading-spinner"></div>
+        </div>
+      </div>
+
+      <!-- POST form -->
+      <div class="result-box">
+        <div class="result-label">POST /api/example</div>
+        <div class="send-form">
+          <input type="text" id="msgInput" placeholder="Type a message..." onkeypress="if(event.key==='Enter') sendMessage()">
+          <button onclick="sendMessage()">Send</button>
+        </div>
+        <div class="result-data" id="postData"></div>
+      </div>
+
+      <div class="status" id="status"></div>
+
+      <button onclick="loadData()" class="secondary" style="width:100%;">Refresh</button>
+    </div>
+  </div>
+
+  <script>
+    async function loadData() {
+      const el = document.getElementById('getData');
+      const status = document.getElementById('status');
+      try {
+        const res = await fetch('/api/example');
+        if (!res.ok) throw new Error(`Request failed (${res.status})`);
+        const data = await res.json();
+        el.textContent = JSON.stringify(data, null, 2);
+        status.textContent = '✓ Connected to Worker';
+        status.className = 'status ok';
+      } catch (err) {
+        el.textContent = 'Failed to load';
+        status.textContent = '✗ ' + err.message;
+        status.className = 'status err';
+      }
+    }
+
+    async function sendMessage() {
+      const input = document.getElementById('msgInput');
+      const el = document.getElementById('postData');
+      const draft = input.value;
+      const text = draft.trim();
+      if (!text) return;
+
+      try {
+        const res = await fetch('/api/example', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ message: text }),
+        });
+        if (!res.ok) throw new Error(`Send failed (${res.status})`);
+        const data = await res.json();
+        el.textContent = JSON.stringify(data, null, 2);
+        if (input.value === draft) input.value = '';
+        setTimeout(loadData, 500);
+      } catch (err) {
+        el.textContent = 'Error: ' + err.message;
+      }
+    }
+
+    loadData();
+  </script>
+</body>
+</html>

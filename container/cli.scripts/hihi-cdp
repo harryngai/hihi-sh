@@ -1,0 +1,148 @@
+#!/usr/bin/env node
+// ---
+// name: hihi-cdp
+// description: Zero-dependency Chrome DevTools Protocol helper for Pi inside hihi containers.
+// version: 1.0.0
+// updated: 2026.12.18
+// ---
+
+import { writeFileSync } from "node:fs";
+
+const CDP_BASE = (process.env.HIHI_BROWSER_CDP || "http://127.0.0.1:9222").replace(/\/+$/, "");
+const TIMEOUT_MS = Number(process.env.HIHI_CDP_TIMEOUT_MS || 20000);
+
+function die(msg) {
+  console.error(`[hihi-cdp] ${msg}`);
+  process.exit(1);
+}
+
+async function fetchJson(path, opts) {
+  const res = await fetch(`${CDP_BASE}${path}`, {
+    ...opts,
+    signal: AbortSignal.timeout(TIMEOUT_MS),
+  });
+  if (!res.ok) throw new Error(`HTTP ${res.status} ${path}`);
+  return res.json();
+}
+
+async function withPage(fn) {
+  let targets = await fetchJson("/json/list");
+  let page = targets.find((t) => t.type === "page" && t.webSocketDebuggerUrl);
+  if (!page) {
+    page = await fetchJson("/json/new?about:blank", { method: "PUT" });
+  }
+  if (!page?.webSocketDebuggerUrl) die("no debuggable page target");
+
+  const ws = new WebSocket(page.webSocketDebuggerUrl);
+  await new Promise((resolve, reject) => {
+    const t = setTimeout(() => reject(new Error("WebSocket connect timeout")), TIMEOUT_MS);
+    ws.addEventListener("open", () => { clearTimeout(t); resolve(); }, { once: true });
+    ws.addEventListener("error", (e) => { clearTimeout(t); reject(e.error || new Error("WebSocket error")); }, { once: true });
+  });
+
+  let nextId = 1;
+  const pending = new Map();
+  ws.addEventListener("message", (ev) => {
+    const msg = JSON.parse(String(ev.data));
+    if (msg.id && pending.has(msg.id)) {
+      const { resolve, reject } = pending.get(msg.id);
+      pending.delete(msg.id);
+      if (msg.error) reject(new Error(msg.error.message || JSON.stringify(msg.error)));
+      else resolve(msg.result);
+    }
+  });
+
+  const send = (method, params = {}) =>
+    new Promise((resolve, reject) => {
+      const id = nextId++;
+      const t = setTimeout(() => {
+        pending.delete(id);
+        reject(new Error(`CDP timeout: ${method}`));
+      }, TIMEOUT_MS);
+      pending.set(id, {
+        resolve: (v) => { clearTimeout(t); resolve(v); },
+        reject: (e) => { clearTimeout(t); reject(e); },
+      });
+      ws.send(JSON.stringify({ id, method, params }));
+    });
+
+  try {
+    await send("Page.enable");
+    await send("Runtime.enable");
+    return await fn(send);
+  } finally {
+    ws.close();
+  }
+}
+
+async function navigateAndWait(send, url) {
+  await send("Page.navigate", { url });
+  const deadline = Date.now() + TIMEOUT_MS;
+  while (Date.now() < deadline) {
+    const res = await send("Runtime.evaluate", {
+      expression: "document.readyState",
+      returnByValue: true,
+    });
+    if (res?.result?.value === "complete") break;
+    await new Promise((r) => setTimeout(r, 150));
+  }
+}
+
+const [cmd, ...args] = process.argv.slice(2);
+
+if (!cmd || cmd === "help" || cmd === "--help") {
+  console.log("Usage: hihi-cdp <status|open <url>|screenshot <url> <out.png>|eval <url> <js>>");
+  process.exit(0);
+}
+
+if (cmd === "status") {
+  const version = await fetchJson("/json/version").catch((e) => die(`browser unreachable at ${CDP_BASE}: ${e.message}`));
+  console.log(JSON.stringify({ cdp: CDP_BASE, browser: version.Browser, protocol: version["Protocol-Version"] }, null, 2));
+  process.exit(0);
+}
+
+if (cmd === "open") {
+  const url = args[0];
+  if (!url) die("Usage: hihi-cdp open <url>");
+  const out = await withPage(async (send) => {
+    await navigateAndWait(send, url);
+    const res = await send("Runtime.evaluate", {
+      expression: "({ url: location.href, title: document.title, text: (document.body?.innerText || '').slice(0, 12000) })",
+      returnByValue: true,
+    });
+    return res?.result?.value;
+  });
+  console.log(JSON.stringify(out, null, 2));
+  process.exit(0);
+}
+
+if (cmd === "screenshot") {
+  const [url, outPath] = args;
+  if (!url || !outPath) die("Usage: hihi-cdp screenshot <url> <out.png>");
+  const data = await withPage(async (send) => {
+    await navigateAndWait(send, url);
+    const shot = await send("Page.captureScreenshot", { format: "png" });
+    return shot.data;
+  });
+  writeFileSync(outPath, Buffer.from(data, "base64"));
+  console.log(`saved ${outPath}`);
+  process.exit(0);
+}
+
+if (cmd === "eval") {
+  const [url, expr] = args;
+  if (!url || !expr) die("Usage: hihi-cdp eval <url> <js>");
+  const out = await withPage(async (send) => {
+    await navigateAndWait(send, url);
+    const res = await send("Runtime.evaluate", {
+      expression: expr,
+      awaitPromise: true,
+      returnByValue: true,
+    });
+    return res?.result?.value;
+  });
+  console.log(JSON.stringify(out, null, 2));
+  process.exit(0);
+}
+
+die(`unknown command: ${cmd}`);
