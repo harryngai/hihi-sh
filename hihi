@@ -2,8 +2,8 @@
 # ---
 # name: hihi
 # description: Disposable Docker sandbox launcher for CLI agents behind Surfshark WireGuard.
-# version: 1.18.6
-# updated: 2026.12.21
+# version: 1.18.7
+# updated: 2026.12.22
 # ---
 set -euo pipefail
 umask 077
@@ -199,11 +199,18 @@ validate_tree() {
 }
 
 prepare_install() {
-    local source="$SCRIPT_DIR" df
+    local source="$SCRIPT_DIR" saved="" df
     if [ ! -f "$source/container/vpn.Dockerfile" ] && [ -s "$STATE_DIR/source_dir" ]; then
-        source=$(<"$STATE_DIR/source_dir")
+        saved=$(<"$STATE_DIR/source_dir")
+        if [ -f "$saved/container/vpn.Dockerfile" ] && [ "$saved" != "$INSTALL_DIR" ]; then
+            source="$saved"
+        fi
     fi
-    [ -f "$source/container/vpn.Dockerfile" ] && [ "$source" != "$INSTALL_DIR" ] || die "repo source not found (run ./hihi update from the repo)"
+    if [ ! -f "$source/container/vpn.Dockerfile" ] && [ -f "$INSTALL_DIR/container/vpn.Dockerfile" ] && [ -x "$BIN" ]; then
+        source="$INSTALL_DIR"
+    fi
+    [ -f "$source/container/vpn.Dockerfile" ] && { [ "$source" != "$INSTALL_DIR" ] || [ -x "$BIN" ]; } || \
+        die "installation source not found (run 'curl -fsSL https://hihi.sh | bash' or './hihi update' from a checkout)"
     begin_stage
     SHARE_DIR="$stage/tree"
     mkdir -p "$SHARE_DIR/container" "$SHARE_DIR/config" "$HOME/.local/bin" "$CFG_DIR"
@@ -211,13 +218,21 @@ prepare_install() {
     for df in cli vpn browser; do
         render_dockerfile "$source/container/$df.Dockerfile" "$SHARE_DIR/container/$df.Dockerfile" "$source/container"
     done
-    cp "$source/config/"*.conf "$source/template/"*.template "$SHARE_DIR/config/"
-    cp -R "$source/agents" "$source/remote" "$source/schedule" "$source/VERSION" "$source/hihi" "$SHARE_DIR/"
+    if [ "$source" = "$INSTALL_DIR" ]; then
+        cp "$source/config/"*.conf "$source/config/"*.template "$SHARE_DIR/config/"
+        cp -R "$source/agents" "$source/remote" "$source/schedule" "$source/VERSION" "$SHARE_DIR/"
+        cp "$BIN" "$SHARE_DIR/hihi"
+    else
+        cp "$source/config/"*.conf "$source/template/"*.template "$SHARE_DIR/config/"
+        cp -R "$source/agents" "$source/remote" "$source/schedule" "$source/VERSION" "$source/hihi" "$SHARE_DIR/"
+    fi
     chmod 755 "$SHARE_DIR/hihi"
     # Existing verified recovery snapshots can predate schedule progress.
     [ -s "$SHARE_DIR/schedule/progress.ts" ] || die "incomplete installation: schedule/progress.ts"
     validate_tree "$SHARE_DIR"
-    printf '%s\n' "$source" > "$stage/source_dir"
+    if [ "${HIHI_TRANSIENT_SOURCE:-0}" != 1 ] && [ "$source" != "$INSTALL_DIR" ]; then
+        printf '%s\n' "$source" > "$stage/source_dir"
+    fi
     old_version=$(read_version_file "$INSTALL_DIR/VERSION" || printf none)
     HIHI_VERSION=$(read_version_file "$SHARE_DIR/VERSION")
 }
@@ -266,9 +281,14 @@ commit_install() {
     for f in container config agents remote schedule VERSION; do
         replace_entry "$SHARE_DIR/$f" "$INSTALL_DIR/$f"
     done
-    replace_entry "$stage/source_dir" "$STATE_DIR/source_dir"
+    if [ -f "$stage/source_dir" ]; then
+        replace_entry "$stage/source_dir" "$STATE_DIR/source_dir"
+    fi
     replace_entry "$SHARE_DIR/hihi" "$BIN"
     undo=() tag_undo=()
+    if [ "${HIHI_TRANSIENT_SOURCE:-0}" = 1 ]; then
+        rm -f "$STATE_DIR/source_dir"
+    fi
     SHARE_DIR="$INSTALL_DIR"
     show_install_result >&2
     rm -rf "$stage"
@@ -1349,8 +1369,8 @@ if [ "$mode" = "status" ]; then
 
         # Compact / responsive mode
         local stty_sz="" stty_rows="" stty_cols=""
-        if [ -r /dev/tty ]; then
-            stty_sz=$(stty size </dev/tty 2>/dev/null || true)
+        if [ -t 1 ]; then
+            stty_sz=$(stty size 2>/dev/null </dev/tty || true)
             if [ -n "$stty_sz" ]; then
                 stty_rows="${stty_sz%% *}"
                 stty_cols="${stty_sz#* }"

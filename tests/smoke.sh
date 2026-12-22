@@ -2,8 +2,8 @@
 # ---
 # name: smoke.sh
 # description: Syntax and sandboxed smoke tests for hihi and schedule.sh.
-# version: 1.16.3
-# updated: 2026.12.21
+# version: 1.16.4
+# updated: 2026.12.22
 # ---
 set -euo pipefail
 
@@ -178,6 +178,11 @@ chmod +x "$TMP/bin/docker"
     grep -qx keep "$HOME/.local/share/hihi/agents/sentinel" || fail 'lost installed assets'
     grep -qx '# custom' "$HOME/.config/hihi/hihi.conf" || fail 'lost user configuration'
     "$HOME/.local/bin/hihi" help >/dev/null
+    # Installed launcher must also stage updates directly from ~/.local/share/hihi without source_dir.
+    rm -f "$HOME/build-attempt" "$HOME/.local/state/hihi/source_dir"
+    if "$HOME/.local/bin/hihi" update </dev/null >/dev/null 2>&1; then fail 'ignored self-contained update build failure'; fi
+    [ -f "$HOME/build-attempt" ] && [ ! -f "$HOME/unexpected-docker" ] || fail 'self-contained update did not reach Docker build'
+    grep -qx keep "$HOME/.local/share/hihi/agents/sentinel" || fail 'lost installed assets after self-contained rollback'
     printf '[run]\r\n  # example\r\n\r\n[apt]\r\njq\r\n' > .hihi/packages.conf
     rm -f "$HOME/build-attempt"
     if "$ROOT_DIR/hihi" pi </dev/null >/dev/null 2>"$TMP/error"; then fail 'ignored launch build failure'; fi

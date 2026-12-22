@@ -1,8 +1,8 @@
 ---
 name: hihi CLI changelog
 description: User-facing changes to hihi CLI.
-version: "1.0.8"
-updated: 2026.12.21
+version: "1.0.9"
+updated: 2026.12.22
 ---
 
 # hihi CLI changelog
@@ -11,6 +11,7 @@ updated: 2026.12.21
 
 ### Changed
 
+- Allow `hihi update` and `hihi install` to rebuild directly from `~/.local/share/hihi` without requiring a persistent source checkout.
 - Redesign `hihi ls` with a responsive table/list layout based on terminal width, compact flags (`r`, `s`, `pa`), parallel VPN probing with live in-place updates, and `-v`/`-w` flags.
 - Strip secondary YAML frontmatter and template HTML comments when merging `AGENTS.md` layers, and update bundled agent guides for interactive TTY shells and container storage boundaries.
 

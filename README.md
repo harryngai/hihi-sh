@@ -1,7 +1,7 @@
 ---
 name: README.md
 description: AI, within your boundaries. Run agents in isolated workspaces on your own machine.
-version: 1.18.0+docs.3
+version: 1.18.0+docs.4
 updated: 2026.12.22
 ---
 
@@ -52,12 +52,12 @@ curl -fsSL https://hihi.sh | bash
 ### Or install from a local checkout
 
 ```sh
-git clone https://github.com/harryngai/hihi-sh.git ~/.local/src/hihi
-~/.local/src/hihi/hihi install
+git clone https://github.com/harryngai/hihi-sh.git
+./hihi-sh/hihi install
 export PATH="$HOME/.local/bin:$PATH"
 ```
 
-Installation validates prerequisites, guides initial setup (when run interactively), and builds the shared `hihi-vpn` and `hihi-cli` images before replacing installed files.
+The installed runtime is self-contained under `~/.local/share/hihi` and `~/.local/bin/hihi`. Installation validates prerequisites, guides initial setup (when run interactively), and builds the shared `hihi-vpn` and `hihi-cli` images before replacing installed files.
 
 Before your first VPN session, review `~/.config/hihi/hihi.conf` (`0600`) and configure `[Interface]` and `[Peer]`, or point `HIHI_CONF` to a readable WireGuard config file.
 
