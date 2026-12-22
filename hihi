@@ -2,7 +2,7 @@
 # ---
 # name: hihi
 # description: Disposable Docker sandbox launcher for CLI agents behind Surfshark WireGuard.
-# version: 1.18.7
+# version: 1.18.8
 # updated: 2026.12.22
 # ---
 set -euo pipefail
@@ -924,7 +924,7 @@ save_safe() {
     snapshot_hash "$tree" > "$tree/manifest"
     replace_entry "$tree" "$INSTALL_DIR/safe"
     undo=() tag_undo=()
-    printf '[hihi] saved safe snapshot (v%s)\n' "$(read_version_file "$INSTALL_DIR/safe/VERSION")"
+    printf '\033[1;32m[hihi]\033[0m saved safe snapshot \033[2m(v%s)\033[0m\n\n' "$(read_version_file "$INSTALL_DIR/safe/VERSION")"
 }
 
 verify_snapshot() {
