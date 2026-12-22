@@ -1,8 +1,8 @@
 ---
 name: README.md
 description: AI, within your boundaries. Run agents in isolated workspaces on your own machine.
-version: 1.18.0+docs.2
-updated: 2026.12.21
+version: 1.18.0+docs.3
+updated: 2026.12.22
 ---
 
 # hihi
@@ -52,8 +52,8 @@ curl -fsSL https://hihi.sh | bash
 ### Or install from a local checkout
 
 ```sh
-git clone https://github.com/harryngai/hihi-sh.git ~/.local/src/hihi-sh
-~/.local/src/hihi-sh/hihi install
+git clone https://github.com/harryngai/hihi-sh.git ~/.local/src/hihi
+~/.local/src/hihi/hihi install
 export PATH="$HOME/.local/bin:$PATH"
 ```
 
