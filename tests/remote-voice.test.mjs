@@ -1,7 +1,7 @@
 // ---
 // name: remote-voice.test.mjs
 // description: Local paired Remote Hub integration tests with synthetic audio and no real credentials.
-// version: 1.6.1
+// version: 1.7.0
 // updated: 2026.12.23
 // ---
 import assert from 'node:assert/strict';
@@ -158,6 +158,10 @@ test('OpenRouter calls keep credentials in the workspace and drop cancelled draf
       { type: 'input-transcription-completed', transcript: 'check tests' },
       { type: 'response-created', responseId: 'r' },
       { type: 'audio-delta', responseId: 'r', delta: 'AAAAAA==' },
+      ...(url === gemini ? [] : [
+        { type: 'audio-transcript-delta', responseId: 'r', delta: 'Please' },
+        { type: 'audio-transcript-done', responseId: 'r', transcript: 'Please review' },
+      ]),
       { type: 'function-call-arguments-done', name: 'propose_task', arguments: '{"task":"check tests"}' },
       { type: 'speech-started' },
     ]);
@@ -190,11 +194,11 @@ test('Google batch audio, readout and WebRTC use fixed models, scoped auth and a
   assert.match((await rejected.json()).error, /WebRTC negotiation/);
 });
 
-test('WebRTC meters the original mic locally and disconnects the meter on hangup', async t => {
+test('WebRTC accepts overlapping text and binary captions without starting another mic meter', async t => {
   const controller = new AbortController();
   const channel = { close() {} }, track = {}, media = { getAudioTracks: () => [track] };
-  const levels = [];
-  let tick, disconnected = false;
+  const levels = [], captions = [], statuses = [];
+  let tick, peer, disconnected = false;
   t.after(() => {
     controller.abort();
     delete globalThis.window;
@@ -205,7 +209,7 @@ test('WebRTC meters the original mic locally and disconnects the meter on hangup
   globalThis.Audio = class { pause() {} };
   globalThis.RTCPeerConnection = class {
     addTrack(input) { assert.equal(input, track); }
-    createDataChannel() { return channel; }
+    createDataChannel(name) { assert.equal(name, 'events'); peer = this; return channel; }
     createOffer() { return { sdp: 'offer' }; }
     setLocalDescription() {}
     setRemoteDescription() {}
@@ -223,11 +227,36 @@ test('WebRTC meters the original mic locally and disconnects the meter on hangup
     },
   };
   const prefs = { provider: 'google', live: 'webrtc', liveModel: 'gemini-live-duplex-1' };
-  await call(context, prefs, media, controller.signal, { status() {}, level: rms => levels.push(rms), fail: assert.fail });
+  await call(context, prefs, media, controller.signal, {
+    status: label => statuses.push(label), level: rms => levels.push(rms),
+    caption: (...args) => captions.push(args), fail: assert.fail,
+  });
+  channel.readyState = 'open';
   channel.onopen();
+  const incoming = { label: 'events', readyState: 'open', close() {} };
+  peer.ondatachannel({ channel: incoming });
+  assert.equal(incoming.binaryType, 'arraybuffer');
+  const binary = event => incoming.onmessage({ data: new TextEncoder().encode(JSON.stringify(event)).buffer });
+  const send = event => channel.onmessage({ data: JSON.stringify(event) });
+  binary({ event_type: 'output.transcript.start', transcript_id: 'u', source: 'user' });
+  send({ event_type: 'output.transcript.start', transcript_id: 'm', source: 'model' });
+  binary({ event_type: 'output.transcript.delta', transcript_id: 'u', text: '請檢查 ' });
+  send({ event_type: 'output.transcript.delta', transcript_id: 'm', text: '好' });
+  binary({ event_type: 'output.transcript.delta', transcript_id: 'u', text: 'get', transcription_type: 'interim' });
+  binary({ event_type: 'output.transcript.delta', transcript_id: 'u', text: 'Git', transcription_type: 'final' });
+  binary({ event_type: 'output.transcript.delta', transcript_id: 'u', text: 'x'.repeat(65536) });
+  incoming.onclose();
+  send({ event_type: 'output.transcript.delta', transcript_id: 'm', text: '。' });
+  assert.deepEqual(statuses, ['Listening']);
+  assert.deepEqual(captions, [
+    [true, '請檢查 ', true], [false, '好', true], [true, '請檢查 get', false], [true, '請檢查 Git', true], [false, '好。', true],
+  ]);
   tick();
   assert.deepEqual(levels, [0.25]);
+  channel.send = data => assert.equal(JSON.parse(data).event_type, 'interaction.cancel');
   controller.abort();
+  send({ event_type: 'output.transcript.delta', transcript_id: 'm', text: 'late' });
+  assert.equal(captions.length, 5);
   assert.equal(tick, null);
   assert.ok(disconnected);
 });
@@ -251,6 +280,10 @@ test('Google Direct workspace calls bypass WebRTC and filter Gemini Live events'
   assert.deepEqual(events, [
     { type: 'session-created' },
     { type: 'transcript', event_type: 'output.transcript.start', transcript_id: 't', source: 'user' },
+    { type: 'transcript', event_type: 'output.transcript.delta', transcript_id: 't', text: 'check', transcription_type: 'interim' },
+    { type: 'transcript', event_type: 'output.transcript.start', transcript_id: 'm', source: 'model' },
+    { type: 'transcript', event_type: 'output.transcript.delta', transcript_id: 'm', text: '好，請確認。', transcription_type: 'final' },
+    { type: 'transcript', event_type: 'output.transcript.stop', transcript_id: 'm' },
     { type: 'transcript', event_type: 'output.transcript.delta', transcript_id: 't', text: 'check tests', transcription_type: 'final' },
     { type: 'transcript', event_type: 'output.transcript.stop', transcript_id: 't' },
     { type: 'response-created', responseId: 'one' },

@@ -1,7 +1,7 @@
 // ---
 // name: gemini.mjs
 // description: Trusted voice models, container-local Pi credential resolution and speech adapters.
-// version: 1.6.2
+// version: 1.6.3
 // updated: 2026.12.23
 // ---
 import { spawnSync } from 'node:child_process';
@@ -348,16 +348,23 @@ export function callEvent(event) {
   switch (type) {
     case 'session-created': case 'session-updated': case 'speech-started':
       return { type };
-    case 'response-created': case 'audio-delta':
+    case 'response-created': case 'audio-delta': case 'audio-transcript-delta': case 'audio-transcript-done':
       if (responseId != null && (typeof responseId !== 'string' || responseId.length > 512)) throw new Error();
       if (type === 'response-created') return { type, responseId };
+      // Keep the response ID so interrupted speech and its late captions are dropped together.
+      if (type === 'audio-transcript-done') return { type, responseId, transcript: typeof transcript === 'string' ? transcript.slice(0, 4000) : undefined };
+      if (type === 'audio-transcript-delta') {
+        if (typeof delta === 'string') return { type, responseId, delta: delta.slice(0, 4000) };
+        break;
+      }
       if (typeof delta !== 'string' || !/^[A-Za-z0-9+/]+={0,2}$/.test(delta)) throw new Error();
       return { type, responseId, delta };
     case 'transcript': {
       const { event_type, transcript_id } = event;
       if (typeof transcript_id !== 'string' || transcript_id.length > 512) break;
-      if (event_type === 'output.transcript.start' && ['user', 'model'].includes(event.source)) {
-        return { type, event_type, transcript_id, source: event.source };
+      const source = event.source ?? 'model';
+      if (event_type === 'output.transcript.start' && ['user', 'model'].includes(source)) {
+        return { type, event_type, transcript_id, source };
       }
       if (event_type === 'output.transcript.delta' && typeof event.text === 'string') {
         return { type, event_type, transcript_id, text: event.text.slice(0, 4000),
@@ -366,10 +373,7 @@ export function callEvent(event) {
       if (event_type === 'output.transcript.stop') return { type, event_type, transcript_id };
       break;
     }
-    case 'audio-transcript-delta':
-      if (typeof delta === 'string') return { type, delta: delta.slice(0, 4000) };
-      break;
-    case 'input-transcription-completed': case 'audio-transcript-done':
+    case 'input-transcription-completed':
       return { type, transcript: typeof transcript === 'string' ? transcript.slice(0, 4000) : undefined };
     case 'function-call-arguments-done': {
       if (event.name !== 'propose_task' || typeof event.arguments !== 'string' || event.arguments.length > 32768) break;
@@ -475,9 +479,9 @@ function routerCall(key, model, voice) {
       case 'response.output_audio.delta': case 'response.audio.delta':
         return publishCall({ type: 'audio-delta', responseId, delta: event.delta });
       case 'response.output_audio_transcript.delta': case 'response.audio_transcript.delta':
-        return publishCall({ type: 'audio-transcript-delta', delta: event.delta });
+        return publishCall({ type: 'audio-transcript-delta', responseId, delta: event.delta });
       case 'response.output_audio_transcript.done': case 'response.audio_transcript.done':
-        return publishCall({ type: 'audio-transcript-done', transcript: event.transcript });
+        return publishCall({ type: 'audio-transcript-done', responseId, transcript: event.transcript });
       case 'response.function_call_arguments.done': {
         if (typeof event.call_id !== 'string' || event.call_id.length > 512 || typeof event.name !== 'string' ||
             event.name.length > 128 || typeof event.arguments !== 'string' || event.arguments.length > 32768) process.exit(21);

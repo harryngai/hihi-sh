@@ -1,7 +1,7 @@
 ---
 name: README.md
 description: AI, within your boundaries. Run agents in isolated workspaces on your own machine.
-version: 1.19.0+docs.5
+version: 1.19.0+docs.6
 updated: 2026.12.23
 ---
 
@@ -221,6 +221,7 @@ Pi already supplies the reasoning model list. A new text model, OAuth login or a
 
 - **Voice Input** (microphone): hold and release to dictate, or tap once to start and again to finish. Keyboard users can activate the button twice. The transcript is appended to the current message. Edit it and use the normal Send button. Dictation never submits or executes a command on its own.
 - **Voice Agent** (waveform): choose **Conversation** to talk with the selected voice model or **Pi Assistant** to work with the selected workspace. Conversation supports interruption and muting either side. It has no workspace access. Reviewing a suggested task ends the call and opens an editable draft. The browser ends calls after ten minutes.
+- **Captions** are on by default in **Conversation**. Follow **You** and **AI** separately, even when you speak at the same time. Toggle captions during a call without reconnecting. The text comes from the call itself, not a second transcription service. What appears and how quickly it updates depend on the model. The browser remembers the switch, not the captions.
 - In **Pi Assistant**, pause to finish a request. With local pause detection, tap **Finish & transcribe** if quiet speech or background noise prevents automatic completion. This sends the current recording once. **Cancel** discards it. Review every task. The mic is off during approval and Pi execution. The panel shows tool progress and can read out a short result. By default the mic reopens after a successful reply.
 
 **Approve & send** sends a plain prompt to the selected Pi session. Check the task and workspace carefully: Pi can run tools and change files. Stopping audio, switching workspaces or leaving the tab stops voice, not Pi. Use Abort to cancel Pi.

@@ -2,7 +2,7 @@
 // ---
 // name: remote-runtime.mjs
 // description: Isolated Docker, Pi and speech-provider stand-ins for Remote Hub integration tests.
-// version: 1.6.0
+// version: 1.6.1
 // updated: 2026.12.23
 // ---
 import assert from 'node:assert/strict';
@@ -273,6 +273,10 @@ if (basename(process.argv[1]) === 'pi') {
         reply({ type: 'conversation.item.input_audio_transcription.completed', transcript: 'check tests', private: key });
         reply({ type: 'response.created', response: { id: 'r', private: key } });
         reply({ type: 'response.output_audio.delta', response_id: 'r', delta: 'AAAAAA==', private: key });
+        if (grok) {
+          reply({ type: 'response.output_audio_transcript.delta', response_id: 'r', delta: 'Please', private: key });
+          reply({ type: 'response.output_audio_transcript.done', response_id: 'r', transcript: 'Please review', private: key });
+        }
         reply({ ...draft, response_id: 'r' });
         this.completed = true;
         if (grok) reply({ type: 'response.done', response: { id: 'r', status: 'completed' } });
@@ -298,6 +302,10 @@ if (basename(process.argv[1]) === 'pi') {
         assert.equal(Buffer.from(msg.data, 'base64').length, 1600);
         if (++this.frames === 1) {
           reply({ event_type: 'output.transcript.start', transcript_id: 't', source: 'user', private: key });
+          reply({ event_type: 'output.transcript.delta', transcript_id: 't', text: 'check', transcription_type: 'interim', private: key });
+          reply({ event_type: 'output.transcript.start', transcript_id: 'm', private: key });
+          reply({ event_type: 'output.transcript.delta', transcript_id: 'm', text: '好，請確認。', private: key });
+          reply({ event_type: 'output.transcript.stop', transcript_id: 'm' });
           reply({ event_type: 'output.transcript.delta', transcript_id: 't', text: 'check tests', transcription_type: 'final', private: key });
           reply({ event_type: 'output.transcript.stop', transcript_id: 't' });
           reply({ event_type: 'output.audio.start', stream_id: 'one' });

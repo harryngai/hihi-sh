@@ -1,7 +1,7 @@
 <!--
 name: ui.html
 description: Mobile-first Pi Chat Web App for hihi --remote.
-version: 1.17.0
+version: 1.18.0
 updated: 2026.12.23
 -->
 <!doctype html>
@@ -359,6 +359,29 @@ updated: 2026.12.23
   #voice-clock { margin-left: auto; color: var(--muted); font: 12px var(--mono); }
   #voice-hint, #voice-error { margin: 5px 0 0; }
   #voice-captions { color: var(--text); overflow-wrap: anywhere; white-space: pre-wrap; max-height: 6em; overflow-y: auto; }
+  #voice-cc-label:not([hidden]) { display: flex; align-items: center; gap: 5px; font-size: 13px; min-height: 32px; cursor: pointer; }
+  #voice-cc { width: 16px; height: 16px; margin: 0; accent-color: var(--accent); }
+  #voice-subtitles { margin-top: 8px; padding: 8px 10px; border-radius: 9px; background: var(--bg); font-size: 15px; }
+  #voice-subtitles > div { display: grid; grid-template-columns: 2.2em minmax(0, 1fr); align-items: baseline; gap: 5px; }
+  #voice-subtitles > div + div { margin-top: 5px; }
+  #voice-subtitles strong { font-size: 13px; color: var(--inline-code-fg); }
+  #voice-subtitles > div + div strong { color: color-mix(in srgb, var(--accent) 55%, var(--text)); }
+  #voice-subtitles span { overflow-wrap: anywhere; line-height: 1.4; max-height: 2.8em; overflow-y: auto; }
+  #voice-subtitles .interim, #voice-subtitles span:empty::before { color: var(--muted); }
+  #voice-subtitles span:empty::before { content: attr(data-empty); }
+  @media (max-height: 740px) {
+    #voice-panel:has(#voice-mute:not([hidden])) #voice-hint { display: none; }
+    #voice-panel:has(#voice-mute:not([hidden])) .voice-line + .voice-line { margin-top: 4px; }
+    #voice-subtitles { padding-block: 6px; }
+  }
+  @media (max-height: 460px) {
+    #voice-subtitles span { max-height: 1.4em; }
+  }
+  @media (max-height: 460px) and (min-width: 560px) {
+    #voice-panel:has(#voice-mute:not([hidden])) { display: grid; grid-template-columns: 1fr 1fr; column-gap: 12px; padding-block: 4px; }
+    #voice-subtitles, .voice-actions { grid-column: 1 / -1; margin-top: 4px; }
+    #voice-subtitles { padding-block: 2px; }
+  }
   #voice-review .voice-line { justify-content: flex-end; margin-top: 10px; flex-wrap: wrap; }
   #voice-draft {
     display: block; width: 100%; margin: 6px 0; resize: vertical; min-height: 54px;
@@ -469,8 +492,13 @@ updated: 2026.12.23
     <div class="voice-line">
       <div class="voice-level" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></div>
       <strong id="voice-state" role="status">Ready</strong><span id="voice-clock"></span>
+      <label id="voice-cc-label" hidden><input id="voice-cc" type="checkbox" aria-controls="voice-subtitles" checked> Captions</label>
     </div>
     <p id="voice-hint" class="muted"></p>
+    <div id="voice-subtitles" role="group" aria-label="Live captions" hidden>
+      <div><strong>You</strong><span id="voice-you" dir="auto" data-empty="…"></span></div>
+      <div><strong>AI</strong><span id="voice-ai" dir="auto" data-empty="…"></span></div>
+    </div>
     <div id="voice-captions" dir="auto"></div>
     <div id="voice-review" hidden>
       <label for="voice-draft">Review before sending to Pi</label>

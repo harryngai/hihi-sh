@@ -1,7 +1,7 @@
 ---
 name: hihi CLI changelog
 description: User-facing changes to hihi CLI.
-version: "1.0.19"
+version: "1.0.20"
 updated: 2026.12.23
 ---
 
@@ -11,6 +11,7 @@ updated: 2026.12.23
 
 ### Added
 
+- Follow both speakers with separate live captions during Conversation, including overlapping speech on Gemini Live Duplex 1. Turn captions on or off without ending the call.
 - Use OpenRouter Realtime (alpha) for Conversation through the paired workspace. Check the models listed for the selected key, or choose Gemini, Grok STT or Whisper for transcription.
 - Finish and transcribe a Pi Assistant recording manually when local pause detection misses the end of a request.
 - Check Vercel model eligibility, including Zero Data Retention restrictions, before recording. Choose Grok STT for dictation and Pi Assistant or Grok Voice 3.0 for Conversation without changing team policy.

@@ -1,7 +1,7 @@
 // ---
 // name: voice-audio.js
 // description: Browser audio capture, bounded voice transport, playback and calls via WebRTC or WebSocket.
-// version: 1.7.1
+// version: 1.8.0
 // updated: 2026.12.23
 // ---
 function endpoint(action, prefs) {
@@ -180,23 +180,34 @@ export async function play(context, prefs, text, signal) {
 
 // A call can only suggest a task. Its data channel has no access to the Pi socket.
 export function liveEvents({ caption, propose, status, fail }, send) {
-  const streams = new Map();
+  const streams = new Map(), latest = {};
   return event => {
     const id = event.transcript_id;
     switch (event.event_type) {
       case "output.transcript.start":
+        if (typeof id !== "string" || !id || id.length > 512 || streams.has(id)) break;
         if (streams.size >= 8) streams.delete(streams.keys().next().value);
-        streams.set(id, { user: event.source === "user", text: "" });
+        streams.set(id, { user: event.source === "user", text: "", pending: false });
         break;
       case "output.transcript.delta": {
         const stream = streams.get(id);
         if (!stream || typeof event.text !== "string") break;
+        // Interim hypotheses replace only the uncommitted tail. Both speakers
+        // can be mid-sentence at once, even during a short interjection.
         const interim = event.transcription_type === "interim";
-        if (!interim) stream.text = (stream.text + event.text).slice(-4000);
-        caption(stream.user, interim ? event.text.slice(-4000) : stream.text, !interim);
+        const text = (stream.text + event.text).slice(-4000);
+        if (!interim) stream.text = text;
+        stream.pending = interim && !!event.text;
+        latest[stream.user] = id;
+        caption(stream.user, text, !interim);
         break;
       }
-      case "output.transcript.stop": streams.delete(id); break;
+      case "output.transcript.stop": {
+        const stream = streams.get(id);
+        if (stream?.pending && latest[stream.user] === id) caption(stream.user, stream.text, false);
+        streams.delete(id);
+        break;
+      }
       case "output.audio.start": status("Speaking"); break;
       case "output.audio.stop":
       case "output.interrupted": status("Listening"); break;
@@ -329,6 +340,7 @@ async function socketCall(context, prefs, media, signal, handlers) {
           break;
         case "speech-started":
           interrupted = current;
+          reply = "";
           flush();
           handlers.status("Listening");
           break;
@@ -343,10 +355,15 @@ async function socketCall(context, prefs, media, signal, handlers) {
           if (typeof event.transcript === "string") handlers.caption(true, event.transcript.slice(0, 4000), true);
           break;
         case "audio-transcript-delta":
-          if (typeof event.delta === "string") handlers.caption(false, reply = (reply + event.delta).slice(-4000), false);
+          if (typeof event.delta === "string" && (!interrupted || event.responseId !== interrupted)) {
+            reply = (reply + event.delta).slice(-4000);
+            handlers.caption(false, reply, false);
+          }
           break;
         case "audio-transcript-done":
-          handlers.caption(false, (event.transcript ?? reply).slice(-4000), true);
+          if (interrupted && event.responseId === interrupted) break;
+          if (typeof event.transcript === "string") reply = event.transcript.slice(-4000);
+          if (reply) handlers.caption(false, reply, true);
           reply = "";
           break;
         case "function-call-arguments-done":
@@ -375,11 +392,12 @@ export async function call(context, prefs, media, signal, handlers) {
   if (!window.RTCPeerConnection) throw new Error("WebRTC is unavailable. Try connecting via the workspace.");
   const pc = new RTCPeerConnection();
   const audio = new Audio();
-  pc.addTrack(media.getAudioTracks()[0], media);
-  const channel = pc.createDataChannel("events");
+  const channels = new Set();
+  let connected = false, active;
   const send = event => {
-    if (channel.readyState === "open") channel.send(JSON.stringify(event));
+    if (active?.readyState === "open") active.send(JSON.stringify(event));
   };
+  pc.addTrack(media.getAudioTracks()[0], media);
   const failed = () => handlers.fail("Google WebRTC connection failed. Try connecting via the workspace.");
   const timeout = setTimeout(failed, 30000);
   let disconnected;
@@ -387,22 +405,48 @@ export async function call(context, prefs, media, signal, handlers) {
     clearTimeout(timeout);
     clearTimeout(disconnected);
     send({ event_type: "interaction.cancel" });
-    channel.close();
+    for (const channel of channels) channel.close();
     pc.close();
     audio.pause();
     audio.srcObject = null;
   }, { once: true });
+  // Gemini can open its own events channel. Accept bounded UTF-8 JSON from
+  // either side, but start the call (and the local mic meter) only once.
   const receive = liveEvents(handlers, send);
-  channel.onmessage = event => {
-    if (signal.aborted || typeof event.data !== "string" || event.data.length > 65536) return;
-    try { receive(JSON.parse(event.data)); } catch { handlers.fail("Invalid live response."); }
+  const decoder = new TextDecoder();
+  function attach(channel) {
+    channels.add(channel);
+    channel.binaryType = "arraybuffer";
+    channel.onmessage = ({ data }) => {
+      if (signal.aborted) return;
+      if (data instanceof ArrayBuffer && data.byteLength <= 65536) data = decoder.decode(data);
+      if (typeof data !== "string" || data.length > 65536) return;
+      let event;
+      try { event = JSON.parse(data); } catch { return; }
+      if (!event || typeof event !== "object") return;
+      active = channel;
+      receive(event);
+    };
+    channel.onopen = () => {
+      if (signal.aborted || connected) return;
+      connected = true;
+      active = channel;
+      clearTimeout(timeout);
+      monitorMic(context, media, signal, handlers.level);
+      handlers.status("Listening");
+    };
+    channel.onclose = () => {
+      channels.delete(channel);
+      if (active === channel) active = [...channels].find(c => c.readyState === "open");
+      if (!signal.aborted && !active && (connected || !channels.size)) handlers.fail("Live call disconnected.");
+    };
+    if (channel.readyState === "open") channel.onopen();
+  }
+  pc.ondatachannel = ({ channel }) => {
+    if (signal.aborted || (channel.label && channel.label !== "events") || channels.size >= 2) return channel.close();
+    attach(channel);
   };
-  channel.onopen = () => {
-    clearTimeout(timeout);
-    monitorMic(context, media, signal, handlers.level);
-    handlers.status("Listening");
-  };
-  channel.onclose = () => handlers.fail("Live call disconnected.");
+  attach(pc.createDataChannel("events"));
   pc.onconnectionstatechange = () => {
     clearTimeout(disconnected);
     if (signal.aborted) return;

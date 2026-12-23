@@ -1,7 +1,7 @@
 // ---
 // name: voice.js
 // description: Workspace-scoped voice discovery, composer dictation and reviewed Pi tasks.
-// version: 1.6.2
+// version: 1.7.0
 // updated: 2026.12.23
 // ---
 import { call, captions, capture, microphone, play, post, transcribe, utterance } from "./voice-audio.js";
@@ -42,7 +42,7 @@ export function dictationSuffix(draft, transcript) {
 }
 
 function preferences() {
-  const fields = ["provider", "lang", "recognition", "name", "quality", "speed", "speak", "continue"];
+  const fields = ["provider", "lang", "recognition", "name", "quality", "speed", "speak", "continue", "cc"];
   let saved = {};
   try { saved = JSON.parse(localStorage.getItem("hihi_remote_voice") || "{}") ?? {}; } catch { /* defaults */ }
   // Options arrive after the paired workspace connects. Keep the requested
@@ -88,6 +88,7 @@ export function setupVoice({ editor, submit, workspace, busy, extractText }) {
   const panel = byId("panel"), mic = byId("btn"), start = byId("start"), draft = byId("draft");
   const quiet = byId("quiet"), mute = byId("mute"), task = byId("task"), note = byId("test-note");
   const caption = byId("captions"), state = byId("state"), error = byId("error"), clock = byId("clock");
+  const subtitles = byId("subtitles"), caller = byId("you"), reply = byId("ai");
   const prefs = preferences();
   const testHint = note.textContent;
   const agent = byId("agent");
@@ -232,8 +233,8 @@ export function setupVoice({ editor, submit, workspace, busy, extractText }) {
 
   function render() {
     const idle = phase === "idle", live = mode === "live", review = phase === "review", input = mode === "input";
-    byId("title").textContent = input ? "Voice Input" : "Voice Agent";
-    byId("choices").hidden = input;
+    byId("title").textContent = input ? "Voice Input" : phase === "call" ? "Conversation" : "Voice Agent";
+    byId("choices").hidden = input || phase === "call";
     for (const button of modeButtons) {
       button.setAttribute("aria-pressed", String(button.dataset.mode === mode));
       button.disabled = !idle || (button.dataset.mode === "live" && !selected?.live);
@@ -272,6 +273,8 @@ export function setupVoice({ editor, submit, workspace, busy, extractText }) {
     start.disabled = idle && (!selected || accessButton.disabled || missing || blocked(key));
     start.textContent = idle ? (input ? "Start dictation" : live ? "Start conversation" : "Start listening") :
       live ? "End call" : phase === "recording" && input ? "Finish dictation" : "Cancel";
+    byId("cc-label").hidden = !live || review || !selected?.live;
+    subtitles.hidden = phase !== "call" || !prefs.cc;
     mute.hidden = !live || phase !== "call";
     quiet.hidden = phase !== "speaking" && (phase !== "call" || !remoteAudio);
     task.hidden = phase !== "call" || !proposal;
@@ -293,6 +296,7 @@ export function setupVoice({ editor, submit, workspace, busy, extractText }) {
     task.textContent = "Review task";
     panel.style.removeProperty("--level");
     clock.textContent = caption.textContent = error.textContent = draft.value = "";
+    caller.textContent = reply.textContent = "";
     byId("meter").value = 0;
     note.textContent = testHint;
     byId("test-mic").textContent = "Test mic";
@@ -395,7 +399,7 @@ export function setupVoice({ editor, submit, workspace, busy, extractText }) {
       };
       if (mode === "live") {
         options.name = selected.fixedVoices?.[options.liveModel] ?? options.name;
-        const lines = { user: "", model: "" };
+        reply.dataset.empty = options.live === "router" && options.liveModel.startsWith("gemini-") ? "Audio only via OpenRouter" : "…";
         let suggested = false;
         const audio = await call(context, options, media, signal, {
           fail: lost, level,
@@ -407,11 +411,18 @@ export function setupVoice({ editor, submit, workspace, busy, extractText }) {
             render();
           },
           caption(user, text, final) {
-            lines[user ? "user" : "model"] = text;
-            caption.textContent = [lines.user && `You: ${lines.user}`, lines.model && `Agent: ${lines.model}`].filter(Boolean).join("\n");
-            caption.scrollTop = caption.scrollHeight;
-            if (user && final && !suggested) proposal = text;
-            render();
+            if (signal.aborted) return;
+            if (prefs.cc) {
+              // Scroll each speaker independently so long replies never hide the caller.
+              const line = user ? caller : reply;
+              line.textContent = text;
+              line.classList.toggle("interim", user && !final);
+              line.scrollTop = line.scrollHeight;
+            }
+            if (user && final && !suggested && text.trim()) {
+              proposal = text;
+              task.hidden = phase !== "call";
+            }
           },
           propose(text) {
             suggested = true;
@@ -530,6 +541,10 @@ export function setupVoice({ editor, submit, workspace, busy, extractText }) {
   }
   byId("done").addEventListener("click", returnToDock);
   options.addEventListener("click", event => { if (event.target === options) returnToDock(); });
+  byId("cc").addEventListener("input", () => {
+    if (!prefs.cc) caller.textContent = reply.textContent = "";
+    render();
+  });
   byId("discard").addEventListener("click", () => reset());
   task.addEventListener("click", () => { if (proposal) review(proposal); });
   mute.addEventListener("click", () => {
