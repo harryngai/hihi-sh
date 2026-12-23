@@ -1,12 +1,11 @@
 // ---
 // name: voice-audio.js
-// description: Browser audio capture, bounded voice transport, playback and Gemini WebRTC calls.
-// version: 1.1.0
+// description: Browser audio capture, bounded voice transport, playback and Gemini calls via WebRTC or Vercel WebSocket.
+// version: 1.2.0
 // updated: 2026.12.23
 // ---
-// Chat v1.1.0 media core, with requests scoped to the paired Pi socket.
 function endpoint(action, prefs) {
-  const query = new URLSearchParams({ channel: prefs.channel, lang: prefs.lang });
+  const query = new URLSearchParams({ channel: prefs.channel, provider: prefs.provider, lang: prefs.lang });
   return `/api/voice/${action}?${query}`;
 }
 
@@ -91,7 +90,7 @@ export function captions(prefs, signal, onCaption, onLost) {
     signal.addEventListener("abort", () => { clearTimeout(timer); reject(signal.reason); }, { once: true });
     const lost = () => {
       clearTimeout(timer);
-      const why = "Transcription unavailable. Check Pi’s Google key or choose local pause detection.";
+      const why = "Transcription unavailable. Check the selected provider or choose local pause detection.";
       reject(new Error(why));
       if (!signal.aborted) onLost(why);
     };
@@ -181,7 +180,130 @@ export function liveEvents({ caption, propose, status, fail }, send) {
   };
 }
 
-export async function call(prefs, media, signal, handlers) {
+// Gateway v4 normalized realtime protocol. Only a short-lived, model-bound
+// secret is sent to this fixed WebSocket host. No workspace socket or API key.
+async function gatewayCall(context, prefs, media, signal, handlers) {
+  const model = prefs.liveModel;
+  const response = await post("live", prefs, { model, voice: prefs.name }, signal);
+  const { token } = await response.json();
+  signal.throwIfAborted();
+  if (typeof token !== "string" || !/^vcst_[\w.-]{1,4096}$/.test(token)) throw new Error("Invalid call token.");
+  const url = new URL("wss://ai-gateway.vercel.sh/v4/ai/realtime-model");
+  url.searchParams.set("ai-model-id", "google/" + model);
+  const socket = new WebSocket(url, ["ai-gateway-realtime.v1", "ai-gateway-auth." + token]);
+  const timeout = setTimeout(() => handlers.fail("Vercel call timed out."), 30000);
+  const gain = context.createGain();
+  gain.connect(context.destination);
+  const playing = new Set();
+  let next = 0, ready = false, reply = "", interrupted;
+  function flush() {
+    for (const source of playing) source.stop();
+    playing.clear();
+    next = 0;
+  }
+  signal.addEventListener("abort", () => {
+    clearTimeout(timeout);
+    socket.close();
+    flush();
+    gain.disconnect();
+  }, { once: true });
+  function send(event) {
+    if (signal.aborted) return;
+    if (socket.readyState !== WebSocket.OPEN || socket.bufferedAmount > 96000) {
+      return handlers.fail("Vercel voice connection stalled.");
+    }
+    socket.send(JSON.stringify(event));
+  }
+  // Queue contiguous PCM rather than starting each arriving packet immediately.
+  function audio(delta) {
+    if (typeof delta !== "string" || !delta || next > context.currentTime + 12 || playing.size >= 512) throw new Error();
+    const pcm = new Int16Array(Uint8Array.from(atob(delta), c => c.charCodeAt(0)).buffer);
+    const buffer = context.createBuffer(1, pcm.length, 24000);
+    const samples = buffer.getChannelData(0);
+    for (let i = 0; i < pcm.length; i++) samples[i] = pcm[i] / 32768;
+    const source = context.createBufferSource();
+    source.buffer = buffer;
+    source.connect(gain);
+    source.onended = () => {
+      if (playing.delete(source) && !playing.size && !signal.aborted) handlers.status("Listening");
+    };
+    if (!playing.size) handlers.status("Speaking");
+    playing.add(source);
+    next = Math.max(next, context.currentTime + 0.015);
+    source.start(next);
+    next += buffer.duration;
+  }
+  socket.onopen = () => {
+    const language = prefs.lang === "hk" ? "Speak Hong Kong Cantonese with English technical terms." :
+      prefs.lang === "en" ? "Speak English." : "Match the user's language.";
+    send({ type: "session-update", config: {
+      voice: prefs.name, outputModalities: ["audio"], turnDetection: { type: "server-vad" },
+      inputAudioFormat: { type: "audio/pcm", rate: 16000 }, outputAudioFormat: { type: "audio/pcm", rate: 24000 },
+      inputAudioTranscription: {}, outputAudioTranscription: {},
+      instructions: `${language} Keep replies short. You cannot access the workspace. Use propose_task only to draft a request for on-screen review. Never claim it ran. Do not request or repeat secrets.`,
+      tools: [{ type: "function", name: "propose_task", description: "Draft only. Never executes.",
+        parameters: { type: "object", properties: { task: { type: "string" } }, required: ["task"] } }],
+    } });
+  };
+  socket.onclose = socket.onerror = () => handlers.fail("Vercel call disconnected.");
+  // Reuse the same draft-only tool gate as the direct Google connection.
+  const tool = liveEvents(handlers, result => send({ type: "conversation-item-create", item: {
+    type: "function-call-output", name: result.name, callId: result.call_id, output: JSON.stringify(result.result),
+  } }));
+  let current;
+  socket.onmessage = ({ data }) => {
+    if (signal.aborted) return;
+    try {
+      if (typeof data !== "string" || data.length > 262144) throw new Error();
+      const event = JSON.parse(data);
+      switch (event.type) {
+        case "session-created":
+        case "session-updated":
+          if (ready) break;
+          ready = true;
+          void capture(context, media, signal, frame => {
+            const audio = btoa(String.fromCharCode(...new Uint8Array(frame.buffer, frame.byteOffset, frame.byteLength)));
+            send({ type: "input-audio-append", audio });
+          }, handlers.fail).then(() => {
+            clearTimeout(timeout);
+            if (!signal.aborted) handlers.status("Listening");
+          }).catch(() => handlers.fail("Microphone processing stopped."));
+          break;
+        case "speech-started":
+          interrupted = current;
+          flush();
+          handlers.status("Listening");
+          break;
+        case "response-created": current = event.responseId; reply = ""; break;
+        case "audio-delta":
+          if (!interrupted || interrupted !== event.responseId) audio(event.delta);
+          break;
+        case "input-transcription-completed":
+          if (typeof event.transcript === "string") handlers.caption(true, event.transcript.slice(0, 4000), true);
+          break;
+        case "audio-transcript-delta":
+          if (typeof event.delta === "string") handlers.caption(false, reply = (reply + event.delta).slice(-4000), false);
+          break;
+        case "audio-transcript-done":
+          handlers.caption(false, (event.transcript ?? reply).slice(-4000), true);
+          reply = "";
+          break;
+        case "function-call-arguments-done":
+          tool({ event_type: "function_call", name: event.name, call_id: event.callId, arguments: JSON.parse(event.arguments) });
+          break;
+        case "error":
+        case "session-closed": handlers.fail("Vercel voice session ended."); break;
+      }
+    } catch { handlers.fail("Invalid Vercel voice response."); }
+  };
+  return {
+    get muted() { return gain.gain.value === 0; },
+    set muted(value) { gain.gain.value = value ? 0 : 1; },
+  };
+}
+
+export async function call(context, prefs, media, signal, handlers) {
+  if (prefs.provider === "vercel") return gatewayCall(context, prefs, media, signal, handlers);
   if (!window.RTCPeerConnection) throw new Error("WebRTC is unavailable in this browser.");
   const pc = new RTCPeerConnection();
   const audio = new Audio();

@@ -1,22 +1,26 @@
 // ---
 // name: gemini.mjs
-// description: Single-operation Gemini voice adapter executed only inside the selected hihi container.
-// version: 1.0.0
+// description: Google Direct and Vercel AI Gateway voice adapter executed only inside the selected hihi container.
+// version: 1.1.0
 // updated: 2026.12.23
 // ---
 import { spawnSync } from 'node:child_process';
 import { createInterface } from 'node:readline';
 
-// The Hub supplies an allowlisted operation and language. No user data in argv.
-const [action, lang] = process.argv.slice(1);
+// No user content in argv. A selected provider never falls back to a different key.
+const [action, lang, provider = 'google'] = process.argv.slice(1);
+if (!['google', 'vercel'].includes(provider)) process.exit(20);
+const vercel = provider === 'vercel';
+const gateway = 'ai-gateway.vercel.sh';
 const host = 'generativelanguage.googleapis.com';
 const vocabulary = ['hihi.sh', 'Pi RPC', 'Docker', 'Cloudflare', 'Wrangler', 'WebSocket', 'Passkey', 'GitHub', 'typecheck'];
 const languages = lang === 'hk' ? ['yue-Hant-HK', 'en-US'] : lang === 'en' ? ['en-US'] : [];
+const providerOptions = { google: { ...(languages.length ? { languageCodes: languages } : {}), customVocabulary: vocabulary } };
 const voices = ['Kore', 'Puck', 'Aoede', 'Charon', 'Zephyr'];
 const emit = value => process.stdout.write(JSON.stringify(value) + '\n');
 
 function credential(checkOnly) {
-  const args = ['auth', 'check', '--provider', 'google', '--no-refresh', '--json'];
+  const args = ['auth', 'check', '--provider', vercel ? 'vercel-ai-gateway' : 'google', '--no-refresh', '--json'];
   if (!checkOnly) args.push('--credentials');
   const result = spawnSync('pi', args, {
     encoding: 'utf8', timeout: 6000, maxBuffer: 16384, stdio: ['ignore', 'pipe', 'ignore'],
@@ -40,9 +44,24 @@ async function read(stream, limit) {
 }
 
 async function google(key, payload, path = '') {
-  const headers = { 'content-type': 'application/json' };
+  const headers = {};
   if (key) headers['x-goog-api-key'] = key;
-  const res = await fetch(`https://${host}/v1beta/interactions${path}`, {
+  return request(`https://${host}/v1beta/interactions${path}`, headers, payload);
+}
+
+function gatewayHeaders(key) {
+  return { authorization: `Bearer ${key}`, 'ai-gateway-protocol-version': '0.0.1' };
+}
+
+function gatewayModel(key, type, model, payload) {
+  return request(`https://${gateway}/v4/ai/${type}-model`, {
+    ...gatewayHeaders(key), [`ai-${type}-model-specification-version`]: '4', 'ai-model-id': `google/${model}`,
+  }, payload);
+}
+
+async function request(url, headers, payload) {
+  headers['content-type'] = 'application/json';
+  const res = await fetch(url, {
     method: 'POST', headers, body: JSON.stringify(payload), redirect: 'error', signal: AbortSignal.timeout(28000),
   });
   if (res.status === 429) process.exit(29);
@@ -71,12 +90,15 @@ async function transcribe(key) {
   header.writeUInt16LE(16, 34);
   header.write('data', 36);
   header.writeUInt32LE(pcm.length, 40);
-  const result = await google(key, {
-    model: 'gemini-transcribe-1', store: false,
-    input: [{ type: 'audio', mime_type: 'audio/wav', data: Buffer.concat([header, pcm]).toString('base64') }],
-    generation_config: { transcription_config: { language_codes: languages, custom_vocabulary: vocabulary } },
-  });
-  const text = result.output_text ?? output(result, 'text').map(p => p.text).join('');
+  const audio = Buffer.concat([header, pcm]).toString('base64');
+  const model = 'gemini-transcribe-1';
+  const result = vercel
+    ? await gatewayModel(key, 'transcription', model, { audio, mediaType: 'audio/wav', providerOptions })
+    : await google(key, {
+        model, store: false, input: [{ type: 'audio', mime_type: 'audio/wav', data: audio }],
+        generation_config: { transcription_config: { language_codes: languages, custom_vocabulary: vocabulary } },
+      });
+  const text = vercel ? result.text : result.output_text ?? output(result, 'text').map(p => p.text).join('');
   if (typeof text !== 'string' || !text.trim() || text.length > 4000) process.exit(22);
   emit({ text: text.trim() });
 }
@@ -85,19 +107,29 @@ async function speak(key, { voice, text, quality }) {
   if (!['lite', 'flash'].includes(quality) || typeof text !== 'string' || !text.trim() || text.length > 600) process.exit(20);
   const style = lang === 'hk' ? 'Natural Hong Kong Cantonese with English technical terms' :
     lang === 'en' ? 'Clear conversational English' : 'Friendly conversational delivery';
-  const result = await google(key, {
-    model: quality === 'flash' ? 'gemini-3.8-flash-tts' : 'gemini-3.8-flash-lite-tts', store: false,
-    response_format: { type: 'audio', mime_type: 'audio/wav' },
-    input: [{ type: 'user_input', content: [{ type: 'text', text, annotations: [{ type: 'speech_metadata', style }] }] }],
-    generation_config: { speech_config: [{ voice }] },
-  });
-  const data = output(result, 'audio').at(-1)?.data;
-  if (!data) throw new Error();
+  const model = quality === 'flash' ? 'gemini-3.8-flash-tts' : 'gemini-3.8-flash-lite-tts';
+  const result = vercel
+    ? await gatewayModel(key, 'speech', model, { text, voice, instructions: style, outputFormat: 'wav' })
+    : await google(key, {
+        model, store: false, response_format: { type: 'audio', mime_type: 'audio/wav' },
+        input: [{ type: 'user_input', content: [{ type: 'text', text, annotations: [{ type: 'speech_metadata', style }] }] }],
+        generation_config: { speech_config: [{ voice }] },
+      });
+  const data = vercel ? result.audio : output(result, 'audio').at(-1)?.data;
+  if (typeof data !== 'string' || !data) throw new Error();
   process.stdout.write(Buffer.from(data, 'base64'));
 }
 
 async function live(key, { model, offer, voice }) {
-  if (!['gemini-live-1', 'gemini-live-duplex-1'].includes(model) || typeof offer !== 'string' ||
+  if (!['gemini-live-1', 'gemini-live-duplex-1'].includes(model)) process.exit(20);
+  if (vercel) {
+    const { token } = await request(`https://${gateway}/v1/realtime/client-secrets`, gatewayHeaders(key), {
+      model: `google/${model}`, expiresIn: 60,
+    });
+    if (typeof token !== 'string' || !/^vcst_[\w.-]{1,4096}$/.test(token) || token === key) throw new Error();
+    return emit({ token });
+  }
+  if (typeof offer !== 'string' ||
       offer.length > 32768 || !offer.startsWith('v=0') || !/^m=audio /m.test(offer) || /^m=(?!audio |application )/m.test(offer)) process.exit(20);
   const language = lang === 'hk' ? 'Speak Hong Kong Cantonese with English technical terms.' :
     lang === 'en' ? 'Speak English.' : 'Match the user’s language.';
@@ -120,23 +152,38 @@ async function live(key, { model, offer, voice }) {
 
 // Node 22's WebSocket client accepts handshake headers. Keep the key out of URLs.
 function listen(key) {
-  const socket = new WebSocket(`wss://${host}/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent`, {
-    headers: { 'x-goog-api-key': key },
-  });
+  const url = vercel
+    ? `wss://${gateway}/v4/ai/transcription-model?ai-model-id=google%2Fgemini-transcribe-live-1`
+    : `wss://${host}/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent`;
+  const socket = new WebSocket(url, { headers: vercel ? gatewayHeaders(key) : { 'x-goog-api-key': key } });
   socket.binaryType = 'arraybuffer';
-  socket.onopen = () => socket.send(JSON.stringify({ setup: {
-    model: 'models/gemini-transcribe-live-1', generationConfig: { responseModalities: ['TEXT'] },
-    inputAudioTranscription: { languageCodes: languages, customVocabulary: vocabulary },
-  } }));
+  const setup = vercel
+    ? { type: 'transcription-stream.start', inputAudioFormat: { type: 'audio/pcm', rate: 16000 }, providerOptions }
+    : { setup: {
+        model: 'models/gemini-transcribe-live-1', generationConfig: { responseModalities: ['TEXT'] },
+        inputAudioTranscription: { languageCodes: languages, customVocabulary: vocabulary },
+      } };
+  let transcript = '';
+  socket.onopen = () => {
+    socket.send(JSON.stringify(setup));
+    if (vercel) emit({ ready: true });
+  };
   socket.onerror = socket.onclose = () => process.exit(21);
   socket.onmessage = ({ data }) => {
     try {
       const msg = JSON.parse(typeof data === 'string' ? data : Buffer.from(data).toString());
-      if (msg.error) process.exit(21);
-      if (msg.setupComplete) emit({ ready: true });
+      if (msg.error || msg.type === 'error') process.exit(21);
+      if (!vercel && msg.setupComplete) emit({ ready: true });
       const content = msg.serverContent;
-      const final = content?.inputTranscription?.text;
-      const text = final || content?.interimInputTranscription?.text;
+      let final = !!content?.inputTranscription?.text;
+      let text = content?.inputTranscription?.text || content?.interimInputTranscription?.text;
+      if (vercel) {
+        final = msg.type === 'transcript-final' || msg.type === 'finish';
+        if (msg.type === 'transcript-delta' && typeof msg.delta === 'string') text = transcript += msg.delta;
+        else if (final || msg.type === 'transcript-partial') text = msg.text;
+        else return;
+        if (transcript.length > 4000) process.exit(22);
+      }
       if (typeof text === 'string' && text.trim()) {
         if (text.length > 4000) process.exit(22);
         if (final) {
@@ -149,7 +196,7 @@ function listen(key) {
   const frames = createInterface({ input: process.stdin });
   frames.on('line', data => {
     if (socket.readyState !== 1 || socket.bufferedAmount > 96000 || data.length !== 2136) process.exit(21);
-    socket.send(JSON.stringify({ realtimeInput: { audio: { mimeType: 'audio/pcm;rate=16000', data } } }));
+    socket.send(vercel ? Buffer.from(data, 'base64') : JSON.stringify({ realtimeInput: { audio: { mimeType: 'audio/pcm;rate=16000', data } } }));
   });
   frames.on('close', () => process.exit(0));
 }
@@ -157,7 +204,7 @@ function listen(key) {
 // Errors, provider responses and auth output must never reach Hub logs or Pi RPC.
 setTimeout(() => process.exit(21), action === 'listen' ? 75000 : 40000).unref();
 try {
-  if (action === 'status') emit({ google: !!credential(true) });
+  if (action === 'status') emit({ [provider]: !!credential(true) });
   else {
     const key = credential(false);
     if (!key) process.exit(23);

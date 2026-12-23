@@ -1,7 +1,7 @@
 ---
 name: README.md
 description: AI, within your boundaries. Run agents in isolated workspaces on your own machine.
-version: 1.18.0+docs.5
+version: 1.18.0+docs.6
 updated: 2026.12.23
 ---
 
@@ -193,16 +193,24 @@ User `hihi.conf` (`[hihi]`) transport & auth keys:
 
 ### Gemini voice
 
-Select a running `hihi --remote pi` workspace, then open the microphone button beside the composer. Use paired HTTPS with TOTP or Passkey, or direct localhost. Plain LAN HTTP and unauthenticated tunnel mode do not support voice. The selected container needs a recent Pi with `pi auth check` and a Google API key. Check inside that container with `pi auth check --provider google --no-refresh`. If needed, configure it with `pi auth login google --api-key`. The key is not copied to the Hub or browser. No extra Cloudflare AI permissions are required.
+Select a running `hihi --remote pi` workspace over paired HTTPS (TOTP or Passkey) or direct localhost. Plain LAN HTTP and unauthenticated tunnel mode do not support voice. Open **Voice Agent → Voice settings** and choose a provider. The selected container needs a recent Pi with an API key for that provider. Check it inside the container without displaying or refreshing the key:
 
-- **Talk**: hold to dictate and release to transcribe. Keyboard users can activate the button twice. Edit or discard the transcript before sending.
-- **Live**: speak directly with Gemini over WebRTC. Interrupt by speaking or mute either side. Gemini can suggest a task, not run it. Reviewing a task ends the call. The browser limits calls to ten minutes.
-- **Assistant**: pause for live captions or select local pause detection in Voice settings. Review every task. The mic is off during approval and Pi execution. By default, it resumes after a successful reply.
-- **Approve & send** sends only a plain prompt to the selected Pi session. Check the request and workspace carefully: Pi can run tools and change files. Stopping audio, switching workspaces or leaving the tab stops voice, not Pi. Use the existing Abort button to cancel Pi.
+| Provider | Pi check | Conversation audio |
+| --- | --- | --- |
+| Google Direct (default) | `pi auth check --provider google --no-refresh` | Browser to Google over WebRTC |
+| Vercel AI Gateway | `pi auth check --provider vercel-ai-gateway --no-refresh` | Browser to Vercel over WebSocket with a short-lived, model-bound client secret |
 
-Hong Kong Cantonese with English terms is the default. Voice settings are stored in the browser and do not change the Pi reasoning model. **Test mic** stays local. Recording, Live and Google speech tests can incur Google charges. Local pause detection still sends the utterance to Google. Optional spoken results are off by default: Google readouts send a filtered excerpt of Pi's answer to Google, and browser voices may use a network service. Filtering cannot guarantee removal of secrets.
+Both use Gemini Transcribe 1, Transcribe Live 1, Gemini 3.8 Flash-Lite or Flash TTS, and Gemini Live 1 or Live Duplex 1. A configured key does not guarantee model access or quota. If needed, configure one inside the selected container with `pi auth login google --api-key` or `pi auth login vercel-ai-gateway --api-key`. The long-lived key stays in that container. There is no automatic provider fallback, Vercel hosting requirement or extra Cloudflare AI permission.
 
-Remote does not save recordings. Approved prompts and replies enter normal Pi history. Audio and captions use a separate device-bound connection, never the shared Pi RPC stream. The Hub limits requests to 30 starts per minute, four concurrent adapters and one minute per recorded utterance. These are not spending caps. Run `node --test tests/remote-voice.test.mjs` for local tests with simulated Docker, Pi and Google services.
+- **Voice Input** (microphone): hold and release to dictate, or tap once to start and again to finish. Keyboard users can activate the button twice. The transcript is appended to the current message. Edit it and use the normal Send button. Dictation never submits or executes a command on its own.
+- **Voice Agent** (waveform): choose **Conversation** to talk with Gemini or **Pi Assistant** to work with the selected workspace. Conversation supports interruption and muting either side. It has no workspace access. Reviewing a suggested task ends the call and opens an editable draft. The browser ends calls after ten minutes.
+- In **Pi Assistant**, pause for live captions or choose local pause detection in Voice settings. Review every task. The mic is off during approval and Pi execution. The panel shows tool progress and can read out a short result. By default the mic reopens after a successful reply.
+
+**Approve & send** sends a plain prompt to the selected Pi session. Check the task and workspace carefully: Pi can run tools and change files. Stopping audio, switching workspaces or leaving the tab stops voice, not Pi. Use Abort to cancel Pi.
+
+Hong Kong Cantonese with English terms is the default. Voice settings stay in the browser and do not change the Pi reasoning model. **Test mic** stays local. Recording, calls and speech tests can incur provider charges. Local pause detection still sends the utterance to the selected service. Optional spoken results are off by default. Cloud readouts send a filtered excerpt of Pi's answer to the selected provider, and browser voices may use a network service. Filtering cannot guarantee removal of secrets.
+
+Remote does not save recordings. Approved prompts and replies enter normal Pi history. Audio and captions stay off the shared Pi RPC stream. The Hub limits requests to 30 starts per minute, four concurrent adapters and one minute per recorded utterance. These are not spending caps. Run `node --test tests/remote-voice.test.mjs` for local tests with simulated Docker, Pi, Google and Vercel services.
 
 ---
 

@@ -1,7 +1,7 @@
 ---
 name: hihi CLI changelog
 description: User-facing changes to hihi CLI.
-version: "1.0.10"
+version: "1.0.11"
 updated: 2026.12.23
 ---
 
@@ -11,7 +11,7 @@ updated: 2026.12.23
 
 ### Added
 
-- Add Google voice to Remote Hub: push-to-talk, Live WebRTC calls, Assistant captions and optional spoken results. Review tasks before sending them to Pi. The Google key stays in the selected container.
+- Add Voice Input for dictation and Voice Agent for realtime Conversation or reviewed Pi Assistant tasks with captions and optional readouts. Use Gemini via Google Direct or Vercel AI Gateway. API keys stay in the selected container.
 
 ### Changed
 

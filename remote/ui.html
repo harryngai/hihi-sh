@@ -1,7 +1,7 @@
 <!--
 name: ui.html
 description: Mobile-first Pi Chat Web App for hihi --remote.
-version: 1.13.0
+version: 1.14.1
 updated: 2026.12.23
 -->
 <!doctype html>
@@ -339,17 +339,23 @@ updated: 2026.12.23
   .voice-actions:not(:has(button:not([hidden]))) { display: none; }
   .voice-line { display: flex; align-items: center; gap: 7px; }
   .voice-line + .voice-line, #voice-review, .voice-actions, #voice-captions { margin-top: 10px; }
-  .voice-modes { display: flex; flex: 1; border-radius: 10px; padding: 3px; background: var(--bg); }
+  #voice-panel > .voice-line:first-child { flex-wrap: wrap; }
+  #voice-title { flex: 1; white-space: nowrap; }
+  .voice-modes { min-width: min(100%, 216px); display: flex; flex: 1; border-radius: 10px; padding: 3px; background: var(--bg); }
   .voice-modes button {
     background: none; border: 0; color: var(--muted); border-radius: 8px;
     padding: 0 5px; height: 32px; font: 600 13px system-ui; flex: 1; cursor: pointer;
   }
-  .voice-modes button[aria-pressed=true], #voice-btn[aria-expanded=true] {
+  .voice-modes button[aria-pressed=true], :is(#voice-btn, #voice-agent)[aria-expanded=true] {
     background: var(--accent); color: var(--on-accent); border-color: transparent;
   }
   #voice-close { font-size: 21px; }
+  @media (min-width: 680px) {
+    :is(#voice-btn, #voice-agent).btn.icon { width: auto; gap: 6px; padding: 0 10px; }
+    :is(#voice-btn, #voice-agent)::after { content: attr(aria-label); font-size: 13px; white-space: nowrap; }
+  }
   #voice-btn, #voice-start { touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
-  #voice-panel button:focus-visible, #voice-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  #voice-panel button:focus-visible, :is(#voice-btn, #voice-agent):focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
   #voice-clock { margin-left: auto; color: var(--muted); font: 12px var(--mono); }
   #voice-hint, #voice-error { margin: 5px 0 0; }
   #voice-captions { color: var(--text); overflow-wrap: anywhere; white-space: pre-wrap; max-height: 6em; overflow-y: auto; }
@@ -374,10 +380,14 @@ updated: 2026.12.23
   @media (prefers-reduced-motion: reduce) {
     .voice-level { --level: 0.25 !important; }
   }
+  @media (max-width: 520px) {
+    .voice-modes { order: 1; flex-basis: 100%; }
+  }
   @media (max-width: 420px) {
     .voice-panel { padding: 9px; }
     .voice-modes button { padding: 0 2px; font-size: 12px; }
-    footer { gap: 4px; }
+    footer { gap: 4px; flex-wrap: wrap; }
+    footer #input { min-width: 72px; }
     footer .btn.icon { width: 36px; }
   }
   @media (max-height: 460px) {
@@ -391,7 +401,7 @@ updated: 2026.12.23
   #voice-options select { font-weight: 400; }
   #voice-options .muted, .voice-panel .muted { color: var(--muted); font-size: 13px; margin: 0; }
   #voice-error { color: var(--err); overflow-wrap: anywhere; }
-  #voice-btn:disabled, .voice-panel button:disabled, #voice-options button:disabled { opacity: .5; cursor: not-allowed; }
+  :is(#voice-btn, #voice-agent):disabled, .voice-panel button:disabled, #voice-options button:disabled { opacity: .5; cursor: not-allowed; }
 </style>
 </head>
 <body>
@@ -446,10 +456,10 @@ updated: 2026.12.23
   <main id="chat"></main>
   <section id="voice-panel" class="voice-panel" aria-label="Voice" hidden>
     <div class="voice-line">
-      <div class="voice-modes" role="group" aria-label="Voice mode">
-        <button type="button" data-mode="talk" aria-pressed="true">Talk</button>
-        <button type="button" data-mode="live" aria-pressed="false">Live</button>
-        <button type="button" data-mode="assistant" aria-pressed="false">Assistant</button>
+      <strong id="voice-title">Voice Agent</strong>
+      <div class="voice-modes" id="voice-choices" role="group" aria-label="Voice Agent activity">
+        <button type="button" data-mode="live" aria-pressed="true">Conversation</button>
+        <button type="button" data-mode="assistant" aria-pressed="false">Pi Assistant</button>
       </div>
       <button id="voice-settings" class="btn icon" type="button" title="Voice settings" aria-label="Voice settings">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M3 7h4m4 0h10M3 17h10m4 0h4"/><circle cx="9" cy="7" r="2"/><circle cx="15" cy="17" r="2"/></svg>
@@ -472,7 +482,7 @@ updated: 2026.12.23
       </div>
     </div>
     <div class="voice-line voice-actions">
-      <button type="button" class="btn primary" id="voice-start">Hold to talk</button>
+      <button type="button" class="btn primary" id="voice-start">Start conversation</button>
       <button type="button" class="btn" id="voice-mute" hidden>Mute mic</button>
       <button type="button" class="btn" id="voice-quiet" hidden>Stop speech</button>
       <button type="button" class="btn" id="voice-task" hidden>Review task</button>
@@ -485,7 +495,10 @@ updated: 2026.12.23
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>
     </button>
     <div id="input" contenteditable="plaintext-only" role="textbox" aria-multiline="true" enterkeyhint="send" data-placeholder="Message pi… (prefix ! to run bash)"></div>
-    <button id="voice-btn" class="btn icon" type="button" aria-label="Voice modes" title="Voice modes" aria-expanded="false" aria-controls="voice-panel" disabled>
+    <button id="voice-agent" class="btn icon" type="button" aria-label="Voice Agent" title="Voice Agent · Conversation or Pi Assistant" aria-expanded="false" aria-controls="voice-panel" disabled>
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M3 10v4m4.5-9v14M12 2v20m4.5-16v12M21 9v6"/></svg>
+    </button>
+    <button id="voice-btn" class="btn icon" type="button" aria-label="Voice Input" title="Voice Input · Hold to dictate or tap to start and stop" aria-expanded="false" aria-controls="voice-panel" disabled>
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 10v2a7 7 0 0 0 14 0v-2M12 19v3M9 22h6"/></svg>
     </button>
     <button id="steerBtn" class="btn warn icon" style="display:none" title="Steer (interrupt after current tool)">
@@ -502,13 +515,19 @@ updated: 2026.12.23
 <div class="modal-bg" id="voice-options" role="dialog" aria-modal="true" aria-label="Voice settings">
   <div class="modal">
     <div class="modal-hdr">
-      <span>Gemini voice</span>
+      <span>Voice settings</span>
       <button id="voice-done" type="button" class="btn">Done</button>
     </div>
     <div class="modal-list">
-      <p class="muted">Audio goes to Google using this workspace’s Pi key. Live calls go directly to Google. Charges may apply. Remote does not save recordings.</p>
+      <p class="muted">Choose where to send audio using this workspace’s Pi credentials. Calls connect directly to Google or Vercel. Charges may apply. Remote does not save recordings.</p>
       <div class="section-box">
         <div class="field-row">
+          <label>Voice provider
+            <select id="voice-provider">
+              <option value="google">Google Direct · Gemini</option>
+              <option value="vercel">Vercel AI Gateway · Gemini</option>
+            </select>
+          </label>
           <label>Language
             <select id="voice-lang">
               <option value="hk">廣東話 + English</option>
@@ -517,13 +536,13 @@ updated: 2026.12.23
             </select>
           </label>
         </div>
-        <label>Assistant transcription
+        <label>Pi Assistant transcription
           <select id="voice-recognition">
             <option value="stream">Gemini Transcribe Live 1 · live captions</option>
             <option value="batch">Detect pauses on this device</option>
           </select>
         </label>
-        <label>Live call model
+        <label>Conversation model
           <select id="voice-live-model">
             <option value="gemini-live-1">Gemini Live 1</option>
             <option value="gemini-live-duplex-1">Gemini Live Duplex 1 · best in English</option>
@@ -549,8 +568,8 @@ updated: 2026.12.23
         <label>Readout speed <output id="voice-speed-value" for="voice-speed">1.0×</output>
           <input id="voice-speed" type="range" min="0.75" max="1.5" step="0.05" value="1" />
         </label>
-        <label class="check-row"><input type="checkbox" id="voice-speak" /> Read short Pi results aloud (may send text to Google)</label>
-        <label class="check-row"><input type="checkbox" id="voice-continue" checked /> Reopen the mic after each Assistant reply</label>
+        <label class="check-row"><input type="checkbox" id="voice-speak" /> Read short Pi results aloud using the selected voice</label>
+        <label class="check-row"><input type="checkbox" id="voice-continue" checked /> Reopen the mic after each Pi Assistant reply</label>
         <div class="voice-line">
           <button type="button" class="btn" id="voice-test-mic">Test mic</button>
           <button type="button" class="btn" id="voice-test-sound">Test voice</button>
@@ -1910,6 +1929,7 @@ updated: 2026.12.23
   // Voice is optional. An unavailable audio module must not break text chat.
   import('/voice.js').then(({ setupVoice }) => {
     voice = setupVoice({
+      editor: input,
       submit(message, channel) {
         if (!channel || channel !== ws?.voiceChannel || ws.readyState !== WebSocket.OPEN || isBusy) return null;
         const id = 'voice-' + crypto.randomUUID();
@@ -1924,7 +1944,9 @@ updated: 2026.12.23
       extractText,
     });
     voice.connect(ws?.voiceChannel);
-  }).catch(() => { document.getElementById('voice-btn').title = 'Voice unavailable'; });
+  }).catch(() => {
+    for (const id of ['voice-btn', 'voice-agent']) document.getElementById(id).title = 'Voice unavailable';
+  });
 
   applyAppearance();
   initPasskeyUi();

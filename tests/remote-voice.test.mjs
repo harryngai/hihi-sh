@@ -1,14 +1,14 @@
 // ---
 // name: remote-voice.test.mjs
 // description: Local paired Remote Hub integration tests with synthetic audio and no real credentials.
-// version: 1.0.1
+// version: 1.1.1
 // updated: 2026.12.23
 // ---
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { test } from 'node:test';
 import { startHub } from './fixtures/remote-hub.mjs';
-import { spokenSummary, taskText } from '../remote/voice.js';
+import { dictationSuffix, spokenSummary, taskText } from '../remote/voice.js';
 
 async function session(t) {
   const { origin, pair, stop } = await startHub();
@@ -26,9 +26,9 @@ async function session(t) {
     return { socket, channel: voiceChannel };
   }
   const { socket, channel } = await select('hihi-cli-00001');
-  const post = (action, data = {}, extra = {}, id = channel) => {
+  const post = (action, data = {}, extra = {}, id = channel, provider = 'google') => {
     const binary = Buffer.isBuffer(data);
-    return fetch(`${origin}/api/voice/${action}?channel=${id}`, {
+    return fetch(`${origin}/api/voice/${action}?channel=${id}&provider=${provider}`, {
       method: 'POST', headers: { ...headers, 'content-type': binary ? 'application/octet-stream' : 'application/json', ...extra },
       body: binary ? data : JSON.stringify(data),
     });
@@ -81,6 +81,25 @@ test('Google batch audio, readout and WebRTC use fixed models, scoped auth and a
   assert.deepEqual(await (await post('live', params)).json(), { answer: 'v=0\r\n' });
 });
 
+test('Vercel uses only the selected workspace key, fixed models and scoped browser token', { timeout: 15000 }, async t => {
+  const { post, channel, select } = await session(t);
+  const gateway = (action, data, id = channel) => post(action, data, {}, id, 'vercel');
+  assert.equal((await post('status', {}, {}, channel, 'unknown')).status, 400);
+  assert.deepEqual(await (await gateway('status')).json(), { vercel: true });
+  const other = await select('hihi-cli-00002');
+  assert.equal((await gateway('transcribe', Buffer.alloc(3200), other.channel)).status, 503);
+  assert.deepEqual(await (await gateway('transcribe', Buffer.alloc(3200))).json(), { text: 'Vercel dictation' });
+  const speech = { voice: 'Kore', text: 'Hello', quality: 'lite' };
+  assert.equal((await gateway('speak', speech)).headers.get('content-type'), 'audio/wav');
+  const quota = await gateway('speak', { ...speech, text: 'limit' });
+  assert.equal(quota.status, 429);
+  assert.doesNotMatch(await quota.text(), /offline-fixture/);
+  assert.equal((await gateway('live', { voice: 'Kore', model: 'other' })).status, 400);
+  const call = await gateway('live', { voice: 'Kore', model: 'gemini-live-1', tools: ['bash'] });
+  assert.match(call.headers.get('cache-control'), /no-store/);
+  assert.deepEqual(await call.json(), { token: 'vcst_offline' });
+});
+
 test('private caption socket enforces PCM frames and never forwards audio or captions to Pi', { timeout: 15000 }, async t => {
   const { socket, open, channel } = await session(t);
   const path = '/api/voice/listen?channel=' + channel;
@@ -92,15 +111,17 @@ test('private caption socket enforces PCM frames and never forwards audio or cap
   await once(invalid, 'message');
   invalid.send('{"type":"prompt"}');
   await once(invalid, 'close');
-  const ws = open(path);
-  const captions = [];
-  ws.onmessage = e => {
-    const message = JSON.parse(e.data);
-    captions.push(message);
-    if (message.ready) for (let n = 0; n < 4; n++) ws.send(new Uint8Array(1600));
-  };
-  await once(ws, 'close');
-  assert.deepEqual(captions, [{ ready: true }, { text: 'check', final: false }, { text: 'check tests', final: true }]);
+  for (const provider of ['google', 'vercel']) {
+    const ws = open(path + '&provider=' + provider);
+    const captions = [];
+    ws.onmessage = e => {
+      const message = JSON.parse(e.data);
+      captions.push(message);
+      if (message.ready) for (let n = 0; n < 4; n++) ws.send(new Uint8Array(1600));
+    };
+    await once(ws, 'close');
+    assert.deepEqual(captions, [{ ready: true }, { text: 'check', final: false }, { text: 'check tests', final: true }]);
+  }
   assert.ok(pi.every(e => e.type === 'response' && ['get_state', 'get_messages', 'get_available_models'].includes(e.command)));
   const pending = open(path);
   await once(pending, 'message');
@@ -117,6 +138,16 @@ test('the Hub bounds burst requests and revocation invalidates existing channels
   assert.equal(revoked.status, 200);
   await closed;
   assert.equal((await post('status')).status, 401);
+});
+
+test('Voice Input appends plain text to the current draft without forming shortcuts', () => {
+  assert.equal(dictationSuffix('', ' hello '), 'hello');
+  assert.equal(dictationSuffix('Existing draft', '檢查 tests'), ' 檢查 tests');
+  assert.equal(dictationSuffix('draft\n', '檢查 tests'), '檢查 tests');
+  for (const text of ['!echo', ' /new', '/bash ls']) {
+    assert.equal(dictationSuffix(text, 'hello'), null);
+    assert.equal(dictationSuffix('draft', text), null);
+  }
 });
 
 test('voice review rejects shortcuts and bounds sensitive readouts', () => {

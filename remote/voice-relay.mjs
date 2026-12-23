@@ -1,7 +1,7 @@
 // ---
 // name: voice-relay.mjs
-// description: Short-lived, device-bound pipes to the Google adapter in a verified Pi container.
-// version: 1.0.2
+// description: Short-lived, device-bound pipes to the selected voice adapter in a verified Pi container.
+// version: 1.1.1
 // updated: 2026.12.23
 // ---
 import { spawn } from 'node:child_process';
@@ -31,18 +31,19 @@ export function voiceTarget(url, device) {
   const target = channels.get(url.searchParams.get('channel'));
   if (!device || !target || target.device !== device || target.socket.destroyed) return { status: 403 };
   const lang = url.searchParams.get('lang') || 'hk';
-  if (!['hk', 'auto', 'en'].includes(lang) || (url.searchParams.get('provider') ?? 'google') !== 'google') return { status: 400 };
+  const provider = url.searchParams.get('provider') ?? 'google';
+  if (!['hk', 'auto', 'en'].includes(lang) || !['google', 'vercel'].includes(provider)) return { status: 400 };
   const now = Date.now();
   while (starts.length && starts[0] <= now - 60000) starts.shift();
   if (starts.length >= 30 || running >= 4) return { status: 429 };
   starts.push(now);
-  return { ...target, lang };
+  return { ...target, lang, provider };
 }
 
 function launch(target, action, connection) {
   // Only the installed adapter source and allowlisted options are arguments.
   // The image needs no new files or packages. Audio always travels on stdin.
-  const child = spawn('docker', ['exec', '-i', target.id, 'node', '--input-type=module', '--eval', adapter, action, target.lang], {
+  const child = spawn('docker', ['exec', '-i', target.id, 'node', '--input-type=module', '--eval', adapter, action, target.lang, target.provider], {
     stdio: ['pipe', 'pipe', 'ignore'], timeout: action === 'listen' ? 76000 : 42000,
   });
   running++;
@@ -66,8 +67,8 @@ function launch(target, action, connection) {
 const failures = new Map([
   [20, [400, 'Invalid audio or voice options.']],
   [22, [422, 'No usable transcript. Try a shorter recording.']],
-  [23, [503, 'Set up the Google API key in Pi for this workspace.']],
-  [29, [429, 'Google voice quota reached.']],
+  [23, [503, 'Set up the selected API key in Pi for this workspace.']],
+  [29, [429, 'Voice provider quota reached.']],
 ]);
 
 export async function voiceRequest(req, res, url, device, json) {
@@ -123,13 +124,17 @@ export async function voiceRequest(req, res, url, device, json) {
       } else {
         try {
           const result = JSON.parse(data.toString());
-          if (action === 'status') return json(res, 200, { google: result.google === true });
+          if (action === 'status') return json(res, 200, { [target.provider]: result[target.provider] === true });
           if (action === 'transcribe' && typeof result.text === 'string' && result.text.length <= 4000) return json(res, 200, { text: result.text });
-          if (action === 'live' && result.answer?.startsWith('v=0')) return json(res, 200, { answer: result.answer });
+          if (action === 'live' && target.provider === 'vercel') {
+            if (typeof result.token === 'string' && /^vcst_[\w.-]{1,4096}$/.test(result.token)) {
+              return json(res, 200, { token: result.token });
+            }
+          } else if (action === 'live' && result.answer?.startsWith('v=0')) return json(res, 200, { answer: result.answer });
         } catch { /* Never forward raw process output. */ }
       }
     }
-    error(502, 'Gemini unavailable. Check the workspace key, model access and network.');
+    error(502, 'Voice provider unavailable. Check the workspace key, model access and network.');
   });
   child.stdin.end(input);
 }
