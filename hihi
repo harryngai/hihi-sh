@@ -2,7 +2,7 @@
 # ---
 # name: hihi
 # description: Disposable Docker sandbox launcher for CLI agents behind Surfshark WireGuard.
-# version: 1.18.11
+# version: 1.18.12
 # updated: 2026.12.23
 # ---
 set -euo pipefail
@@ -1363,25 +1363,16 @@ if [ "$mode" = "status" ]; then
             fi
             show_unmanaged_containers
             [ -x "$SHARE_DIR/remote/remote.sh" ] && HIHI_INTERNAL=1 HIHI_STATE_DIR="$STATE_DIR" HIHI_DEBUG="$debug" "$SHARE_DIR/remote/remote.sh" _status || true
-            for bpid in ${bg_pids[@]:+"${bg_pids[@]}"}; do wait "$bpid" 2>/dev/null || true; done
-            if [ "${#vpn_pids[@]}" -gt 0 ]; then
-                printf '\033[1;36mVPN Status:\033[0m\n'
-                local i
-                for ((i=0; i<${#p_id[@]}; i++)); do
-                    [ -n "${p_gw[$i]}" ] || continue
-                    pid="${p_id[$i]}"
-                    printf '  \033[1;35m%s\033[0m' "$pid"
-                    [ "${p_sf[$i]}" = "1" ] && printf ' \033[1;33m[safe]\033[0m'
-                    printf '\n'
-                    if [ -s "$vpn_tmp/$pid.done" ]; then
-                        cat "$vpn_tmp/$pid.done"
-                    else
-                        printf '    VPN status unavailable\n'
-                    fi
+            local i ws_groups=() gws_key existing g_seen g_hdr_printed
+            for ((i=0; i<${#p_id[@]}; i++)); do
+                gws_key="${p_ws[$i]:-__none__}"
+                g_seen=0
+                for existing in ${ws_groups[@]:+"${ws_groups[@]}"}; do
+                    [ "$existing" = "$gws_key" ] && { g_seen=1; break; }
                 done
-                printf '\n'
-            fi
-            local i stat_cids=() stat_out sname scpu smem spids
+                [ "$g_seen" -eq 0 ] && ws_groups+=("$gws_key")
+            done
+            local stat_cids=() stat_out sname scpu smem spids
             for ((i=0; i<${#p_id[@]}; i++)); do
                 [ -n "${p_cli[$i]}" ] && stat_cids+=("${p_cli[$i]}")
                 [ -n "${p_br[$i]}" ] && stat_cids+=("${p_br[$i]}")
@@ -1391,8 +1382,7 @@ if [ "$mode" = "status" ]; then
                 stat_out=$(docker stats --no-stream --format '{{.Name}}\t{{.CPUPerc}}\t{{.MemUsage}}\t{{.PIDs}}' "${stat_cids[@]}" 2>/dev/null || true)
                 if [ -n "$stat_out" ]; then
                     local st_names=() st_cpus=() st_used=() st_lim=() st_pids=() sused slim
-                    local common_lim="" same_lim=1 ws_groups=() gws_key existing g_seen g_hdr_printed
-                    local k cname pid_lbl
+                    local common_lim="" same_lim=1 k cname pid_lbl
                     while IFS=$'\t' read -r sname scpu smem spids; do
                         [ -n "$sname" ] || continue
                         sused="${smem%% / *}"
@@ -1410,14 +1400,6 @@ if [ "$mode" = "status" ]; then
                         else
                             printf '\033[1;36mResources:\033[0m\n'
                         fi
-                        for ((i=0; i<${#p_id[@]}; i++)); do
-                            gws_key="${p_ws[$i]:-__none__}"
-                            g_seen=0
-                            for existing in ${ws_groups[@]:+"${ws_groups[@]}"}; do
-                                [ "$existing" = "$gws_key" ] && { g_seen=1; break; }
-                            done
-                            [ "$g_seen" -eq 0 ] && ws_groups+=("$gws_key")
-                        done
                         for gws_key in "${ws_groups[@]}"; do
                             g_hdr_printed=0
                             for ((i=0; i<${#p_id[@]}; i++)); do
@@ -1450,6 +1432,35 @@ if [ "$mode" = "status" ]; then
                         printf '\n'
                     fi
                 fi
+            fi
+            for bpid in ${bg_pids[@]:+"${bg_pids[@]}"}; do wait "$bpid" 2>/dev/null || true; done
+            if [ "${#vpn_pids[@]}" -gt 0 ]; then
+                printf '\033[1;36mVPN Status:\033[0m\n'
+                for gws_key in "${ws_groups[@]}"; do
+                    g_hdr_printed=0
+                    for ((i=0; i<${#p_id[@]}; i++)); do
+                        [ "${p_ws[$i]:-__none__}" = "$gws_key" ] || continue
+                        [ -n "${p_gw[$i]}" ] || continue
+                        pid="${p_id[$i]}"
+                        if [ "$g_hdr_printed" -eq 0 ]; then
+                            if [ "$gws_key" = "__none__" ]; then
+                                printf '  \033[1;35m(no mount)\033[0m\n'
+                            else
+                                printf '  \033[1;35m%s\033[0m\n' "$(short_path "$gws_key")"
+                            fi
+                            g_hdr_printed=1
+                        fi
+                        printf '    \033[1;34m%s\033[0m' "$pid"
+                        [ "${p_sf[$i]}" = "1" ] && printf ' \033[1;33m[safe]\033[0m'
+                        printf '\n'
+                        if [ -s "$vpn_tmp/$pid.done" ]; then
+                            sed 's/^/    /' "$vpn_tmp/$pid.done"
+                        else
+                            printf '      VPN status unavailable\n'
+                        fi
+                    done
+                done
+                printf '\n'
             fi
             rm -rf "$vpn_tmp"
             return 0
