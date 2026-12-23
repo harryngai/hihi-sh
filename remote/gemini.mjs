@@ -1,7 +1,7 @@
 // ---
 // name: gemini.mjs
-// description: Trusted voice capabilities and container-local Pi credential resolution for Gemini services.
-// version: 1.4.1
+// description: Trusted voice models, container-local Pi credential resolution and speech adapters.
+// version: 1.5.0
 // updated: 2026.12.23
 // ---
 import { spawnSync } from 'node:child_process';
@@ -10,10 +10,18 @@ import { createInterface } from 'node:readline';
 // Only these adapters know where and how to send audio. Pi's reasoning model
 // list does not describe speech protocols. Never infer a destination from a key.
 const directModels = { 'gemini-live-1': 'Gemini Live 1', 'gemini-live-duplex-1': 'Gemini Live Duplex 1 · best in English' };
-const gatewayModels = { ...directModels, 'gemini-3.8-live': 'Gemini 3.8 Live' };
+const grokVoice = 'grok-voice-3.0';
+const gatewayModels = { ...directModels, 'gemini-3.8-live': 'Gemini 3.8 Live', [grokVoice]: 'Grok Voice 3.0 · Eve' };
+const gatewaySTT = {
+  gemini: { name: 'Gemini Transcribe 1', batch: 'google/gemini-transcribe-1', stream: 'google/gemini-transcribe-live-1' },
+  grok: { name: 'Grok STT', batch: 'spacexai/grok-stt', stream: 'spacexai/grok-stt' },
+};
+const speechModels = { lite: 'gemini-3.8-flash-lite-tts', flash: 'gemini-3.8-flash-tts' };
+const transcribers = Object.fromEntries(Object.entries(gatewaySTT).map(([id, { name }]) => [id, name]));
 export const voiceProviders = [
   { id: 'google', auth: 'google', name: 'Google Direct', stream: true, live: 'webrtc', models: directModels },
-  { id: 'vercel', auth: 'vercel-ai-gateway', name: 'Vercel AI Gateway', stream: true, live: 'gateway', models: gatewayModels },
+  { id: 'vercel', auth: 'vercel-ai-gateway', name: 'Vercel AI Gateway', stream: true, live: 'gateway', models: gatewayModels,
+    fixedVoices: { [grokVoice]: 'eve' }, transcribers },
   { id: 'openrouter', auth: 'openrouter', name: 'OpenRouter', stream: false, live: null },
 ];
 
@@ -33,12 +41,53 @@ const gateway = 'ai-gateway.vercel.sh';
 const host = 'generativelanguage.googleapis.com';
 const vocabulary = ['hihi.sh', 'Pi RPC', 'Docker', 'Cloudflare', 'Wrangler', 'WebSocket', 'Passkey', 'GitHub', 'typecheck'];
 const languages = lang === 'hk' ? ['yue-Hant-HK', 'en-US'] : lang === 'en' ? ['en-US'] : [];
-const providerOptions = { google: { ...(languages.length ? { languageCodes: languages } : {}), customVocabulary: vocabulary } };
+function transcriptionOptions(id) {
+  if (id === 'grok') return { xai: { keyterm: vocabulary, ...(lang === 'en' ? { language: 'en' } : {}) } };
+  return { google: { ...(languages.length ? { languageCodes: languages } : {}), customVocabulary: vocabulary } };
+}
 const voices = ['Kore', 'Puck', 'Aoede', 'Charon', 'Zephyr'];
 const emit = value => process.stdout.write(JSON.stringify(value) + '\n');
 
 export function validCall(service, model, voice) {
-  return !!service?.models && typeof model === 'string' && Object.hasOwn(service.models, model) && voices.includes(voice);
+  if (!service?.models || typeof model !== 'string' || !Object.hasOwn(service.models, model)) return false;
+  const fixed = service.fixedVoices?.[model];
+  return fixed ? voice === fixed : voices.includes(voice);
+}
+
+export function gatewayCallId(model) {
+  if (!Object.hasOwn(gatewayModels, model)) throw new Error();
+  return (model === grokVoice ? 'spacexai/' : 'google/') + model;
+}
+
+// The catalog may contain private models and account metadata. Return only
+// fixed verdicts for our supported choices, never model rows or reason text.
+const accessModels = new Map([
+  ...Object.keys(gatewayModels).map(id => [id, gatewayCallId(id)]),
+  ...Object.entries(gatewaySTT).flatMap(([id, stt]) => [[id + ':batch', stt.batch], [id + ':stream', stt.stream]]),
+  ...Object.entries(speechModels).map(([id, model]) => [id, 'google/' + model]),
+]);
+
+export function safeAccess(report) {
+  const states = ['eligible', 'blocked', 'zdr', 'unavailable'];
+  return Object.fromEntries([...accessModels.keys()].map(id => [id, states.includes(report?.[id]) ? report[id] : 'unknown']));
+}
+
+async function checkAccess(key) {
+  const catalog = await request(`https://${gateway}/v1/models?include_availability`, gatewayHeaders(key));
+  if (!Array.isArray(catalog.data)) throw new Error();
+  const verdicts = new Map(catalog.data.map(m => [m.id, m.model_eligibility]));
+  const report = {};
+  for (const [id, model] of accessModels) {
+    const verdict = verdicts.get(model);
+    if (verdict?.status === 'ineligible') {
+      report[id] = verdict.reason === 'zero_data_retention' ? 'zdr' : 'blocked';
+      continue;
+    }
+    const runtime = catalog.request_context_availability?.[verdict?.evaluated_runtime]?.status;
+    if (runtime === 'unavailable') report[id] = 'unavailable';
+    else if (runtime === 'available' && verdict?.status === 'eligible') report[id] = 'eligible';
+  }
+  emit(safeAccess(report));
 }
 
 // Keep both transports on the same model, instructions and draft-only tool.
@@ -106,7 +155,7 @@ function gatewayHeaders(key) {
 
 function gatewayModel(key, type, model, payload) {
   return request(`https://${gateway}/v4/ai/${type}-model`, {
-    ...gatewayHeaders(key), [`ai-${type}-model-specification-version`]: '4', 'ai-model-id': `google/${model}`,
+    ...gatewayHeaders(key), [`ai-${type}-model-specification-version`]: '4', 'ai-model-id': model,
   }, payload);
 }
 
@@ -130,11 +179,12 @@ async function rejection(res) {
 }
 
 async function request(url, headers, payload, binary = false, stage) {
-  headers['content-type'] = 'application/json';
+  if (payload !== undefined) headers['content-type'] = 'application/json';
   let data;
   try {
     const res = await fetch(url, {
-      method: 'POST', headers, body: JSON.stringify(payload), redirect: 'error', signal: AbortSignal.timeout(28000),
+      method: payload === undefined ? 'GET' : 'POST', headers, body: JSON.stringify(payload),
+      redirect: 'error', signal: AbortSignal.timeout(28000),
     });
     if (!res.ok) {
       const code = await rejection(res);
@@ -156,7 +206,7 @@ function output(result, type) {
     .flatMap(s => s.content || []).filter(p => p.type === type);
 }
 
-async function transcribe(key) {
+async function transcribe(key, stt) {
   const pcm = await read(process.stdin, 60 * 32000);
   if (pcm.length < 3200 || pcm.length % 2) process.exit(20);
   const header = Buffer.alloc(44);
@@ -182,7 +232,9 @@ async function transcribe(key) {
     });
     text = result.text;
   } else if (vercel) {
-    text = (await gatewayModel(key, 'transcription', model, { audio, mediaType: 'audio/wav', providerOptions })).text;
+    text = (await gatewayModel(key, 'transcription', gatewaySTT[stt].batch, {
+      audio, mediaType: 'audio/wav', providerOptions: transcriptionOptions(stt),
+    })).text;
   } else {
     const result = await google(key, {
       model, store: false, input: [{ type: 'audio', mime_type: 'audio/wav', data: audio }],
@@ -195,10 +247,10 @@ async function transcribe(key) {
 }
 
 async function speak(key, { voice, text, quality }) {
-  if (!['lite', 'flash'].includes(quality) || typeof text !== 'string' || !text.trim() || text.length > 600) process.exit(20);
+  if (typeof quality !== 'string' || !Object.hasOwn(speechModels, quality) || typeof text !== 'string' || !text.trim() || text.length > 600) process.exit(20);
   const style = lang === 'hk' ? 'Natural Hong Kong Cantonese with English technical terms' :
     lang === 'en' ? 'Clear conversational English' : 'Friendly conversational delivery';
-  const model = quality === 'flash' ? 'gemini-3.8-flash-tts' : 'gemini-3.8-flash-lite-tts';
+  const model = speechModels[quality];
   if (provider === 'openrouter') {
     const wav = await request(`${router}/speech`, { authorization: `Bearer ${key}` }, {
       model: `google/${model}`, input: text, voice, instructions: style, response_format: 'wav',
@@ -206,7 +258,7 @@ async function speak(key, { voice, text, quality }) {
     return process.stdout.write(wav);
   }
   const result = vercel
-    ? await gatewayModel(key, 'speech', model, { text, voice, instructions: style, outputFormat: 'wav' })
+    ? await gatewayModel(key, 'speech', 'google/' + model, { text, voice, instructions: style, outputFormat: 'wav' })
     : await google(key, {
         model, store: false, response_format: { type: 'audio', mime_type: 'audio/wav' },
         input: [{ type: 'user_input', content: [{ type: 'text', text, annotations: [{ type: 'speech_metadata', style }] }] }],
@@ -220,7 +272,7 @@ async function speak(key, { voice, text, quality }) {
 async function live(key, { model, offer, voice }) {
   if (vercel) {
     const { token } = await request(`https://${gateway}/v1/realtime/client-secrets`, gatewayHeaders(key), {
-      model: `google/${model}`, expiresIn: 60,
+      model: gatewayCallId(model), expiresIn: 60,
     });
     if (typeof token !== 'string' || !/^vcst_[\w.-]{1,4096}$/.test(token) || token === key) throw new Error();
     return emit({ token });
@@ -309,7 +361,7 @@ function googleCallEvent(event) {
 // tool results, endpoint URLs or credentials travel on the browser socket.
 function workspaceCall(key, model, voice) {
   const url = new URL(vercel ? `wss://${gateway}/v4/ai/realtime-model` : `wss://${host}/v1beta/interactions/live`);
-  if (vercel) url.searchParams.set('ai-model-id', 'google/' + model);
+  if (vercel) url.searchParams.set('ai-model-id', gatewayCallId(model));
   const headers = vercel ? gatewayHeaders(key) : { 'x-goog-api-key': key, 'api-revision': '2026-05-20' };
   const socket = new WebSocket(url, { headers });
   socket.binaryType = 'arraybuffer';
@@ -339,15 +391,20 @@ function workspaceCall(key, model, voice) {
 }
 
 // Node 22's WebSocket client accepts handshake headers. Keep the key out of URLs.
-function listen(key) {
+function listen(key, stt) {
   if (!vercel && provider !== 'google') throw new Error();
-  const url = vercel
-    ? `wss://${gateway}/v4/ai/transcription-model?ai-model-id=google%2Fgemini-transcribe-live-1`
-    : `wss://${host}/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent`;
-  const socket = new WebSocket(url, { headers: vercel ? gatewayHeaders(key) : { 'x-goog-api-key': key } });
+  const url = new URL(vercel ? `wss://${gateway}/v4/ai/transcription-model` :
+    `wss://${host}/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent`);
+  const headers = vercel ? gatewayHeaders(key) : { 'x-goog-api-key': key };
+  if (vercel) {
+    headers['ai-transcription-model-specification-version'] = '4';
+    headers['ai-model-id'] = gatewaySTT[stt].stream;
+    url.searchParams.set('ai-model-id', headers['ai-model-id']);
+  }
+  const socket = new WebSocket(url, { headers });
   socket.binaryType = 'arraybuffer';
   const setup = vercel
-    ? { type: 'transcription-stream.start', inputAudioFormat: { type: 'audio/pcm', rate: 16000 }, providerOptions }
+    ? { type: 'transcription-stream.start', inputAudioFormat: { type: 'audio/pcm', rate: 16000 }, providerOptions: transcriptionOptions(stt) }
     : { setup: {
         model: 'models/gemini-transcribe-live-1', generationConfig: { responseModalities: ['TEXT'] },
         inputAudioTranscription: { languageCodes: languages, customVocabulary: vocabulary },
@@ -420,8 +477,13 @@ export async function runVoice() {
       if (!validCall(selected, model, voice)) process.exit(20);
       return workspaceCall(key, model, voice);
     }
-    if (action === 'listen') return listen(key);
-    if (action === 'transcribe') return await transcribe(key);
+    if (action === 'access' && vercel) return await checkAccess(key);
+    if (action === 'listen' || action === 'transcribe') {
+      const stt = process.argv[4];
+      if (vercel ? !Object.hasOwn(gatewaySTT, stt) : stt !== undefined) process.exit(20);
+      if (action === 'listen') return listen(key, stt);
+      return await transcribe(key, stt);
+    }
     const data = JSON.parse((await read(process.stdin, 65536)).toString());
     if (action === 'live') {
       if (!validCall(selected, data?.model, data?.voice)) process.exit(20);

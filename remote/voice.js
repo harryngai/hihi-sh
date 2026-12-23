@@ -1,7 +1,7 @@
 // ---
 // name: voice.js
 // description: Workspace-scoped voice discovery, composer dictation and reviewed Pi tasks.
-// version: 1.4.1
+// version: 1.5.2
 // updated: 2026.12.23
 // ---
 import { call, captions, capture, microphone, play, post, transcribe, utterance } from "./voice-audio.js";
@@ -47,7 +47,7 @@ function preferences() {
   try { saved = JSON.parse(localStorage.getItem("hihi_remote_voice") || "{}") ?? {}; } catch { /* defaults */ }
   // Options arrive after the paired workspace connects. Keep the requested
   // provider even when another workspace has a different set of credentials.
-  const prefs = { provider: typeof saved.provider === "string" ? saved.provider : "google", models: {}, routes: {} };
+  const prefs = { provider: typeof saved.provider === "string" ? saved.provider : "google", models: {}, transcribers: {}, routes: {} };
   // The original relay switch applied only to Vercel, never opt Google in implicitly.
   if (saved.routes && typeof saved.routes === "object") prefs.routes = { ...saved.routes };
   else if (saved.relay === true) prefs.routes.vercel = true;
@@ -61,11 +61,13 @@ function preferences() {
     prefs.routes[prefs.provider] = relay.checked;
     save();
   });
-  const model = byId("live-model");
-  model.addEventListener("input", () => {
-    prefs.models[prefs.provider] = model.value;
-    save();
-  });
+  if (saved.transcribers && typeof saved.transcribers === "object") prefs.transcribers = { ...saved.transcribers };
+  for (const [menu, choices] of [[byId("live-model"), prefs.models], [byId("transcriber"), prefs.transcribers]]) {
+    menu.addEventListener("input", () => {
+      choices[prefs.provider] = menu.value;
+      save();
+    });
+  }
   for (const key of fields) {
     const el = byId(key);
     const value = saved[key];
@@ -97,10 +99,30 @@ export function setupVoice({ editor, submit, workspace, busy, extractText }) {
   let channel, check, selected, providers = [];
   const titles = new Map([mic, agent].map(button => [button, button.title]));
 
-  const modelMenu = byId("live-model");
+  const modelMenu = byId("live-model"), sttMenu = byId("transcriber");
+  const accessButton = byId("access"), report = byId("report");
+  const verdicts = { eligible: "eligible", blocked: "blocked", zdr: "blocked (ZDR)", unavailable: "unavailable", unknown: "unknown" };
+  let access;
   function config() {
-    return { ...prefs, channel, live: selected?.live, liveModel: modelMenu.value,
+    return { ...prefs, channel, live: selected?.live, liveModel: modelMenu.value, transcriber: sttMenu.value,
       relay: prefs.routes[selected?.id] === true, recognition: selected?.stream ? prefs.recognition : "batch" };
+  }
+
+  function blocked(id) {
+    return ["zdr", "blocked", "unavailable"].includes(access?.[id]);
+  }
+
+  function fillModels(menu, entries, saved, suffix) {
+    const items = Object.entries(entries ?? {});
+    menu.disabled = !items.length;
+    menu.replaceChildren(...items.map(([id, name]) => new Option(name + suffix(id), id)));
+    if (!items.length) return;
+    menu.value = saved ?? items[0][0];
+    if (!menu.value) {
+      menu.prepend(new Option("Choose a model", ""));
+      menu.options[0].disabled = true;
+      menu.value = "";
+    }
   }
 
   function syncProvider(message) {
@@ -115,32 +137,62 @@ export function setupVoice({ editor, submit, workspace, busy, extractText }) {
     byId("recognition").value = config().recognition;
     byId("route").hidden = !selected?.live;
     byId("relay").checked = config().relay;
-    const models = Object.entries(selected?.models ?? {});
-    const requested = prefs.models[selected?.id] ?? models[0]?.[0];
-    modelMenu.replaceChildren(...models.map(([id, label]) => new Option(label, id)));
-    modelMenu.disabled = !models.length;
-    if (models.length) {
-      modelMenu.value = requested;
-      if (!modelMenu.value) {
-        modelMenu.prepend(new Option("Choose a model", ""));
-        modelMenu.options[0].disabled = true;
-        modelMenu.value = "";
-      }
-    }
+    byId("transcriber-row").hidden = !selected?.transcribers;
+    accessButton.hidden = report.hidden = selected?.live !== "gateway";
+    fillModels(modelMenu, selected?.models, prefs.models[selected?.id], id => access ? " · " + verdicts[access[id]] : "");
+    fillModels(sttMenu, selected?.transcribers, prefs.transcribers[selected?.id], id => {
+      if (!access) return "";
+      const batch = access[id + ":batch"], stream = access[id + ":stream"];
+      return batch === stream ? " · " + verdicts[batch] : " · see results";
+    });
     if (selected && !selected.live && mode === "live") mode = activity = "assistant";
     if (message) info.textContent = message;
     else if (!providers.length) info.textContent = "No voice keys detected. Sign in with a Pi API key and refresh, or create a new container after editing hihi.conf [env].";
     else if (!selected) info.textContent = "Your current provider is unavailable here. Choose another in Voice settings.";
+    else if (selected.live === "gateway") info.textContent = "Check the team’s model policy without sending audio or running inference.";
     else info.textContent = selected.live ? "Key detected. Model access and quota are not checked." :
       "Dictation is available. Pi Assistant uses local pause detection. No live captions or Conversation.";
     render();
+  }
+
+  // Only an explicit check contacts Vercel. Never reuse a different workspace's
+  // policy result, treat unknown as a denial, or pick a replacement model.
+  accessButton.addEventListener("click", async () => {
+    if (!channel || selected?.live !== "gateway" || accessButton.disabled) return;
+    reset();
+    check?.abort();
+    check = new AbortController();
+    const { signal } = check;
+    accessButton.disabled = true;
+    report.textContent = "Checking Vercel access…";
+    render();
+    try {
+      const response = await post("access", config(), {}, signal);
+      const result = await response.json();
+      if (signal.aborted) return;
+      access = result;
+      accessButton.disabled = false;
+      syncProvider();
+    } catch (err) {
+      if (signal.aborted) return;
+      accessButton.disabled = false;
+      render();
+      report.textContent = err.message || "Unable to check Vercel access.";
+    }
+  });
+
+  function clearAccess() {
+    check?.abort();
+    access = null;
+    accessButton.disabled = false;
+    report.textContent = "";
   }
 
   // Discovery belongs to the paired Pi connection, not to the browser profile.
   // No provider is substituted if a saved choice disappears.
   async function refresh() {
     if (!channel) return;
-    check?.abort();
+    clearAccess();
     check = new AbortController();
     const { signal } = check;
     mic.disabled = refreshButton.disabled = true;
@@ -162,7 +214,7 @@ export function setupVoice({ editor, submit, workspace, busy, extractText }) {
   }
 
   function connect(id) {
-    check?.abort();
+    clearAccess();
     close();
     channel = window.isSecureContext ? id : null;
     for (const [button, title] of titles) {
@@ -185,18 +237,31 @@ export function setupVoice({ editor, submit, workspace, busy, extractText }) {
       button.disabled = !idle || (button.dataset.mode === "live" && !selected?.live);
     }
     let hint = input ? "Dictation adds to your message. Nothing is sent to Pi." :
-      live ? "Talk to Gemini. Interrupt by speaking. No workspace access." : "Pause to finish. Review each task before Pi runs it.";
+      live ? "Interrupt by speaking. No workspace access." : "Pause to finish. Review each task before Pi runs it.";
     if (phase === "recording" && input) hint = "Release or tap the mic again to finish. Review in the composer. Charges may apply.";
     if (review || phase === "upload" || phase === "speaking") hint = "Mic off";
     if (phase === "working") hint = "Mic off. Closing voice will not stop Pi.";
     if (idle) hint += " Provider charges may apply.";
     if (assistantContinues() && (idle || phase === "recording" || phase === "speaking")) hint += " The mic reopens after each reply.";
-    const route = live && selected?.live ? (config().relay ? " via workspace" : selected.live === "webrtc" ? " · WebRTC" : " direct") : "";
-    byId("hint").textContent = selected ? `${selected.name}${route} · ${hint}` : info.textContent;
-    byId("test-sound").disabled = !selected && prefs.quality !== "device";
+    const { relay, recognition, transcriber: stt } = config();
+    const route = live && selected?.live ? (relay ? " via workspace" : selected.live === "webrtc" ? " · WebRTC" : " direct") : "";
+    const key = live ? modelMenu.value : stt + ":" + (input ? "batch" : recognition);
+    const missing = live ? !modelMenu.value : selected?.transcribers && !stt;
+    const label = live ? selected?.models?.[modelMenu.value] : selected?.transcribers?.[stt];
+    if (access && !accessButton.disabled && options.classList.contains("open")) {
+      const result = id => verdicts[access[id]] ?? "unknown";
+      const speech = prefs.quality === "device" ? "browser" : result(prefs.quality);
+      report.textContent = `Conversation: ${result(modelMenu.value)}. Dictation and local pauses: ${result(stt + ":batch")}. ` +
+        `Live captions: ${result(stt + ":stream")}. Pi readout: ${speech}. ZDR means Zero Data Retention. Eligibility is not a live test.`;
+    }
+    if (idle && accessButton.disabled) hint = "Checking Vercel access…";
+    else if (idle && missing) hint = "Choose a model in Voice settings.";
+    else if (idle && blocked(key)) hint = `Model ${verdicts[access[key]]}. Choose another in Voice settings.`;
+    byId("hint").textContent = selected ? `${selected.name}${route}${label ? " · " + label : ""} · ${hint}` : info.textContent;
+    byId("test-sound").disabled = prefs.quality !== "device" && (!selected || accessButton.disabled || blocked(prefs.quality));
     byId("review").hidden = !review;
     start.hidden = review || ["speaking", "working", "testing"].includes(phase);
-    start.disabled = idle && (!selected || (live && (!selected.live || !modelMenu.value)));
+    start.disabled = idle && (!selected || accessButton.disabled || missing || blocked(key));
     start.textContent = idle ? (input ? "Start dictation" : live ? "Start conversation" : "Start listening") :
       live ? "End call" : phase === "recording" && input ? "Finish dictation" : "Cancel";
     mute.hidden = !live || phase !== "call";
@@ -316,6 +381,7 @@ export function setupVoice({ editor, submit, workspace, busy, extractText }) {
       signal.throwIfAborted();
       media = input;
       if (mode === "live") {
+        options.name = selected.fixedVoices?.[options.liveModel] ?? options.name;
         const lines = { user: "", model: "" };
         let suggested = false;
         const audio = await call(context, options, media, signal, {
@@ -329,7 +395,7 @@ export function setupVoice({ editor, submit, workspace, busy, extractText }) {
           },
           caption(user, text, final) {
             lines[user ? "user" : "model"] = text;
-            caption.textContent = [lines.user && `You: ${lines.user}`, lines.model && `Gemini: ${lines.model}`].filter(Boolean).join("\n");
+            caption.textContent = [lines.user && `You: ${lines.user}`, lines.model && `Agent: ${lines.model}`].filter(Boolean).join("\n");
             caption.scrollTop = caption.scrollHeight;
             if (user && final && !suggested) proposal = text;
             render();
@@ -389,6 +455,7 @@ export function setupVoice({ editor, submit, workspace, busy, extractText }) {
 
   function complete(text) {
     if (!prefs.speak) return afterReply();
+    if (blocked(prefs.quality)) return fail("Pi readout unavailable. Check Vercel access in Voice settings.");
     const summary = spokenSummary(text, prefs.lang);
     void run("speaking", async signal => {
       state.textContent = "Speaking";
@@ -440,6 +507,7 @@ export function setupVoice({ editor, submit, workspace, busy, extractText }) {
   byId("settings").addEventListener("click", () => {
     close();
     options.classList.add("open");
+    render();
   });
   function returnToDock() {
     close();
@@ -533,7 +601,10 @@ export function setupVoice({ editor, submit, workspace, busy, extractText }) {
   refreshButton.addEventListener("click", () => { reset(); void refresh(); });
   options.addEventListener("input", event => {
     reset();
-    if (event.target === providerMenu) syncProvider();
+    if (event.target === providerMenu) {
+      clearAccess();
+      syncProvider();
+    }
   });
   return { close, connect, rpc };
 }

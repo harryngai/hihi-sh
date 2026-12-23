@@ -1,7 +1,7 @@
 // ---
 // name: remote-voice.test.mjs
 // description: Local paired Remote Hub integration tests with synthetic audio and no real credentials.
-// version: 1.4.0
+// version: 1.5.0
 // updated: 2026.12.23
 // ---
 import assert from 'node:assert/strict';
@@ -27,9 +27,9 @@ async function session(t) {
     return { socket, channel: voiceChannel };
   }
   const { socket, channel } = await select('hihi-cli-00001');
-  const post = (action, data = {}, extra = {}, id = channel, provider = 'google') => {
+  const post = (action, data = {}, extra = {}, id = channel, provider = 'google', params = {}) => {
     const binary = Buffer.isBuffer(data);
-    const query = new URLSearchParams({ channel: id });
+    const query = new URLSearchParams({ channel: id, ...params });
     if (provider !== null) query.set('provider', provider);
     return fetch(`${origin}/api/voice/${action}?${query}`, {
       method: 'POST', headers: { ...headers, 'content-type': binary ? 'application/octet-stream' : 'application/json', ...extra },
@@ -72,7 +72,9 @@ test('workspace discovery returns only usable voice capabilities without fetchin
   const models = { 'gemini-live-1': 'Gemini Live 1', 'gemini-live-duplex-1': 'Gemini Live Duplex 1 · best in English' };
   assert.deepEqual(await result.json(), { providers: [
     { id: 'google', name: 'Google Direct', stream: true, live: 'webrtc', models },
-    { id: 'vercel', name: 'Vercel AI Gateway', stream: true, live: 'gateway', models: { ...models, 'gemini-3.8-live': 'Gemini 3.8 Live' } },
+    { id: 'vercel', name: 'Vercel AI Gateway', stream: true, live: 'gateway',
+      models: { ...models, 'gemini-3.8-live': 'Gemini 3.8 Live', 'grok-voice-3.0': 'Grok Voice 3.0 · Eve' },
+      fixedVoices: { 'grok-voice-3.0': 'eve' }, transcribers: { gemini: 'Gemini Transcribe 1', grok: 'Grok STT' } },
     router,
   ] });
   const oauthOnly = await select('hihi-cli-00002');
@@ -202,13 +204,68 @@ test('Vercel uses only the selected workspace key, fixed models and scoped brows
   assert.equal((await gateway('live', { voice: 'Kore', model: 'other' })).status, 400);
   const call = await gateway('live', { voice: 'Kore', model: 'gemini-live-1', tools: ['bash'] });
   assert.match(call.headers.get('cache-control'), /no-store/);
-  const { token, setup } = await call.json();
+  const { token, setup, modelId } = await call.json();
+  assert.equal(modelId, 'google/gemini-live-1');
   assert.equal(token, 'vcst_offline');
   assert.equal(setup.type, 'session-update');
   assert.deepEqual(setup.config.tools.map(t => t.name), ['propose_task']);
   const alt = { voice: 'Kore', model: 'gemini-3.8-live' };
   assert.equal((await gateway('live', alt)).status, 200);
   assert.equal((await post('live', alt)).status, 400);
+});
+
+test('Vercel access checks only return known model verdicts to the paired workspace', { timeout: 10000 }, async t => {
+  const { post, pair, channel, select } = await session(t);
+  const other = await select('hihi-cli-00002');
+  assert.equal((await post('access')).status, 400);
+  assert.equal((await post('access', {}, { cookie: await pair() }, channel, 'vercel')).status, 403);
+  assert.equal((await post('access', {}, {}, other.channel, 'vercel')).status, 503);
+  const result = await post('access', {}, {}, channel, 'vercel');
+  assert.equal(result.status, 200);
+  assert.match(result.headers.get('cache-control'), /no-store/);
+  assert.deepEqual(await result.json(), {
+    'gemini-live-1': 'zdr', 'gemini-live-duplex-1': 'unknown', 'gemini-3.8-live': 'blocked',
+    'grok-voice-3.0': 'eligible', 'gemini:batch': 'zdr', 'gemini:stream': 'zdr',
+    'grok:batch': 'eligible', 'grok:stream': 'eligible', lite: 'eligible', flash: 'unknown',
+  });
+});
+
+test('explicit Grok choices bind Vercel calls, captions and dictation without changing Google', { timeout: 10000 }, async t => {
+  const { post, channel, open } = await session(t);
+  const pcm = Buffer.alloc(3200);
+  const stt = (transcriber, provider = 'vercel') => post('transcribe', pcm, {}, channel, provider, { transcriber });
+  for (const id of ['', '__proto__', 'arbitrary/model']) assert.equal((await stt(id)).status, 400);
+  assert.equal((await stt('grok', 'google')).status, 400);
+  assert.deepEqual(await (await stt('grok')).json(), { text: 'Grok dictation' });
+  assert.deepEqual(await (await stt('gemini')).json(), { text: 'Vercel dictation' });
+  const captions = '/api/voice/listen?channel=' + channel + '&provider=vercel&transcriber=';
+  await once(open(captions + 'constructor'), 'error');
+  const stream = open(captions + 'grok');
+  const events = [];
+  stream.onmessage = e => {
+    const event = JSON.parse(e.data);
+    events.push(event);
+    if (event.ready) for (let n = 0; n < 4; n++) stream.send(new Uint8Array(1600));
+  };
+  await once(stream, 'close');
+  assert.deepEqual(events, [{ ready: true }, { text: 'check', final: false }, { text: 'Grok check tests', final: true }]);
+
+  const call = { model: 'grok-voice-3.0', voice: 'eve' };
+  const direct = data => post('live', data, {}, channel, 'vercel');
+  assert.equal((await post('live', call)).status, 400);
+  assert.equal((await direct({ ...call, voice: 'Kore' })).status, 400);
+  assert.equal((await direct({ ...call, model: 'gemini-live-1' })).status, 400);
+  const { modelId, setup } = await (await direct(call)).json();
+  assert.equal(modelId, 'spacexai/grok-voice-3.0');
+  assert.equal(setup.config.voice, 'eve');
+  assert.deepEqual(setup.config.tools.map(t => t.name), ['propose_task']);
+  const path = '/api/voice/call?channel=' + channel + '&provider=vercel&model=grok-voice-3.0&voice=eve';
+  await once(open(path.replace('vercel', 'google')), 'error');
+  await once(open(path.replace('eve', 'Kore')), 'error');
+  const relay = open(path);
+  const [ready] = await once(relay, 'message');
+  assert.deepEqual(JSON.parse(ready.data), { type: 'session-created' });
+  relay.close();
 });
 
 test('workspace calls accept only private, provider-bound PCM and return a draft, not Pi RPC', { timeout: 15000 }, async t => {

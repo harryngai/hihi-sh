@@ -2,7 +2,7 @@
 // ---
 // name: remote-runtime.mjs
 // description: Isolated Docker, Pi and speech-provider stand-ins for Remote Hub integration tests.
-// version: 1.4.0
+// version: 1.5.0
 // updated: 2026.12.23
 // ---
 import assert from 'node:assert/strict';
@@ -51,11 +51,44 @@ if (basename(process.argv[1]) === 'pi') {
   assert.ok(['1', '2', '3'].some(n => n.repeat(64) === id));
   if (id.startsWith('3')) process.env.OPENROUTER_API_KEY = key + 'openrouter';
   const call = action === 'call';
-  assert.equal(args.length, call ? 12 : 10);
+  const transcribe = gateway && (action === 'listen' || action === 'transcribe');
+  const grok = gateway && (transcribe ? args[10] === 'grok' : args[10] === 'grok-voice-3.0');
+  assert.equal(args.length, call ? 12 : transcribe ? 11 : 10);
+  if (transcribe) assert.ok(['gemini', 'grok'].includes(args[10]));
+  function checkOptions(options) {
+    if (grok) {
+      assert.deepEqual(Object.keys(options), ['xai']);
+      assert.ok(options.xai.keyterm.includes('Pi RPC'));
+      assert.equal(options.xai.language, undefined);
+    } else assert.deepEqual(options.google.languageCodes, ['yue-Hant-HK', 'en-US']);
+  }
   globalThis.fetch = async (url, init) => {
     const u = new URL(url);
     assert.equal(u.origin, router ? 'https://openrouter.ai' : gateway ? 'https://ai-gateway.vercel.sh' : 'https://generativelanguage.googleapis.com');
     assert.equal(init.redirect, 'error');
+    if (action === 'access') {
+      assert.equal(init.method, 'GET');
+      assert.equal(init.body, undefined);
+      assert.equal(String(url), 'https://ai-gateway.vercel.sh/v1/models?include_availability');
+      assert.equal(init.headers.authorization, 'Bearer ' + key + 'vercel-ai-gateway');
+      const entry = (id, status, reason, evaluated_runtime = 'http') =>
+        ({ id, model_eligibility: { status, reason, evaluated_runtime, private: key } });
+      return Response.json({
+        request_context_availability: { http: { status: 'available' }, realtime_websocket: { status: 'available' } },
+        data: [
+          entry('google/gemini-live-1', 'ineligible', 'zero_data_retention', 'realtime_websocket'),
+          entry('google/gemini-live-duplex-1', 'unknown', key, 'realtime_websocket'),
+          entry('google/gemini-3.8-live', 'ineligible', key, 'realtime_websocket'),
+          entry('spacexai/grok-voice-3.0', 'eligible', null, 'realtime_websocket'),
+          entry('google/gemini-transcribe-live-1', 'ineligible', 'zero_data_retention'),
+          entry('google/gemini-transcribe-1', 'ineligible', 'zero_data_retention'),
+          entry('spacexai/grok-stt', 'eligible'),
+          entry('google/gemini-3.8-flash-lite-tts', 'eligible'),
+          entry(key, 'eligible'),
+        ],
+      });
+    }
+    assert.equal(init.method, 'POST');
     const data = JSON.parse(init.body);
     if (router) {
       assert.equal(init.headers.authorization, 'Bearer ' + key + 'openrouter');
@@ -77,7 +110,7 @@ if (basename(process.argv[1]) === 'pi') {
       assert.equal(init.headers['x-goog-api-key'], undefined);
       if (action === 'live') {
         assert.equal(u.pathname, '/v1/realtime/client-secrets');
-        assert.ok(['google/gemini-live-1', 'google/gemini-3.8-live'].includes(data.model));
+        assert.ok(['google/gemini-live-1', 'google/gemini-3.8-live', 'spacexai/grok-voice-3.0'].includes(data.model));
         assert.deepEqual(data, { model: data.model, expiresIn: 60 });
         return Response.json({ token: 'vcst_offline', private: key });
       }
@@ -85,10 +118,10 @@ if (basename(process.argv[1]) === 'pi') {
       assert.equal(u.pathname, '/v4/ai/' + type + '-model');
       assert.equal(init.headers['ai-' + type + '-model-specification-version'], '4');
       if (action === 'transcribe') {
-        assert.equal(init.headers['ai-model-id'], 'google/gemini-transcribe-1');
+        assert.equal(init.headers['ai-model-id'], grok ? 'spacexai/grok-stt' : 'google/gemini-transcribe-1');
         assert.equal(Buffer.from(data.audio, 'base64').readUInt32LE(24), 16000);
-        assert.deepEqual(data.providerOptions.google.languageCodes, ['yue-Hant-HK', 'en-US']);
-        return Response.json({ text: 'Vercel dictation', private: key });
+        checkOptions(data.providerOptions);
+        return Response.json({ text: grok ? 'Grok dictation' : 'Vercel dictation', private: key });
       }
       assert.equal(init.headers['ai-model-id'], 'google/gemini-3.8-flash-lite-tts');
       assert.equal(data.outputFormat, 'wav');
@@ -147,7 +180,13 @@ if (basename(process.argv[1]) === 'pi') {
       if (gateway) {
         assert.equal(headers.authorization, 'Bearer ' + key + 'vercel-ai-gateway');
         assert.equal(new URL(url).pathname, call ? '/v4/ai/realtime-model' : '/v4/ai/transcription-model');
-        assert.equal(new URL(url).searchParams.get('ai-model-id'), call ? 'google/' + args[10] : 'google/gemini-transcribe-live-1');
+        const model = call ? (grok ? 'spacexai/' : 'google/') + args[10] :
+          grok ? 'spacexai/grok-stt' : 'google/gemini-transcribe-live-1';
+        assert.equal(new URL(url).searchParams.get('ai-model-id'), model);
+        if (!call) {
+          assert.equal(headers['ai-model-id'], model);
+          assert.equal(headers['ai-transcription-model-specification-version'], '4');
+        }
         assert.equal(headers['ai-gateway-protocol-version'], '0.0.1');
         assert.equal(headers['ai-gateway-auth-method'], 'api-key');
         assert.equal(new URL(url).origin, 'wss://ai-gateway.vercel.sh');
@@ -195,7 +234,7 @@ if (basename(process.argv[1]) === 'pi') {
       if (call) {
         const event = JSON.parse(data);
         if (event.type === 'session-update') {
-          assert.equal(event.config.voice, args[11]);
+          assert.equal(event.config.voice, grok ? 'eve' : args[11]);
           assert.deepEqual(event.config.tools.map(t => t.name), ['propose_task']);
           assert.equal(event.config.inputAudioFormat.rate, 16000);
           assert.equal(event.config.outputAudioFormat.rate, 24000);
@@ -220,11 +259,12 @@ if (basename(process.argv[1]) === 'pi') {
           const start = JSON.parse(data);
           assert.equal(start.type, 'transcription-stream.start');
           assert.equal(start.inputAudioFormat.rate, 16000);
+          checkOptions(start.providerOptions);
           return reply({ type: 'stream-start' });
         }
         assert.equal(data.length, 1600);
         if (++this.frames === 1) reply({ type: 'transcript-partial', text: 'check' });
-        if (this.frames === 4) reply({ type: 'transcript-final', text: 'check tests', ignored: key });
+        if (this.frames === 4) reply({ type: 'transcript-final', text: grok ? 'Grok check tests' : 'check tests', ignored: key });
         return;
       }
       const msg = JSON.parse(data);

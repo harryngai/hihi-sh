@@ -1,7 +1,7 @@
 // ---
 // name: voice-audio.js
-// description: Browser audio capture, bounded voice transport, playback and Gemini calls via WebRTC or Vercel WebSocket.
-// version: 1.5.1
+// description: Browser audio capture, bounded voice transport, playback and calls via WebRTC or WebSocket.
+// version: 1.6.0
 // updated: 2026.12.23
 // ---
 function endpoint(action, prefs) {
@@ -9,6 +9,7 @@ function endpoint(action, prefs) {
   if (action !== "status") {
     query.set("provider", prefs.provider);
     query.set("lang", prefs.lang);
+    if (prefs.transcriber && (action === "transcribe" || action === "listen")) query.set("transcriber", prefs.transcriber);
   }
   return `/api/voice/${action}?${query}`;
 }
@@ -24,7 +25,7 @@ export async function post(action, prefs, data, signal) {
     body: binary ? data : JSON.stringify(data),
   });
   if (!response.ok) {
-    const label = { status: "Provider check", transcribe: "Transcription", speak: "Speech", live: "Conversation" }[action];
+    const label = { status: "Provider check", access: "Model check", transcribe: "Transcription", speak: "Speech", live: "Conversation" }[action];
     const where = prefs.provider ? `${label} (${prefs.provider})` : label;
     const json = response.headers.get("content-type")?.split(";")[0] === "application/json";
     const body = json ? await response.json().catch(() => null) : null;
@@ -100,17 +101,19 @@ export function captions(prefs, signal, onCaption, onLost) {
   return new Promise((resolve, reject) => {
     const timer = setTimeout(() => reject(new Error("Live transcription timed out.")), 15000);
     signal.addEventListener("abort", () => { clearTimeout(timer); reject(signal.reason); }, { once: true });
-    const lost = () => {
+    const lost = message => {
       clearTimeout(timer);
-      const why = "Transcription unavailable. Check the selected provider or choose local pause detection.";
+      const why = prefs.live === "gateway" ? `Vercel captions: ${message || "connection closed."} Check Vercel access in Voice settings.` :
+        message || "Transcription unavailable. Check the selected provider or choose local pause detection.";
       reject(new Error(why));
       if (!signal.aborted) onLost(why);
     };
-    socket.onclose = lost;
+    socket.onclose = () => lost();
     socket.onmessage = ({ data }) => {
       if (signal.aborted) return;
       let msg;
       try { msg = JSON.parse(data); } catch { return lost(); }
+      if (msg.type === "relay-error") return lost(msg.message);
       if (msg.ready) {
         clearTimeout(timer);
         resolve(frame => {
@@ -211,11 +214,13 @@ async function socketCall(context, prefs, media, signal, handlers) {
     signal.throwIfAborted();
     if (typeof data.token !== "string" || !/^vcst_[\w.-]{1,4096}$/.test(data.token)) throw new Error("Invalid call token.");
     setup = data.setup;
-    if (setup?.type !== "session-update") throw new Error("Restart Remote Hub to update the call settings.");
+    if (setup?.type !== "session-update" || typeof data.modelId !== "string") throw new Error("Restart Remote Hub to update the call settings.");
     const url = new URL("wss://ai-gateway.vercel.sh/v4/ai/realtime-model");
-    url.searchParams.set("ai-model-id", "google/" + model);
+    // The trusted Hub returns the same qualified model it bound to the token.
+    url.searchParams.set("ai-model-id", data.modelId);
     socket = new WebSocket(url, ["ai-gateway-realtime.v1", "ai-gateway-auth." + data.token]);
   }
+  const setupHint = service === "Vercel" ? "Check Vercel access in Voice settings." : "Check model access or choose another Conversation model.";
   const timeout = setTimeout(() => handlers.fail(`${service} call timed out.`), 30000);
   const gain = context.createGain();
   gain.connect(context.destination);
@@ -268,7 +273,7 @@ async function socketCall(context, prefs, media, signal, handlers) {
     if (signal.aborted) return;
     const route = relay ? "via workspace" : "direct";
     const hint = !opened ? (relay ? "Reconnect to Remote Hub." : "Try the workspace connection in Voice settings.") :
-      !ready ? "Check model access or choose another Conversation model." : "Start a new call to reconnect.";
+      !ready ? setupHint : "Start a new call to reconnect.";
     const stage = !opened ? "WebSocket handshake failed" : !ready ? "session setup failed" : "call ended";
     handlers.fail(`${service} ${route}: ${stage} (${code}). ${hint}`);
   };
@@ -327,7 +332,7 @@ async function socketCall(context, prefs, media, signal, handlers) {
         case "error":
         case "session-closed":
           handlers.fail(ready ? `${service} ended the call. Check quota and session limits.` :
-            `${service} rejected session setup. Check model access or choose another Conversation model.`);
+            `${service} rejected session setup. ${setupHint}`);
           break;
       }
     } catch { handlers.fail(`Invalid ${service} voice response.`); }

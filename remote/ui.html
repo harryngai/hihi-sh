@@ -1,7 +1,7 @@
 <!--
 name: ui.html
 description: Mobile-first Pi Chat Web App for hihi --remote.
-version: 1.15.2
+version: 1.16.1
 updated: 2026.12.23
 -->
 <!doctype html>
@@ -335,7 +335,7 @@ updated: 2026.12.23
     overflow: auto;
     font-size: 14px;
   }
-  .voice-panel [hidden], .voice-panel :empty:is(p, #voice-captions),
+  #voice-options [hidden], .voice-panel [hidden], .voice-panel :empty:is(p, #voice-captions),
   .voice-actions:not(:has(button:not([hidden]))) { display: none; }
   .voice-line { display: flex; align-items: center; gap: 7px; }
   .voice-line + .voice-line, #voice-review, .voice-actions, #voice-captions { margin-top: 10px; }
@@ -533,9 +533,12 @@ updated: 2026.12.23
             </select>
           </label>
         </div>
-        <label>Pi Assistant transcription
+        <label id="voice-transcriber-row" hidden>Voice Input &amp; Pi Assistant transcription model
+          <select id="voice-transcriber" disabled></select>
+        </label>
+        <label>Pi Assistant listening mode
           <select id="voice-recognition">
-            <option value="stream">Gemini Transcribe Live 1 · live captions</option>
+            <option value="stream">Live captions</option>
             <option value="batch">Detect pauses on this device</option>
           </select>
         </label>
@@ -547,6 +550,8 @@ updated: 2026.12.23
           <p class="muted">Use a private WebSocket through Remote Hub and the selected container instead of a direct call. This can add latency. Saved per provider.</p>
         </div>
         <p class="muted" id="voice-availability" role="status"></p>
+        <button type="button" class="btn" id="voice-access" hidden>Check Vercel access</button>
+        <p class="muted" id="voice-report" role="status" hidden></p>
         <button type="button" class="btn" id="voice-refresh">Refresh providers</button>
       </div>
       <div class="section-box">

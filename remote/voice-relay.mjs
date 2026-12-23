@@ -1,13 +1,13 @@
 // ---
 // name: voice-relay.mjs
 // description: Short-lived, device-bound pipes to the selected voice adapter in a verified Pi container.
-// version: 1.4.0
+// version: 1.5.0
 // updated: 2026.12.23
 // ---
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
-import { callEvent, gatewaySetup, providerExit, validCall, voiceProviders } from './gemini.mjs';
+import { callEvent, gatewayCallId, gatewaySetup, providerExit, safeAccess, validCall, voiceProviders } from './gemini.mjs';
 
 // The workspace Node may predate import.meta.main. Always invoke the adapter
 // explicitly in --eval, never when this Hub imports its trusted descriptors.
@@ -38,8 +38,14 @@ export function voiceTarget(url, device) {
   const discover = url.pathname === '/api/voice/status' && id === null;
   const provider = discover ? null : voiceProviders.find(p => p.id === id);
   if (!['hk', 'auto', 'en'].includes(lang) || (!discover && !provider) ||
+      (url.pathname === '/api/voice/access' && provider?.id !== 'vercel') ||
       (url.pathname === '/api/voice/listen' && !provider?.stream) ||
       (url.pathname === '/api/voice/live' && !provider?.live)) return { status: 400 };
+  let stt = url.searchParams.get('transcriber');
+  if (provider?.transcribers && ['/api/voice/listen', '/api/voice/transcribe'].includes(url.pathname)) {
+    stt ??= 'gemini'; // Older clients only supported Gemini.
+    if (!Object.hasOwn(provider.transcribers, stt)) return { status: 400 };
+  } else if (stt !== null) return { status: 400 };
   let call;
   if (url.pathname === '/api/voice/call') {
     const model = url.searchParams.get('model'), voice = url.searchParams.get('voice');
@@ -50,7 +56,7 @@ export function voiceTarget(url, device) {
   while (starts.length && starts[0] <= now - 60000) starts.shift();
   if (starts.length >= 30 || running >= 4) return { status: 429 };
   starts.push(now);
-  return { ...target, lang, provider, call };
+  return { ...target, lang, provider, call, stt };
 }
 
 function launch(target, action, connection) {
@@ -58,6 +64,7 @@ function launch(target, action, connection) {
   // The image needs no new files or packages. Audio always travels on stdin.
   const args = ['exec', '-i', target.id, 'node', '--input-type=module', '--eval', adapter, action, target.lang, target.provider?.id ?? ''];
   if (target.call) args.push(target.call.model, target.call.voice);
+  if (target.stt) args.push(target.stt);
   const child = spawn('docker', args, {
     stdio: ['pipe', 'pipe', 'ignore'], timeout: target.call ? 632000 : action === 'listen' ? 76000 : 42000,
   });
@@ -105,7 +112,7 @@ const failures = new Map([
 export async function voiceRequest(req, res, url, device, json) {
   const error = (status, message) => json(res, status, { error: message });
   const action = url.pathname.slice('/api/voice/'.length);
-  if (req.method !== 'POST' || !['status', 'transcribe', 'speak', 'live'].includes(action)) return error(404, 'Not found.');
+  if (req.method !== 'POST' || !['status', 'access', 'transcribe', 'speak', 'live'].includes(action)) return error(404, 'Not found.');
   const target = voiceTarget(url, device);
   if (target.status) return error(target.status, target.status === 429 ? 'Voice busy. Try again later.' : 'Reconnect to your workspace.');
   const pcm = action === 'transcribe';
@@ -168,13 +175,14 @@ export async function voiceRequest(req, res, url, device, json) {
               return json(res, 200, { [id]: result[id] === true });
             }
             const providers = voiceProviders.filter(p => result[p.id] === true)
-              .map(({ id, name, stream, live, models }) => ({ id, name, stream, live, models }));
+              .map(({ id, name, stream, live, models, fixedVoices, transcribers }) => ({ id, name, stream, live, models, fixedVoices, transcribers }));
             return json(res, 200, { providers });
           }
+          if (action === 'access') return json(res, 200, safeAccess(result));
           if (action === 'transcribe' && typeof result.text === 'string' && result.text.length <= 4000) return json(res, 200, { text: result.text });
           if (action === 'live' && target.provider.live === 'gateway') {
             if (typeof result.token === 'string' && /^vcst_[\w.-]{1,4096}$/.test(result.token)) {
-              return json(res, 200, { token: result.token, setup: gatewaySetup(options.voice, target.lang) });
+              return json(res, 200, { token: result.token, modelId: gatewayCallId(options.model), setup: gatewaySetup(options.voice, target.lang) });
             }
           } else if (action === 'live' && result.answer?.startsWith('v=0')) return json(res, 200, { answer: result.answer });
         } catch { /* Never forward raw process output. */ }
@@ -224,7 +232,7 @@ export function listen(target, socket, decode, send) {
   });
   child.once('close', code => {
     if (socket.writableEnded || socket.destroyed) return;
-    if (call && !target.signal.aborted && failures.has(code)) {
+    if (!target.signal.aborted && failures.has(code)) {
       send(socket, JSON.stringify({ type: 'relay-error', message: failures.get(code)[1] }));
     }
     socket.end(Buffer.from([0x88, 2, 3, 243])); // Close 1011
