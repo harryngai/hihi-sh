@@ -1,7 +1,7 @@
 // ---
 // name: voice.js
 // description: Workspace-scoped voice discovery, composer dictation and reviewed Pi tasks.
-// version: 1.6.1
+// version: 1.6.2
 // updated: 2026.12.23
 // ---
 import { call, captions, capture, microphone, play, post, transcribe, utterance } from "./voice-audio.js";
@@ -388,12 +388,17 @@ export function setupVoice({ editor, submit, workspace, busy, extractText }) {
       const input = await microphone(signal, lost);
       signal.throwIfAborted();
       media = input;
+      const track = input.getAudioTracks()[0];
+      const level = rms => {
+        if (signal.aborted || !track.enabled) return;
+        panel.style.setProperty("--level", track.muted ? 0 : Math.min(1, rms * 8));
+      };
       if (mode === "live") {
         options.name = selected.fixedVoices?.[options.liveModel] ?? options.name;
         const lines = { user: "", model: "" };
         let suggested = false;
         const audio = await call(context, options, media, signal, {
-          fail: lost,
+          fail: lost, level,
           status(label) {
             if (signal.aborted) return;
             if (phase !== "call") countdown(signal, 600, () => lost("Ten-minute call limit reached."));
@@ -430,7 +435,7 @@ export function setupVoice({ editor, submit, workspace, busy, extractText }) {
       frames = [];
       await capture(context, media, signal, (frame, rms) => {
         if (signal.aborted) return;
-        panel.style.setProperty("--level", Math.min(1, rms * 8));
+        level(rms);
         if (send) return send(frame);
         // Keep the bounded recording for manual finish even if quiet speech
         // never crossed the pause detector's threshold. Cancel still discards it.
@@ -529,7 +534,10 @@ export function setupVoice({ editor, submit, workspace, busy, extractText }) {
   task.addEventListener("click", () => { if (proposal) review(proposal); });
   mute.addEventListener("click", () => {
     const track = media?.getAudioTracks()[0];
-    if (track) { track.enabled = !track.enabled; render(); }
+    if (!track) return;
+    track.enabled = !track.enabled;
+    if (!track.enabled) panel.style.removeProperty("--level");
+    render();
   });
   quiet.addEventListener("click", () => {
     if (remoteAudio) { remoteAudio.muted = !remoteAudio.muted; render(); }

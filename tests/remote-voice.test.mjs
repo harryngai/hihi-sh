@@ -1,14 +1,14 @@
 // ---
 // name: remote-voice.test.mjs
 // description: Local paired Remote Hub integration tests with synthetic audio and no real credentials.
-// version: 1.6.0
+// version: 1.6.1
 // updated: 2026.12.23
 // ---
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { test } from 'node:test';
 import { startHub } from './fixtures/remote-hub.mjs';
-import { post as voicePost } from '../remote/voice-audio.js';
+import { call, post as voicePost } from '../remote/voice-audio.js';
 import { dictationSuffix, spokenSummary, taskText } from '../remote/voice.js';
 
 async function session(t) {
@@ -188,6 +188,48 @@ test('Google batch audio, readout and WebRTC use fixed models, scoped auth and a
   const rejected = await post('live', { ...params, offer: params.offer + 'a=reject\r\n' });
   assert.equal(rejected.status, 424);
   assert.match((await rejected.json()).error, /WebRTC negotiation/);
+});
+
+test('WebRTC meters the original mic locally and disconnects the meter on hangup', async t => {
+  const controller = new AbortController();
+  const channel = { close() {} }, track = {}, media = { getAudioTracks: () => [track] };
+  const levels = [];
+  let tick, disconnected = false;
+  t.after(() => {
+    controller.abort();
+    delete globalThis.window;
+    delete globalThis.Audio;
+    delete globalThis.RTCPeerConnection;
+  });
+  globalThis.window = globalThis;
+  globalThis.Audio = class { pause() {} };
+  globalThis.RTCPeerConnection = class {
+    addTrack(input) { assert.equal(input, track); }
+    createDataChannel() { return channel; }
+    createOffer() { return { sdp: 'offer' }; }
+    setLocalDescription() {}
+    setRemoteDescription() {}
+    close() {}
+  };
+  t.mock.method(globalThis, 'fetch', async () => Response.json({ answer: 'answer' }));
+  t.mock.method(globalThis, 'setInterval', fn => { tick = fn; return fn; });
+  t.mock.method(globalThis, 'clearInterval', id => { if (id === tick) tick = null; });
+  const analyser = { fftSize: 2, getFloatTimeDomainData: data => data.set([0.25, -0.25]) };
+  const context = {
+    createAnalyser: () => analyser,
+    createMediaStreamSource(input) {
+      assert.equal(input, media);
+      return { connect(node) { assert.equal(node, analyser); }, disconnect() { disconnected = true; } };
+    },
+  };
+  const prefs = { provider: 'google', live: 'webrtc', liveModel: 'gemini-live-duplex-1' };
+  await call(context, prefs, media, controller.signal, { status() {}, level: rms => levels.push(rms), fail: assert.fail });
+  channel.onopen();
+  tick();
+  assert.deepEqual(levels, [0.25]);
+  controller.abort();
+  assert.equal(tick, null);
+  assert.ok(disconnected);
 });
 
 test('Google Direct workspace calls bypass WebRTC and filter Gemini Live events', { timeout: 10000 }, async t => {

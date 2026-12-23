@@ -1,7 +1,7 @@
 // ---
 // name: voice-audio.js
 // description: Browser audio capture, bounded voice transport, playback and calls via WebRTC or WebSocket.
-// version: 1.7.0
+// version: 1.7.1
 // updated: 2026.12.23
 // ---
 function endpoint(action, prefs) {
@@ -49,6 +49,33 @@ export async function microphone(signal, onLost) {
   return media;
 }
 
+function rms(samples) {
+  let power = 0;
+  for (const sample of samples) power += sample * sample;
+  return Math.sqrt(power / samples.length);
+}
+
+// WebRTC sends the mic track directly, bypassing the PCM worklet. Tap the
+// same stream locally without connecting it to speakers or sending more audio.
+function monitorMic(context, media, signal, level) {
+  if (!level || signal.aborted) return;
+  let source, timer;
+  const stop = () => { clearInterval(timer); source?.disconnect(); };
+  try {
+    const analyser = context.createAnalyser();
+    const samples = new Float32Array(analyser.fftSize);
+    source = context.createMediaStreamSource(media);
+    source.connect(analyser);
+    timer = setInterval(() => {
+      analyser.getFloatTimeDomainData(samples);
+      level(rms(samples));
+    }, 50);
+    signal.addEventListener("abort", stop, { once: true });
+  } catch {
+    stop(); // An unavailable meter must not interrupt a working call.
+  }
+}
+
 export async function capture(context, media, signal, frame, onLost) {
   if (!context.audioWorklet || context.sampleRate < 16000) throw new Error("This browser does not support microphone processing.");
   await context.audioWorklet.addModule("/pcm-worklet.js");
@@ -57,9 +84,7 @@ export async function capture(context, media, signal, frame, onLost) {
   const node = new AudioWorkletNode(context, "pi-mic", { numberOfOutputs: 0 });
   node.onprocessorerror = () => onLost("Microphone processing stopped.");
   node.port.onmessage = ({ data }) => {
-    let power = 0;
-    for (const sample of data) power += sample * sample;
-    frame(data, Math.sqrt(power / data.length) / 32768);
+    if (!signal.aborted) frame(data, rms(data) / 32768);
   };
   signal.addEventListener("abort", () => {
     node.port.close();
@@ -292,7 +317,8 @@ async function socketCall(context, prefs, media, signal, handlers) {
         case "session-updated":
           if (ready) break;
           ready = true;
-          void capture(context, media, signal, frame => {
+          void capture(context, media, signal, (frame, volume) => {
+            handlers.level?.(volume);
             if (relay) return send(frame);
             const audio = btoa(String.fromCharCode(...new Uint8Array(frame.buffer, frame.byteOffset, frame.byteLength)));
             send({ type: "input-audio-append", audio });
@@ -371,7 +397,11 @@ export async function call(context, prefs, media, signal, handlers) {
     if (signal.aborted || typeof event.data !== "string" || event.data.length > 65536) return;
     try { receive(JSON.parse(event.data)); } catch { handlers.fail("Invalid live response."); }
   };
-  channel.onopen = () => { clearTimeout(timeout); handlers.status("Listening"); };
+  channel.onopen = () => {
+    clearTimeout(timeout);
+    monitorMic(context, media, signal, handlers.level);
+    handlers.status("Listening");
+  };
   channel.onclose = () => handlers.fail("Live call disconnected.");
   pc.onconnectionstatechange = () => {
     clearTimeout(disconnected);
