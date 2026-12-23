@@ -2,7 +2,7 @@
 # ---
 # name: hihi
 # description: Disposable Docker sandbox launcher for CLI agents behind Surfshark WireGuard.
-# version: 1.18.10
+# version: 1.18.11
 # updated: 2026.12.23
 # ---
 set -euo pipefail
@@ -1390,12 +1390,65 @@ if [ "$mode" = "status" ]; then
             if [ "${#stat_cids[@]}" -gt 0 ]; then
                 stat_out=$(docker stats --no-stream --format '{{.Name}}\t{{.CPUPerc}}\t{{.MemUsage}}\t{{.PIDs}}' "${stat_cids[@]}" 2>/dev/null || true)
                 if [ -n "$stat_out" ]; then
-                    printf '\033[1;36mResources:\033[0m\n'
+                    local st_names=() st_cpus=() st_used=() st_lim=() st_pids=() sused slim
+                    local common_lim="" same_lim=1 ws_groups=() gws_key existing g_seen g_hdr_printed
+                    local k cname pid_lbl
                     while IFS=$'\t' read -r sname scpu smem spids; do
                         [ -n "$sname" ] || continue
-                        printf '  \033[1;34m%-18s\033[0m %7s CPU  %s  \033[2m(%s PIDs)\033[0m\n' "$sname" "$scpu" "$smem" "$spids"
+                        sused="${smem%% / *}"
+                        if [ "$sused" != "$smem" ]; then slim="${smem#* / }"; else slim=""; fi
+                        if [ -z "$common_lim" ]; then
+                            common_lim="$slim"
+                        elif [ "$slim" != "$common_lim" ]; then
+                            same_lim=0
+                        fi
+                        st_names+=("$sname"); st_cpus+=("$scpu"); st_used+=("$sused"); st_lim+=("$slim"); st_pids+=("$spids")
                     done <<< "$stat_out"
-                    printf '\n'
+                    if [ "${#st_names[@]}" -gt 0 ]; then
+                        if [ "$same_lim" -eq 1 ] && [ -n "$common_lim" ]; then
+                            printf '\033[1;36mResources\033[0m \033[2m(limit %s)\033[0m:\n' "$common_lim"
+                        else
+                            printf '\033[1;36mResources:\033[0m\n'
+                        fi
+                        for ((i=0; i<${#p_id[@]}; i++)); do
+                            gws_key="${p_ws[$i]:-__none__}"
+                            g_seen=0
+                            for existing in ${ws_groups[@]:+"${ws_groups[@]}"}; do
+                                [ "$existing" = "$gws_key" ] && { g_seen=1; break; }
+                            done
+                            [ "$g_seen" -eq 0 ] && ws_groups+=("$gws_key")
+                        done
+                        for gws_key in "${ws_groups[@]}"; do
+                            g_hdr_printed=0
+                            for ((i=0; i<${#p_id[@]}; i++)); do
+                                [ "${p_ws[$i]:-__none__}" = "$gws_key" ] || continue
+                                pid="${p_id[$i]}"
+                                for cname in "hihi-cli-$pid" "hihi-browser-$pid" "hihi-gw-$pid"; do
+                                    for ((k=0; k<${#st_names[@]}; k++)); do
+                                        [ "${st_names[$k]}" = "$cname" ] || continue
+                                        if [ "$g_hdr_printed" -eq 0 ]; then
+                                            if [ "$gws_key" = "__none__" ]; then
+                                                printf '  \033[1;35m(no mount)\033[0m\n'
+                                            else
+                                                printf '  \033[1;35m%s\033[0m\n' "$(short_path "$gws_key")"
+                                            fi
+                                            g_hdr_printed=1
+                                        fi
+                                        if [ "${st_pids[$k]}" = "1" ]; then pid_lbl="PID"; else pid_lbl="PIDs"; fi
+                                        if [ "$same_lim" -eq 1 ] && [ -n "$common_lim" ]; then
+                                            printf '    \033[1;34m%-18s\033[0m %6s CPU  %9s  %3s %-4s\n' \
+                                                "${st_names[$k]}" "${st_cpus[$k]}" "${st_used[$k]}" "${st_pids[$k]}" "$pid_lbl"
+                                        else
+                                            printf '    \033[1;34m%-18s\033[0m %6s CPU  %9s / %-9s  %3s %-4s\n' \
+                                                "${st_names[$k]}" "${st_cpus[$k]}" "${st_used[$k]}" "${st_lim[$k]}" "${st_pids[$k]}" "$pid_lbl"
+                                        fi
+                                        break
+                                    done
+                                done
+                            done
+                        done
+                        printf '\n'
+                    fi
                 fi
             fi
             rm -rf "$vpn_tmp"
