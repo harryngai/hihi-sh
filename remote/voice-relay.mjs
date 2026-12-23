@@ -1,12 +1,13 @@
 // ---
 // name: voice-relay.mjs
 // description: Short-lived, device-bound pipes to the selected voice adapter in a verified Pi container.
-// version: 1.1.1
+// version: 1.2.0
 // updated: 2026.12.23
 // ---
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
+import { voiceProviders } from './gemini.mjs';
 
 const adapter = readFileSync(new URL('./gemini.mjs', import.meta.url), 'utf8');
 const channels = new Map();
@@ -31,8 +32,12 @@ export function voiceTarget(url, device) {
   const target = channels.get(url.searchParams.get('channel'));
   if (!device || !target || target.device !== device || target.socket.destroyed) return { status: 403 };
   const lang = url.searchParams.get('lang') || 'hk';
-  const provider = url.searchParams.get('provider') ?? 'google';
-  if (!['hk', 'auto', 'en'].includes(lang) || !['google', 'vercel'].includes(provider)) return { status: 400 };
+  const id = url.searchParams.get('provider');
+  const discover = url.pathname === '/api/voice/status' && id === null;
+  const provider = discover ? null : voiceProviders.find(p => p.id === id);
+  if (!['hk', 'auto', 'en'].includes(lang) || (!discover && !provider) ||
+      (url.pathname === '/api/voice/listen' && !provider?.stream) ||
+      (url.pathname === '/api/voice/live' && !provider?.live)) return { status: 400 };
   const now = Date.now();
   while (starts.length && starts[0] <= now - 60000) starts.shift();
   if (starts.length >= 30 || running >= 4) return { status: 429 };
@@ -43,7 +48,7 @@ export function voiceTarget(url, device) {
 function launch(target, action, connection) {
   // Only the installed adapter source and allowlisted options are arguments.
   // The image needs no new files or packages. Audio always travels on stdin.
-  const child = spawn('docker', ['exec', '-i', target.id, 'node', '--input-type=module', '--eval', adapter, action, target.lang, target.provider], {
+  const child = spawn('docker', ['exec', '-i', target.id, 'node', '--input-type=module', '--eval', adapter, action, target.lang, target.provider?.id ?? ''], {
     stdio: ['pipe', 'pipe', 'ignore'], timeout: action === 'listen' ? 76000 : 42000,
   });
   running++;
@@ -124,9 +129,19 @@ export async function voiceRequest(req, res, url, device, json) {
       } else {
         try {
           const result = JSON.parse(data.toString());
-          if (action === 'status') return json(res, 200, { [target.provider]: result[target.provider] === true });
+          if (action === 'status') {
+            // Keep the single-provider response for existing clients. Never let
+            // the container supply labels, endpoint URLs or arbitrary fields.
+            if (target.provider) {
+              const { id } = target.provider;
+              return json(res, 200, { [id]: result[id] === true });
+            }
+            const providers = voiceProviders.filter(p => result[p.id] === true)
+              .map(({ id, name, stream, live }) => ({ id, name, stream, live }));
+            return json(res, 200, { providers });
+          }
           if (action === 'transcribe' && typeof result.text === 'string' && result.text.length <= 4000) return json(res, 200, { text: result.text });
-          if (action === 'live' && target.provider === 'vercel') {
+          if (action === 'live' && target.provider.live === 'gateway') {
             if (typeof result.token === 'string' && /^vcst_[\w.-]{1,4096}$/.test(result.token)) {
               return json(res, 200, { token: result.token });
             }

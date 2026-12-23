@@ -1,7 +1,7 @@
 <!--
 name: ui.html
 description: Mobile-first Pi Chat Web App for hihi --remote.
-version: 1.14.1
+version: 1.15.0
 updated: 2026.12.23
 -->
 <!doctype html>
@@ -519,14 +519,11 @@ updated: 2026.12.23
       <button id="voice-done" type="button" class="btn">Done</button>
     </div>
     <div class="modal-list">
-      <p class="muted">Choose where to send audio using this workspace’s Pi credentials. Calls connect directly to Google or Vercel. Charges may apply. Remote does not save recordings.</p>
+      <p class="muted">Voice providers come from Pi and the environment of this workspace. Calls connect directly to the chosen provider. Charges may apply. Remote does not save recordings.</p>
       <div class="section-box">
         <div class="field-row">
           <label>Voice provider
-            <select id="voice-provider">
-              <option value="google">Google Direct · Gemini</option>
-              <option value="vercel">Vercel AI Gateway · Gemini</option>
-            </select>
+            <select id="voice-provider" disabled aria-describedby="voice-availability"></select>
           </label>
           <label>Language
             <select id="voice-lang">
@@ -548,7 +545,8 @@ updated: 2026.12.23
             <option value="gemini-live-duplex-1">Gemini Live Duplex 1 · best in English</option>
           </select>
         </label>
-        <p class="muted" id="voice-availability"></p>
+        <p class="muted" id="voice-availability" role="status"></p>
+        <button type="button" class="btn" id="voice-refresh">Refresh providers</button>
       </div>
       <div class="section-box">
         <div class="field-row">

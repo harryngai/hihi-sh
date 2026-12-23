@@ -1,7 +1,7 @@
 ---
 name: hihi CLI changelog
 description: User-facing changes to hihi CLI.
-version: "1.0.11"
+version: "1.0.12"
 updated: 2026.12.23
 ---
 
@@ -11,7 +11,7 @@ updated: 2026.12.23
 
 ### Added
 
-- Add Voice Input for dictation and Voice Agent for realtime Conversation or reviewed Pi Assistant tasks with captions and optional readouts. Use Gemini via Google Direct or Vercel AI Gateway. API keys stay in the selected container.
+- Add Voice Input for dictation and Voice Agent for realtime Conversation or reviewed Pi Assistant tasks with captions and optional readouts. Discover Google Direct, Vercel AI Gateway and OpenRouter from the selected workspace’s Pi credentials and effective `hihi.conf` environment. Voice controls follow provider capabilities. API keys stay in the container.
 
 ### Changed
 

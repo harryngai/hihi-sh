@@ -1,13 +1,12 @@
 // ---
 // name: voice.js
-// description: Composer dictation and Voice Agent conversations with explicit Pi task review.
-// version: 1.2.1
+// description: Workspace-scoped voice discovery, composer dictation and reviewed Pi tasks.
+// version: 1.3.1
 // updated: 2026.12.23
 // ---
 import { call, captions, capture, microphone, play, post, transcribe, utterance } from "./voice-audio.js";
 
 const byId = name => document.getElementById(`voice-${name}`);
-const labels = { google: "Google Direct", vercel: "Vercel" };
 const limit = 60_000;
 
 // Only summarize the matched final assistant message. Suppress likely credentials,
@@ -46,7 +45,9 @@ function preferences() {
   const fields = ["provider", "lang", "recognition", "live-model", "name", "quality", "speed", "speak", "continue"];
   let saved = {};
   try { saved = JSON.parse(localStorage.getItem("hihi_remote_voice") || "{}") ?? {}; } catch { /* defaults */ }
-  const prefs = {};
+  // Options arrive after the paired workspace connects. Keep the requested
+  // provider even when another workspace has a different set of credentials.
+  const prefs = { provider: typeof saved.provider === "string" ? saved.provider : "google" };
   for (const field of fields) {
     const el = byId(field);
     const key = field === "live-model" ? "liveModel" : field;
@@ -58,7 +59,7 @@ function preferences() {
       prefs[key] = el.type === "checkbox" ? el.checked : el.type === "range" ? Number(el.value) : el.value;
       byId("speed-value").textContent = `${byId("speed").value}×`;
     };
-    read();
+    if (key !== "provider") read();
     el.addEventListener("input", () => {
       read();
       try { localStorage.setItem("hihi_remote_voice", JSON.stringify(prefs)); } catch { /* session only */ }
@@ -78,57 +79,81 @@ export function setupVoice({ editor, submit, workspace, busy, extractText }) {
   const modeButtons = panel.querySelectorAll("[data-mode]");
   let mode = "input", phase = "idle", active, context, job, proposal, media, remoteAudio, frames;
   const options = byId("options");
-  let channel, check, ready;
+  const providerMenu = byId("provider"), info = byId("availability"), refreshButton = byId("refresh");
+  let channel, check, selected, providers = [];
   const titles = new Map([mic, agent].map(button => [button, button.title]));
 
   function config() {
-    return { ...prefs, channel };
+    return { ...prefs, channel, live: selected?.live, recognition: selected?.stream ? prefs.recognition : "batch" };
   }
 
+  function syncProvider(message) {
+    selected = providers.find(p => p.id === prefs.provider);
+    const choices = providers.map(p => new Option(p.name, p.id));
+    if (!selected) choices.unshift(new Option(providers.length ? "Choose a provider" : "None available", ""));
+    providerMenu.replaceChildren(...choices);
+    providerMenu.value = selected?.id ?? "";
+    providerMenu.disabled = !providers.length;
+    if (!selected) providerMenu.options[0].disabled = true;
+    byId("recognition").disabled = !selected?.stream;
+    byId("recognition").value = config().recognition;
+    byId("live-model").disabled = !selected?.live;
+    if (selected && !selected.live && mode === "live") mode = activity = "assistant";
+    if (message) info.textContent = message;
+    else if (!providers.length) info.textContent = "No voice keys detected. Sign in with a Pi API key and refresh, or create a new container after editing hihi.conf [env].";
+    else if (!selected) info.textContent = "Your current provider is unavailable here. Choose another in Voice settings.";
+    else info.textContent = selected.live ? "Key detected. Model access and quota are not checked." :
+      "Dictation is available. Pi Assistant uses local pause detection. No live captions or Conversation.";
+    render();
+  }
+
+  // Discovery belongs to the paired Pi connection, not to the browser profile.
+  // No provider is substituted if a saved choice disappears.
   async function refresh() {
+    if (!channel) return;
     check?.abort();
     check = new AbortController();
     const { signal } = check;
-    const info = byId("availability");
-    ready = undefined;
-    const provider = prefs.provider;
-    const name = labels[provider];
-    info.textContent = `Checking Pi’s ${name} key…`;
-    render();
+    mic.disabled = refreshButton.disabled = true;
+    let message;
+    providers = [];
+    syncProvider("Checking workspace voice credentials…");
     try {
-      const response = await post("status", config(), {}, signal);
+      const response = await post("status", { channel }, {}, signal);
       const data = await response.json();
       if (signal.aborted) return;
-      ready = data[provider] === true;
-      const id = provider === "vercel" ? "vercel-ai-gateway" : "google";
-      info.textContent = ready ? `${name} API key configured in Pi.` : `Set up ${name} with pi auth login ${id} --api-key in this workspace.`;
+      if (!Array.isArray(data.providers)) throw new Error("Invalid voice status.");
+      providers = data.providers;
     } catch (err) {
       if (signal.aborted) return;
-      ready = false;
-      info.textContent = err.message || "Could not check voice credentials.";
+      message = err.message || "Could not check voice credentials.";
     }
-    render();
+    mic.disabled = refreshButton.disabled = false;
+    syncProvider(message);
   }
 
   function connect(id) {
+    check?.abort();
     close();
-    channel = id;
-    ready = undefined;
+    channel = window.isSecureContext ? id : null;
     for (const [button, title] of titles) {
-      button.disabled = !channel || !window.isSecureContext;
-      button.title = button.disabled ? "Voice requires a paired HTTPS workspace or localhost." : title;
+      button.disabled = !channel;
+      button.title = channel ? title : "Voice requires a paired HTTPS workspace or localhost.";
+    }
+    if (channel) void refresh();
+    else {
+      providers = [];
+      syncProvider("Connect to a paired workspace to check voice providers.");
     }
   }
 
   function render() {
     const idle = phase === "idle", live = mode === "live", review = phase === "review", input = mode === "input";
-    const { provider } = prefs;
-    const missing = ready === false;
     byId("title").textContent = input ? "Voice Input" : "Voice Agent";
     byId("choices").hidden = input;
     for (const button of modeButtons) {
       button.setAttribute("aria-pressed", String(button.dataset.mode === mode));
-      button.disabled = !idle;
+      button.disabled = !idle || (button.dataset.mode === "live" && !selected?.live);
     }
     let hint = input ? "Dictation adds to your message. Nothing is sent to Pi." :
       live ? "Talk to Gemini. Interrupt by speaking. No workspace access." : "Pause to finish. Review each task before Pi runs it.";
@@ -137,12 +162,11 @@ export function setupVoice({ editor, submit, workspace, busy, extractText }) {
     if (phase === "working") hint = "Mic off. Closing voice will not stop Pi.";
     if (idle) hint += " Provider charges may apply.";
     if (assistantContinues() && (idle || phase === "recording" || phase === "speaking")) hint += " The mic reopens after each reply.";
-    byId("hint").textContent = idle && (missing || (!input && !ready)) ? byId("availability").textContent :
-      `${labels[provider]} · ${hint}`;
-    byId("test-sound").disabled = !ready && config().quality !== "device";
+    byId("hint").textContent = selected ? `${selected.name} · ${hint}` : info.textContent;
+    byId("test-sound").disabled = !selected && prefs.quality !== "device";
     byId("review").hidden = !review;
     start.hidden = review || ["speaking", "working", "testing"].includes(phase);
-    start.disabled = idle && (missing || (!input && !ready));
+    start.disabled = idle && (!selected || (live && !selected.live));
     start.textContent = idle ? (input ? "Start dictation" : live ? "Start conversation" : "Start listening") :
       live ? "End call" : phase === "recording" && input ? "Finish dictation" : "Cancel";
     mute.hidden = !live || phase !== "call";
@@ -155,7 +179,7 @@ export function setupVoice({ editor, submit, workspace, busy, extractText }) {
       else if (state.textContent === "Mic muted") state.textContent = "Listening";
       quiet.textContent = remoteAudio?.muted ? "Hear call" : "Mute call";
     } else quiet.textContent = "Stop speech";
-    if (idle) state.textContent = start.disabled ? "Check settings" : "Ready";
+    if (idle) state.textContent = refreshButton.disabled ? "Checking…" : start.disabled ? "Check settings" : "Ready";
   }
 
   // Every capture, network request, call and readout belongs to one abortable operation.
@@ -174,7 +198,6 @@ export function setupVoice({ editor, submit, workspace, busy, extractText }) {
   }
 
   function close() {
-    check?.abort();
     options.classList.remove("open");
     held = null;
     reset();
@@ -186,14 +209,13 @@ export function setupVoice({ editor, submit, workspace, busy, extractText }) {
   }
 
   function show(next) {
-    const openingAgent = (panel.hidden || mode === "input") && next !== "input";
+    if (next === "live" && selected && !selected.live) next = "assistant";
     mode = next;
     if (next !== "input") activity = next;
     panel.hidden = false;
     mic.setAttribute("aria-expanded", String(mode === "input"));
     agent.setAttribute("aria-expanded", String(mode !== "input"));
     reset();
-    if (openingAgent) void refresh();
   }
 
   function fail(reason) {
@@ -234,7 +256,7 @@ export function setupVoice({ editor, submit, workspace, busy, extractText }) {
     state.textContent = "Confirm task";
     draft.value = text;
     const speech = !prefs.speak ? "" : prefs.quality === "device" ? " Browser speech is on." :
-      ` ${labels[prefs.provider]} will receive a short Pi readout.`;
+      ` ${selected.name} will receive a short Pi readout.`;
     byId("warning").textContent = `Pi can run tools and change files in “${workspace()}”.${speech}`;
     panel.scrollTop = panel.scrollHeight;
   }
@@ -388,7 +410,6 @@ export function setupVoice({ editor, submit, workspace, busy, extractText }) {
   byId("settings").addEventListener("click", () => {
     close();
     options.classList.add("open");
-    void refresh();
   });
   function returnToDock() {
     close();
@@ -416,6 +437,11 @@ export function setupVoice({ editor, submit, workspace, busy, extractText }) {
     }
     if (!panel.hidden && mode !== "input" && phase !== "idle") {
       error.textContent = "Finish or close Voice Agent before dictating.";
+      return;
+    }
+    if (!selected) {
+      close();
+      options.classList.add("open");
       return;
     }
     show("input");
@@ -474,9 +500,10 @@ export function setupVoice({ editor, submit, workspace, busy, extractText }) {
   }
   byId("test-mic").addEventListener("click", () => test(false));
   byId("test-sound").addEventListener("click", () => test(true));
+  refreshButton.addEventListener("click", () => { reset(); void refresh(); });
   options.addEventListener("input", event => {
     reset();
-    if (event.target === byId("provider")) void refresh();
+    if (event.target === providerMenu) syncProvider();
   });
   return { close, connect, rpc };
 }

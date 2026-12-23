@@ -1,11 +1,15 @@
 // ---
 // name: voice-audio.js
 // description: Browser audio capture, bounded voice transport, playback and Gemini calls via WebRTC or Vercel WebSocket.
-// version: 1.2.0
+// version: 1.3.0
 // updated: 2026.12.23
 // ---
 function endpoint(action, prefs) {
-  const query = new URLSearchParams({ channel: prefs.channel, provider: prefs.provider, lang: prefs.lang });
+  const query = new URLSearchParams({ channel: prefs.channel });
+  if (action !== "status") {
+    query.set("provider", prefs.provider);
+    query.set("lang", prefs.lang);
+  }
   return `/api/voice/${action}?${query}`;
 }
 
@@ -303,7 +307,8 @@ async function gatewayCall(context, prefs, media, signal, handlers) {
 }
 
 export async function call(context, prefs, media, signal, handlers) {
-  if (prefs.provider === "vercel") return gatewayCall(context, prefs, media, signal, handlers);
+  if (prefs.live === "gateway") return gatewayCall(context, prefs, media, signal, handlers);
+  if (prefs.live !== "webrtc") throw new Error("Conversation is unavailable with this provider.");
   if (!window.RTCPeerConnection) throw new Error("WebRTC is unavailable in this browser.");
   const pc = new RTCPeerConnection();
   const audio = new Audio();

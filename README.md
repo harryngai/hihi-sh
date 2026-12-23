@@ -1,7 +1,7 @@
 ---
 name: README.md
 description: AI, within your boundaries. Run agents in isolated workspaces on your own machine.
-version: 1.18.0+docs.6
+version: 1.18.0+docs.7
 updated: 2026.12.23
 ---
 
@@ -193,14 +193,19 @@ User `hihi.conf` (`[hihi]`) transport & auth keys:
 
 ### Gemini voice
 
-Select a running `hihi --remote pi` workspace over paired HTTPS (TOTP or Passkey) or direct localhost. Plain LAN HTTP and unauthenticated tunnel mode do not support voice. Open **Voice Agent → Voice settings** and choose a provider. The selected container needs a recent Pi with an API key for that provider. Check it inside the container without displaying or refreshing the key:
+Select a running `hihi --remote pi` workspace over paired HTTPS (TOTP or Passkey) or direct localhost. Plain LAN HTTP and unauthenticated tunnel mode do not support voice. **Voice Agent → Voice settings** lists only supported services with an API key in the selected container. It checks again when you reconnect or change workspaces. Use **Refresh providers** after changing Pi credentials. If a saved choice is missing, select another explicitly. Remote does not silently switch where audio goes.
 
-| Provider | Pi check | Conversation audio |
-| --- | --- | --- |
-| Google Direct (default) | `pi auth check --provider google --no-refresh` | Browser to Google over WebRTC |
-| Vercel AI Gateway | `pi auth check --provider vercel-ai-gateway --no-refresh` | Browser to Vercel over WebSocket with a short-lived, model-bound client secret |
+Remote runs `pi auth check --provider <id> --no-refresh --json` in that container without requesting keys. Pi resolves its own credentials and the environment that hihi already injected from `[env]`. The Hub never opens the host config, reads Pi auth files or inherits host secrets. Use `pi auth login <id> --api-key` in the container, or opt in to the corresponding variable in your user [configuration](#configuration). **Create a new workspace container after changing `[env]`**, since running containers keep their original environment.
 
-Both use Gemini Transcribe 1, Transcribe Live 1, Gemini 3.8 Flash-Lite or Flash TTS, and Gemini Live 1 or Live Duplex 1. A configured key does not guarantee model access or quota. If needed, configure one inside the selected container with `pi auth login google --api-key` or `pi auth login vercel-ai-gateway --api-key`. The long-lived key stays in that container. There is no automatic provider fallback, Vercel hosting requirement or extra Cloudflare AI permission.
+| Provider | Pi ID | Optional `[env]` variable | Voice capabilities |
+| --- | --- | --- | --- |
+| Google Direct (default) | `google` | `GEMINI_API_KEY` | Dictation, readouts, live captions and WebRTC calls |
+| Vercel AI Gateway | `vercel-ai-gateway` | `AI_GATEWAY_API_KEY` | Dictation, readouts, live captions and WebSocket calls |
+| OpenRouter | `openrouter` | `OPENROUTER_API_KEY` | Dictation, readouts and Pi Assistant with local pause detection |
+
+Detection checks configuration, not model access or quota. The long-lived key is resolved only for the selected operation and stays inside the container. The browser connects directly to Google or Vercel for Conversation. Vercel uses a short-lived, model-bound client secret. No Vercel hosting or extra Cloudflare AI permission is needed.
+
+Pi already supplies the reasoning model list. A new text model, OAuth login or arbitrary API key does not establish a voice protocol. Voice capabilities come from the trusted adapters in [remote/gemini.mjs](remote/gemini.mjs), not a separate browser preset list.
 
 - **Voice Input** (microphone): hold and release to dictate, or tap once to start and again to finish. Keyboard users can activate the button twice. The transcript is appended to the current message. Edit it and use the normal Send button. Dictation never submits or executes a command on its own.
 - **Voice Agent** (waveform): choose **Conversation** to talk with Gemini or **Pi Assistant** to work with the selected workspace. Conversation supports interruption and muting either side. It has no workspace access. Reviewing a suggested task ends the call and opens an editable draft. The browser ends calls after ten minutes.
@@ -210,7 +215,7 @@ Both use Gemini Transcribe 1, Transcribe Live 1, Gemini 3.8 Flash-Lite or Flash 
 
 Hong Kong Cantonese with English terms is the default. Voice settings stay in the browser and do not change the Pi reasoning model. **Test mic** stays local. Recording, calls and speech tests can incur provider charges. Local pause detection still sends the utterance to the selected service. Optional spoken results are off by default. Cloud readouts send a filtered excerpt of Pi's answer to the selected provider, and browser voices may use a network service. Filtering cannot guarantee removal of secrets.
 
-Remote does not save recordings. Approved prompts and replies enter normal Pi history. Audio and captions stay off the shared Pi RPC stream. The Hub limits requests to 30 starts per minute, four concurrent adapters and one minute per recorded utterance. These are not spending caps. Run `node --test tests/remote-voice.test.mjs` for local tests with simulated Docker, Pi, Google and Vercel services.
+Remote does not save recordings. Approved prompts and replies enter normal Pi history. Audio and captions stay off the shared Pi RPC stream. The Hub limits requests to 30 starts per minute, four concurrent adapters and one minute per recorded utterance. These are not spending caps. Run `node --test tests/remote-voice.test.mjs` for local tests with simulated Docker, Pi, Google, Vercel and OpenRouter services.
 
 ---
 

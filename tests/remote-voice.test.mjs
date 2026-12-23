@@ -1,7 +1,7 @@
 // ---
 // name: remote-voice.test.mjs
 // description: Local paired Remote Hub integration tests with synthetic audio and no real credentials.
-// version: 1.1.1
+// version: 1.2.0
 // updated: 2026.12.23
 // ---
 import assert from 'node:assert/strict';
@@ -28,7 +28,9 @@ async function session(t) {
   const { socket, channel } = await select('hihi-cli-00001');
   const post = (action, data = {}, extra = {}, id = channel, provider = 'google') => {
     const binary = Buffer.isBuffer(data);
-    return fetch(`${origin}/api/voice/${action}?channel=${id}&provider=${provider}`, {
+    const query = new URLSearchParams({ channel: id });
+    if (provider !== null) query.set('provider', provider);
+    return fetch(`${origin}/api/voice/${action}?${query}`, {
       method: 'POST', headers: { ...headers, 'content-type': binary ? 'application/octet-stream' : 'application/json', ...extra },
       body: binary ? data : JSON.stringify(data),
     });
@@ -57,6 +59,43 @@ test('voice requires a paired device, exact origin and its own active Pi connect
   socket.close();
   await once(socket, 'close');
   assert.equal((await post('status')).status, 403);
+});
+
+test('workspace discovery returns only usable voice capabilities without fetching keys', { timeout: 15000 }, async t => {
+  const { post, channel, select, pair } = await session(t);
+  const discover = (id, extra) => post('status', {}, extra, id, null);
+  assert.equal((await discover(channel, { cookie: await pair() })).status, 403);
+  const result = await discover(channel);
+  assert.match(result.headers.get('cache-control'), /no-store/);
+  const router = { id: 'openrouter', name: 'OpenRouter', stream: false, live: null };
+  assert.deepEqual(await result.json(), { providers: [
+    { id: 'google', name: 'Google Direct', stream: true, live: 'webrtc' },
+    { id: 'vercel', name: 'Vercel AI Gateway', stream: true, live: 'gateway' },
+    router,
+  ] });
+  const oauthOnly = await select('hihi-cli-00002');
+  const envOnly = await select('hihi-cli-00003');
+  assert.deepEqual(await (await discover(oauthOnly.channel)).json(), { providers: [] });
+  assert.deepEqual(await (await discover(envOnly.channel)).json(), { providers: [router] });
+  assert.equal((await post('transcribe', Buffer.alloc(3200), {}, envOnly.channel, 'google')).status, 503);
+  assert.equal((await post('transcribe', Buffer.alloc(3200), {}, envOnly.channel, null)).status, 400);
+  assert.equal((await post('status', {}, {}, channel, '__proto__')).status, 400);
+});
+
+test('OpenRouter accepts dictation and speech but never realtime or caption sockets', { timeout: 10000 }, async t => {
+  const { post, select, open } = await session(t);
+  const { channel } = await select('hihi-cli-00003');
+  const request = (action, data) => post(action, data, {}, channel, 'openrouter');
+  assert.deepEqual(await (await request('transcribe', Buffer.alloc(3200))).json(), { text: 'OpenRouter dictation' });
+  const readout = { text: 'hello', quality: 'lite', voice: 'Kore' };
+  const wav = await request('speak', readout);
+  assert.equal(wav.headers.get('content-type'), 'audio/wav');
+  assert.equal((await wav.arrayBuffer()).byteLength, 24044);
+  const quota = await request('speak', { ...readout, text: 'limit' });
+  assert.equal(quota.status, 429);
+  assert.doesNotMatch(await quota.text(), /offline-fixture/);
+  assert.equal((await request('live', { voice: 'Kore', model: 'gemini-live-1' })).status, 400);
+  await once(open('/api/voice/listen?channel=' + channel + '&provider=openrouter'), 'error');
 });
 
 test('Google batch audio, readout and WebRTC use fixed models, scoped auth and a draft-only tool', { timeout: 15000 }, async t => {
@@ -107,7 +146,7 @@ test('private caption socket enforces PCM frames and never forwards audio or cap
   socket.onmessage = e => pi.push(JSON.parse(e.data));
   const rejected = open(path, { origin: 'https://other.test' });
   await once(rejected, 'error');
-  const invalid = open(path);
+  const invalid = open(path + '&provider=google');
   await once(invalid, 'message');
   invalid.send('{"type":"prompt"}');
   await once(invalid, 'close');
@@ -123,7 +162,7 @@ test('private caption socket enforces PCM frames and never forwards audio or cap
     assert.deepEqual(captions, [{ ready: true }, { text: 'check', final: false }, { text: 'check tests', final: true }]);
   }
   assert.ok(pi.every(e => e.type === 'response' && ['get_state', 'get_messages', 'get_available_models'].includes(e.command)));
-  const pending = open(path);
+  const pending = open(path + '&provider=google');
   await once(pending, 'message');
   socket.close();
   await once(pending, 'close');

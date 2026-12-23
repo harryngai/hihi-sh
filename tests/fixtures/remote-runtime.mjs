@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 // ---
 // name: remote-runtime.mjs
-// description: Isolated Docker, Pi, Google and Vercel stand-ins for local Remote Hub integration tests.
-// version: 1.1.0
+// description: Isolated Docker, Pi and speech-provider stand-ins for Remote Hub integration tests.
+// version: 1.2.0
 // updated: 2026.12.23
 // ---
 import assert from 'node:assert/strict';
@@ -13,13 +13,21 @@ const emit = data => console.log(JSON.stringify(data));
 const args = process.argv.slice(2);
 const key = 'offline-fixture-only';
 if (basename(process.argv[1]) === 'pi') {
-  const provider = process.env.EXPECT_GATEWAY ? 'vercel-ai-gateway' : 'google';
-  assert.deepEqual(args.slice(0, 6), ['auth', 'check', '--provider', provider, '--no-refresh', '--json']);
-  if (process.env.MISSING_GOOGLE) process.exit(1);
-  emit({ status: 'ready', authType: 'api_key', credentials: args.includes('--credentials') ? key + provider : undefined });
+  const provider = args[3];
+  const check = process.env.FIXTURE_ACTION === 'status';
+  assert.ok(['google', 'vercel-ai-gateway', 'openrouter'].includes(provider));
+  assert.deepEqual(args, ['auth', 'check', '--provider', provider, '--no-refresh', '--json', ...(check ? [] : ['--credentials'])]);
+  if (process.env.FIXTURE_CONTAINER === '2') {
+    if (provider !== 'google') process.exit(1);
+    emit({ status: 'ready', authType: 'oauth' });
+  } else {
+    // Workspace 3 has no stored auth. Only the injected OpenRouter key is present.
+    if (process.env.FIXTURE_CONTAINER === '3' && !(provider === 'openrouter' && process.env.OPENROUTER_API_KEY)) process.exit(1);
+    emit({ status: 'ready', authType: 'api_key', private: key, credentials: check ? undefined : key + provider });
+  }
 } else if (args[0] === 'ps') {
   assert.ok(args.includes('label=hihi.remote=1') && args.includes('label=hihi.owner=fixture'));
-  for (const n of ['1', '2']) console.log(`hihi-cli-0000${n}\tUp\t/fixture/project-${n}\t${n.repeat(64)}`);
+  for (const n of ['1', '2', '3']) console.log(`hihi-cli-0000${n}\tUp\t/fixture/project-${n}\t${n.repeat(64)}`);
 } else if (args[3] === 'pi') {
   const lines = createInterface({ input: process.stdin });
   for await (const line of lines) {
@@ -35,17 +43,34 @@ if (basename(process.argv[1]) === 'pi') {
 } else {
   const [cmd, flag, id, node, mode, opt, source, action, lang, provider] = args;
   const gateway = provider === 'vercel';
-  assert.ok(gateway || provider === 'google');
-  if (gateway) process.env.EXPECT_GATEWAY = 'yes';
+  const router = provider === 'openrouter';
+  assert.ok(gateway || router || provider === 'google' || (provider === '' && action === 'status'));
+  process.env.FIXTURE_ACTION = action;
+  process.env.FIXTURE_CONTAINER = id[0];
   assert.deepEqual([cmd, flag, node, mode, opt], ['exec', '-i', 'node', '--input-type=module', '--eval']);
-  assert.ok(['1'.repeat(64), '2'.repeat(64)].includes(id));
-  if (id.startsWith('2')) process.env.MISSING_GOOGLE = '1';
+  assert.ok(['1', '2', '3'].some(n => n.repeat(64) === id));
+  if (id.startsWith('3')) process.env.OPENROUTER_API_KEY = key + 'openrouter';
   assert.equal(args.length, 10);
   globalThis.fetch = async (url, init) => {
     const u = new URL(url);
-    assert.equal(u.origin, gateway ? 'https://ai-gateway.vercel.sh' : 'https://generativelanguage.googleapis.com');
+    assert.equal(u.origin, router ? 'https://openrouter.ai' : gateway ? 'https://ai-gateway.vercel.sh' : 'https://generativelanguage.googleapis.com');
     assert.equal(init.redirect, 'error');
     const data = JSON.parse(init.body);
+    if (router) {
+      assert.equal(init.headers.authorization, 'Bearer ' + key + 'openrouter');
+      assert.equal(init.headers['x-goog-api-key'], undefined);
+      if (action === 'transcribe') {
+        assert.equal(u.pathname, '/api/v1/audio/transcriptions');
+        assert.equal(data.model, 'google/gemini-3.5-transcribe');
+        assert.equal(data.input_audio.format, 'wav');
+        assert.equal(Buffer.from(data.input_audio.data, 'base64').readUInt32LE(24), 16000);
+        return Response.json({ text: 'OpenRouter dictation', private: key });
+      }
+      assert.equal(u.pathname, '/api/v1/audio/speech');
+      assert.equal(data.model, 'google/gemini-3.8-flash-lite-tts');
+      assert.equal(data.response_format, 'wav');
+      if (data.input === 'limit') return new Response(key, { status: 429 });
+    }
     if (gateway) {
       assert.equal(init.headers.authorization, 'Bearer ' + key + 'vercel-ai-gateway');
       assert.equal(init.headers['x-goog-api-key'], undefined);
@@ -72,9 +97,9 @@ if (basename(process.argv[1]) === 'pi') {
       assert.equal(u.searchParams.get('auth_token'), 'scoped');
       return Response.json({ answer_sdp: 'v=0\r\n' });
     }
-    if (!gateway) assert.equal(init.headers['x-goog-api-key'], key + 'google');
+    if (!router && !gateway) assert.equal(init.headers['x-goog-api-key'], key + 'google');
     if (u.pathname.endsWith('/auth_tokens')) return Response.json({ auth_token: 'scoped' });
-    if (!gateway) assert.equal(data.store, false);
+    if (!router && !gateway) assert.equal(data.store, false);
     const output = part => Response.json({ steps: [{ type: 'model_output', content: [part] }] });
     if (action === 'transcribe') {
       assert.equal(data.model, 'gemini-transcribe-1');
@@ -86,7 +111,7 @@ if (basename(process.argv[1]) === 'pi') {
       return output({ type: 'text', text: '幫我 check tests' });
     }
     if (action === 'speak') {
-      if (!gateway) {
+      if (!router && !gateway) {
         assert.equal(data.model, 'gemini-3.8-flash-lite-tts');
         if (data.input[0].content[0].text === 'limit') return new Response(key, { status: 429 });
       }
@@ -95,6 +120,7 @@ if (basename(process.argv[1]) === 'pi') {
       wav.writeUInt32LE(16, 16); wav.writeUInt16LE(1, 20); wav.writeUInt16LE(1, 22);
       wav.writeUInt32LE(24000, 24); wav.writeUInt32LE(48000, 28); wav.writeUInt16LE(2, 32);
       wav.writeUInt16LE(16, 34); wav.write('data', 36); wav.writeUInt32LE(wav.length - 44, 40);
+      if (router) return new Response(wav);
       if (gateway) return Response.json({ audio: wav.toString('base64') });
       return output({ type: 'audio', data: wav.toString('base64') });
     }
@@ -143,5 +169,6 @@ if (basename(process.argv[1]) === 'pi') {
   };
   // Execute the exact adapter sent to Docker, with all outbound APIs replaced.
   process.argv = [process.execPath, action, lang, provider];
-  await import('data:text/javascript;base64,' + Buffer.from(source).toString('base64'));
+  const { runVoice } = await import('data:text/javascript;base64,' + Buffer.from(source).toString('base64'));
+  await runVoice();
 }
