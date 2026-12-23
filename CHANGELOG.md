@@ -1,7 +1,7 @@
 ---
 name: hihi CLI changelog
 description: User-facing changes to hihi CLI.
-version: "1.0.15"
+version: "1.0.16"
 updated: 2026.12.23
 ---
 
@@ -11,10 +11,11 @@ updated: 2026.12.23
 
 ### Added
 
-- Offer Gemini 3.8 Live and an optional workspace connection for Vercel calls when a direct browser WebSocket fails. Show whether the connection failed before setup or during a call.
+- Offer a workspace WebSocket connection for Google Direct and Vercel calls, with separate route preferences for each provider. Add Gemini 3.8 Live on Vercel.
 
 ### Fixed
 
+- Send Google’s scoped WebRTC credential in a header, distinguish call setup errors and allow brief network interruptions.
 - Start the Remote voice adapter explicitly in the selected workspace. Show separate errors for provider access, billing, network failures and Hub connectivity instead of a generic 502.
 
 ## 1.19.0 - 2026.12.23

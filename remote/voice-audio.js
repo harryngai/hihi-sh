@@ -1,7 +1,7 @@
 // ---
 // name: voice-audio.js
 // description: Browser audio capture, bounded voice transport, playback and Gemini calls via WebRTC or Vercel WebSocket.
-// version: 1.4.0
+// version: 1.5.1
 // updated: 2026.12.23
 // ---
 function endpoint(action, prefs) {
@@ -192,9 +192,10 @@ export function liveEvents({ caption, propose, status, fail }, send) {
   };
 }
 
-// Gateway v4 normalized realtime protocol. Only a short-lived, model-bound
-// secret is sent to this fixed WebSocket host. No workspace socket or API key.
-async function gatewayCall(context, prefs, media, signal, handlers) {
+// A workspace call sends only PCM to the paired Hub. A direct Vercel call
+// sends its short-lived, model-bound secret only to the fixed Gateway host.
+async function socketCall(context, prefs, media, signal, handlers) {
+  const service = prefs.live === "webrtc" ? "Google" : "Vercel";
   const model = prefs.liveModel;
   const relay = prefs.relay === true;
   let socket, setup, opened = false;
@@ -215,7 +216,7 @@ async function gatewayCall(context, prefs, media, signal, handlers) {
     url.searchParams.set("ai-model-id", "google/" + model);
     socket = new WebSocket(url, ["ai-gateway-realtime.v1", "ai-gateway-auth." + data.token]);
   }
-  const timeout = setTimeout(() => handlers.fail("Vercel call timed out."), 30000);
+  const timeout = setTimeout(() => handlers.fail(`${service} call timed out.`), 30000);
   const gain = context.createGain();
   gain.connect(context.destination);
   const playing = new Set();
@@ -234,7 +235,7 @@ async function gatewayCall(context, prefs, media, signal, handlers) {
   function send(event) {
     if (signal.aborted) return;
     if (socket.readyState !== WebSocket.OPEN || socket.bufferedAmount > 96000) {
-      return handlers.fail("Vercel voice connection stalled.");
+      return handlers.fail(`${service} voice connection stalled.`);
     }
     socket.send(relay ? event : JSON.stringify(event));
   }
@@ -269,10 +270,10 @@ async function gatewayCall(context, prefs, media, signal, handlers) {
     const hint = !opened ? (relay ? "Reconnect to Remote Hub." : "Try the workspace connection in Voice settings.") :
       !ready ? "Check model access or choose another Conversation model." : "Start a new call to reconnect.";
     const stage = !opened ? "WebSocket handshake failed" : !ready ? "session setup failed" : "call ended";
-    handlers.fail(`Vercel ${route}: ${stage} (${code}). ${hint}`);
+    handlers.fail(`${service} ${route}: ${stage} (${code}). ${hint}`);
   };
   // In relay mode the container sends the draft-only tool acknowledgement.
-  const tool = liveEvents(handlers, result => !relay && send({ type: "conversation-item-create", item: {
+  const receive = liveEvents(handlers, result => !relay && send({ type: "conversation-item-create", item: {
     type: "function-call-output", name: result.name, callId: result.call_id, output: JSON.stringify(result.result),
   } }));
   let current;
@@ -304,6 +305,9 @@ async function gatewayCall(context, prefs, media, signal, handlers) {
         case "audio-delta":
           if (!interrupted || interrupted !== event.responseId) audio(event.delta);
           break;
+        case "transcript":
+          if (relay && prefs.live === "webrtc") receive(event);
+          break;
         case "input-transcription-completed":
           if (typeof event.transcript === "string") handlers.caption(true, event.transcript.slice(0, 4000), true);
           break;
@@ -315,18 +319,18 @@ async function gatewayCall(context, prefs, media, signal, handlers) {
           reply = "";
           break;
         case "function-call-arguments-done":
-          tool({ event_type: "function_call", name: event.name, call_id: event.callId, arguments: JSON.parse(event.arguments) });
+          receive({ event_type: "function_call", name: event.name, call_id: event.callId, arguments: JSON.parse(event.arguments) });
           break;
         case "relay-error":
-          if (relay) handlers.fail(`Vercel via workspace: ${event.message}`);
+          if (relay) handlers.fail(`${service} via workspace: ${event.message}`);
           break;
         case "error":
         case "session-closed":
-          handlers.fail(ready ? "Vercel ended the call. Check quota and session limits." :
-            "Vercel rejected session setup. Check model access or choose another Conversation model.");
+          handlers.fail(ready ? `${service} ended the call. Check quota and session limits.` :
+            `${service} rejected session setup. Check model access or choose another Conversation model.`);
           break;
       }
-    } catch { handlers.fail("Invalid Vercel voice response."); }
+    } catch { handlers.fail(`Invalid ${service} voice response.`); }
   };
   return {
     get muted() { return gain.gain.value === 0; },
@@ -335,18 +339,22 @@ async function gatewayCall(context, prefs, media, signal, handlers) {
 }
 
 export async function call(context, prefs, media, signal, handlers) {
-  if (prefs.live === "gateway") return gatewayCall(context, prefs, media, signal, handlers);
-  if (prefs.live !== "webrtc") throw new Error("Conversation is unavailable with this provider.");
-  if (!window.RTCPeerConnection) throw new Error("WebRTC is unavailable in this browser.");
+  if (prefs.live !== "gateway" && prefs.live !== "webrtc") throw new Error("Conversation is unavailable with this provider.");
+  if (prefs.live === "gateway" || prefs.relay) return socketCall(context, prefs, media, signal, handlers);
+  if (!window.RTCPeerConnection) throw new Error("WebRTC is unavailable. Try connecting via the workspace.");
   const pc = new RTCPeerConnection();
   const audio = new Audio();
+  pc.addTrack(media.getAudioTracks()[0], media);
   const channel = pc.createDataChannel("events");
   const send = event => {
     if (channel.readyState === "open") channel.send(JSON.stringify(event));
   };
-  const timeout = setTimeout(() => handlers.fail("Could not connect to Gemini Live."), 30000);
+  const failed = () => handlers.fail("Google WebRTC connection failed. Try connecting via the workspace.");
+  const timeout = setTimeout(failed, 30000);
+  let disconnected;
   signal.addEventListener("abort", () => {
     clearTimeout(timeout);
+    clearTimeout(disconnected);
     send({ event_type: "interaction.cancel" });
     channel.close();
     pc.close();
@@ -361,29 +369,28 @@ export async function call(context, prefs, media, signal, handlers) {
   channel.onopen = () => { clearTimeout(timeout); handlers.status("Listening"); };
   channel.onclose = () => handlers.fail("Live call disconnected.");
   pc.onconnectionstatechange = () => {
-    if (["failed", "disconnected"].includes(pc.connectionState)) handlers.fail("Voice connection lost.");
+    clearTimeout(disconnected);
+    if (signal.aborted) return;
+    if (pc.connectionState === "failed") failed();
+    // A brief Wi-Fi/mobile handoff is not a terminal ICE failure.
+    if (pc.connectionState === "disconnected") disconnected = setTimeout(failed, 5000);
   };
   pc.ontrack = ({ track }) => {
     if (signal.aborted || track.kind !== "audio") return;
     audio.srcObject = new MediaStream([track]);
     audio.play().catch(() => handlers.fail("Audio playback blocked by the browser."));
   };
-  pc.addTrack(media.getAudioTracks()[0], media);
-  await pc.setLocalDescription(await pc.createOffer());
-  if (pc.iceGatheringState !== "complete") {
-    await new Promise(resolve => {
-      const timer = setTimeout(resolve, 2000);
-      pc.onicegatheringstatechange = () => {
-        if (pc.iceGatheringState === "complete") { clearTimeout(timer); resolve(); }
-      };
-    });
-  }
+  // Match Google's SDK: signal the initial offer without waiting for local
+  // candidates or uploading the device's gathered network addresses.
+  const offer = await pc.createOffer();
+  await pc.setLocalDescription(offer);
   signal.throwIfAborted();
   const response = await post("live", prefs, {
-    offer: pc.localDescription.sdp, model: prefs.liveModel, voice: prefs.name,
+    offer: offer.sdp, model: prefs.liveModel, voice: prefs.name,
   }, signal);
   const { answer } = await response.json();
   signal.throwIfAborted();
-  await pc.setRemoteDescription({ type: "answer", sdp: answer });
+  try { await pc.setRemoteDescription({ type: "answer", sdp: answer }); }
+  catch { throw new Error("Invalid Google WebRTC answer. Try connecting via the workspace."); }
   return audio;
 }

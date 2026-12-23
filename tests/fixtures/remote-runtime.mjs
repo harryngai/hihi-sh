@@ -2,7 +2,7 @@
 // ---
 // name: remote-runtime.mjs
 // description: Isolated Docker, Pi and speech-provider stand-ins for Remote Hub integration tests.
-// version: 1.3.1
+// version: 1.4.0
 // updated: 2026.12.23
 // ---
 import assert from 'node:assert/strict';
@@ -94,13 +94,16 @@ if (basename(process.argv[1]) === 'pi') {
       assert.equal(data.outputFormat, 'wav');
       if (data.text === 'limit') return new Response(key, { status: 429 });
     }
+    const scoped = 'auth_tokens/' + 'a'.repeat(64);
     if (u.pathname.endsWith(':webrtc')) {
-      assert.equal(init.headers['x-goog-api-key'], undefined);
-      assert.equal(u.searchParams.get('auth_token'), 'scoped');
+      assert.equal(u.pathname, '/v1beta/interactions/fixture:webrtc');
+      assert.equal(u.search, '');
+      assert.equal(init.headers['x-goog-api-key'], scoped);
+      if (data.offer_sdp.includes('reject')) return new Response(key, { status: 401 });
       return Response.json({ answer_sdp: 'v=0\r\n' });
     }
     if (!router && !gateway) assert.equal(init.headers['x-goog-api-key'], key + 'google');
-    if (u.pathname.endsWith('/auth_tokens')) return Response.json({ auth_token: 'scoped' });
+    if (u.pathname.endsWith('/auth_tokens')) return Response.json({ auth_token: scoped });
     if (!router && !gateway) assert.equal(data.store, false);
     const output = part => Response.json({ steps: [{ type: 'model_output', content: [part] }] });
     if (action === 'transcribe') {
@@ -151,11 +154,44 @@ if (basename(process.argv[1]) === 'pi') {
       } else {
         assert.equal(headers['x-goog-api-key'], key + 'google');
         assert.equal(new URL(url).search, '');
+        if (call) {
+          assert.equal(String(url), 'wss://generativelanguage.googleapis.com/v1beta/interactions/live');
+          assert.equal(headers['api-revision'], '2026-05-20');
+        }
       }
       queueMicrotask(() => this.onopen());
     }
+    close() { this.onclose(); }
     send(data) {
       const reply = value => this.onmessage({ data: JSON.stringify(value) });
+      if (call && !gateway) {
+        const msg = JSON.parse(data);
+        if (msg.event_type === 'interaction.create') {
+          assert.equal(msg.model, args[10]);
+          assert.equal(msg.store, false);
+          assert.deepEqual(msg.generation_config.speech_config, [{ voice: args[11] }]);
+          assert.deepEqual(msg.tools.map(t => t.name), ['propose_task']);
+          assert.match(msg.system_instruction, /Cantonese/);
+          return reply({ event_type: 'interaction.created', interaction_id: key });
+        }
+        if (msg.event_type === 'interaction.cancel') return;
+        if (msg.event_type === 'function_result') {
+          assert.equal(msg.call_id, 'draft');
+          assert.equal(msg.result.status, 'draft_only_awaiting_on_screen_review');
+          return reply({ event_type: 'output.interrupted', raw: key });
+        }
+        assert.equal(msg.event_type, 'input.audio.append');
+        assert.equal(Buffer.from(msg.data, 'base64').length, 1600);
+        if (++this.frames === 1) {
+          reply({ event_type: 'output.transcript.start', transcript_id: 't', source: 'user', private: key });
+          reply({ event_type: 'output.transcript.delta', transcript_id: 't', text: 'check tests', transcription_type: 'final', private: key });
+          reply({ event_type: 'output.transcript.stop', transcript_id: 't' });
+          reply({ event_type: 'output.audio.start', stream_id: 'one' });
+          reply({ event_type: 'output.audio.append', stream_id: 'one', data: 'AAAAAA==', private: key });
+          reply({ event_type: 'function_call', call_id: 'draft', name: 'propose_task', arguments: { task: 'check tests', private: key } });
+        }
+        return;
+      }
       if (call) {
         const event = JSON.parse(data);
         if (event.type === 'session-update') {

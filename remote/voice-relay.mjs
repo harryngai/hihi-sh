@@ -1,13 +1,13 @@
 // ---
 // name: voice-relay.mjs
 // description: Short-lived, device-bound pipes to the selected voice adapter in a verified Pi container.
-// version: 1.3.0
+// version: 1.4.0
 // updated: 2026.12.23
 // ---
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
-import { callEvent, gatewaySetup, providerExit, validGatewayCall, voiceProviders } from './gemini.mjs';
+import { callEvent, gatewaySetup, providerExit, validCall, voiceProviders } from './gemini.mjs';
 
 // The workspace Node may predate import.meta.main. Always invoke the adapter
 // explicitly in --eval, never when this Hub imports its trusted descriptors.
@@ -43,7 +43,7 @@ export function voiceTarget(url, device) {
   let call;
   if (url.pathname === '/api/voice/call') {
     const model = url.searchParams.get('model'), voice = url.searchParams.get('voice');
-    if (provider?.live !== 'gateway' || !validGatewayCall(model, voice)) return { status: 400 };
+    if (!validCall(provider, model, voice)) return { status: 400 };
     call = { model, voice };
   }
   const now = Date.now();
@@ -97,6 +97,9 @@ const failures = new Map([
   [providerExit.unavailable, [424, 'The voice service is temporarily unavailable. Try again later.']],
   [providerExit.network, [424, 'Cannot reach the provider. Check the workspace network and DNS.']],
   [providerExit.timeout, [424, 'The voice request timed out. Check the workspace connection.']],
+  [providerExit.liveSetup, [424, 'Gemini Live rejected the session. Check model access and voice settings.']],
+  [providerExit.liveToken, [424, 'Gemini Live could not issue a call token. Try connecting via the workspace.']],
+  [providerExit.webrtc, [424, 'Google WebRTC negotiation failed. Try connecting via the workspace.']],
 ]);
 
 export async function voiceRequest(req, res, url, device, json) {
@@ -126,7 +129,7 @@ export async function voiceRequest(req, res, url, device, json) {
     try {
       options = JSON.parse(input.toString());
       if (!options || typeof options !== 'object' || Array.isArray(options)) return error(400, 'Expected a JSON object.');
-      if (action === 'live' && target.provider.live === 'gateway' && !validGatewayCall(options.model, options.voice)) {
+      if (action === 'live' && !validCall(target.provider, options.model, options.voice)) {
         return error(400, 'Invalid call model or voice.');
       }
     } catch { return error(400, 'Invalid voice request.'); }

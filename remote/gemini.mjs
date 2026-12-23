@@ -1,7 +1,7 @@
 // ---
 // name: gemini.mjs
 // description: Trusted voice capabilities and container-local Pi credential resolution for Gemini services.
-// version: 1.3.1
+// version: 1.4.1
 // updated: 2026.12.23
 // ---
 import { spawnSync } from 'node:child_process';
@@ -22,6 +22,7 @@ export const voiceProviders = [
 export const providerExit = {
   quota: 29, rejected: 30, key: 31, access: 32, billing: 33, model: 34,
   region: 35, unavailable: 36, network: 37, timeout: 38,
+  liveSetup: 39, liveToken: 40, webrtc: 41,
 };
 
 // The Hub imports the descriptors above. Only the selected container runs the adapter.
@@ -36,22 +37,35 @@ const providerOptions = { google: { ...(languages.length ? { languageCodes: lang
 const voices = ['Kore', 'Puck', 'Aoede', 'Charon', 'Zephyr'];
 const emit = value => process.stdout.write(JSON.stringify(value) + '\n');
 
-export function validGatewayCall(model, voice) {
-  return typeof model === 'string' && Object.hasOwn(gatewayModels, model) && voices.includes(voice);
+export function validCall(service, model, voice) {
+  return !!service?.models && typeof model === 'string' && Object.hasOwn(service.models, model) && voices.includes(voice);
 }
 
-// Both Vercel routes use the same fixed session. No caller-supplied tools or URLs.
-export function gatewaySetup(voice, language) {
+// Keep both transports on the same model, instructions and draft-only tool.
+function callSettings(language) {
   const style = language === 'hk' ? 'Speak Hong Kong Cantonese with English technical terms.' :
     language === 'en' ? 'Speak English.' : "Match the user's language.";
-  return { type: 'session-update', config: {
-    voice, outputModalities: ['audio'], turnDetection: { type: 'server-vad' },
-    inputAudioFormat: { type: 'audio/pcm', rate: 16000 }, outputAudioFormat: { type: 'audio/pcm', rate: 24000 },
-    inputAudioTranscription: {}, outputAudioTranscription: {},
+  return {
     instructions: `${style} Keep replies short. You cannot access the workspace. Use propose_task only to draft a request for on-screen review. Never claim it ran. Do not request or repeat secrets.`,
     tools: [{ type: 'function', name: 'propose_task', description: 'Draft only. Never executes.',
       parameters: { type: 'object', properties: { task: { type: 'string' } }, required: ['task'] } }],
+  };
+}
+
+export function gatewaySetup(voice, language) {
+  return { type: 'session-update', config: {
+    ...callSettings(language), voice, outputModalities: ['audio'], turnDetection: { type: 'server-vad' },
+    inputAudioFormat: { type: 'audio/pcm', rate: 16000 }, outputAudioFormat: { type: 'audio/pcm', rate: 24000 },
+    inputAudioTranscription: {}, outputAudioTranscription: {},
   } };
+}
+
+function googleSetup(model, voice) {
+  const { instructions, tools } = callSettings(lang);
+  return {
+    model, store: false, system_instruction: instructions, tools,
+    generation_config: { thinking_level: 'low', speech_config: [{ voice }] },
+  };
 }
 
 // Pi already resolves its stored credentials and the effective hihi.conf [env].
@@ -81,11 +95,9 @@ async function read(stream, limit) {
   return Buffer.concat(chunks, total);
 }
 
-async function google(key, payload, path = '') {
-  if (provider !== 'google') throw new Error();
-  const headers = {};
-  if (key) headers['x-goog-api-key'] = key;
-  return request(`https://${host}/v1beta/interactions${path}`, headers, payload);
+async function google(key, payload, path = '', stage) {
+  if (provider !== 'google' || !key) throw new Error();
+  return request(`https://${host}/v1beta/interactions${path}`, { 'x-goog-api-key': key }, payload, false, stage);
 }
 
 function gatewayHeaders(key) {
@@ -117,14 +129,19 @@ async function rejection(res) {
   return status === 403 ? providerExit.access : providerExit.rejected;
 }
 
-async function request(url, headers, payload, binary = false) {
+async function request(url, headers, payload, binary = false, stage) {
   headers['content-type'] = 'application/json';
   let data;
   try {
     const res = await fetch(url, {
       method: 'POST', headers, body: JSON.stringify(payload), redirect: 'error', signal: AbortSignal.timeout(28000),
     });
-    if (!res.ok) process.exit(await rejection(res));
+    if (!res.ok) {
+      const code = await rejection(res);
+      // A rejected SDP or scoped token is not a bad workspace API key.
+      const scoped = stage === providerExit.webrtc && [providerExit.key, providerExit.access, providerExit.model].includes(code);
+      process.exit(scoped || (stage && code === providerExit.rejected) ? stage : code);
+    }
     data = await read(res.body, 8 * 1024 * 1024);
   } catch (err) {
     if (err.name === 'TimeoutError' || err.name === 'AbortError') process.exit(providerExit.timeout);
@@ -201,7 +218,6 @@ async function speak(key, { voice, text, quality }) {
 }
 
 async function live(key, { model, offer, voice }) {
-  if (typeof model !== 'string' || !Object.hasOwn(vercel ? gatewayModels : directModels, model)) process.exit(20);
   if (vercel) {
     const { token } = await request(`https://${gateway}/v1/realtime/client-secrets`, gatewayHeaders(key), {
       model: `google/${model}`, expiresIn: 60,
@@ -211,22 +227,16 @@ async function live(key, { model, offer, voice }) {
   }
   if (typeof offer !== 'string' ||
       offer.length > 32768 || !offer.startsWith('v=0') || !/^m=audio /m.test(offer) || /^m=(?!audio |application )/m.test(offer)) process.exit(20);
-  const language = lang === 'hk' ? 'Speak Hong Kong Cantonese with English technical terms.' :
-    lang === 'en' ? 'Speak English.' : 'Match the user’s language.';
-  const session = await google(key, {
-    model, store: false,
-    system_instruction: `${language} Keep responses short. You cannot access the workspace. For workspace tasks only call propose_task to offer a draft for on-screen approval. Never claim it was approved or executed. Do not ask for or repeat credentials.`,
-    generation_config: { thinking_level: 'low', speech_config: [{ voice }] },
-    tools: [{ type: 'function', name: 'propose_task', description: 'Propose a draft only. No execution.',
-      parameters: { type: 'object', properties: { task: { type: 'string' } }, required: ['task'] } }],
-  });
+  const session = await google(key, googleSetup(model, voice), '', providerExit.liveSetup);
   const id = session.id?.replace(/^interactions\//, '');
-  if (!id || !/^[\w-][\w.~-]*={0,2}$/.test(id)) throw new Error();
+  if (!id || !/^[\w-][\w.+~-]*={0,2}$/.test(id)) process.exit(providerExit.liveSetup);
   const path = '/' + encodeURIComponent(id);
-  const { auth_token } = await google(key, {}, `${path}/auth_tokens`);
-  if (!auth_token) throw new Error();
-  const { answer_sdp } = await google(null, { offer_sdp: offer }, `${path}:webrtc?auth_token=${encodeURIComponent(auth_token)}`);
-  if (!answer_sdp?.startsWith('v=0')) throw new Error();
+  const { auth_token } = await google(key, {}, `${path}/auth_tokens`, providerExit.liveToken);
+  if (typeof auth_token !== 'string' || !/^auth_tokens\/[\w-]{1,256}$/.test(auth_token)) process.exit(providerExit.liveToken);
+  // Match the Google SDK: only the scoped credential goes in the SDP request
+  // header. Neither this credential nor the workspace API key belongs in a URL.
+  const { answer_sdp } = await google(auth_token, { offer_sdp: offer }, `${path}:webrtc`, providerExit.webrtc);
+  if (!answer_sdp?.startsWith('v=0')) process.exit(providerExit.webrtc);
   emit({ answer: answer_sdp });
 }
 
@@ -242,6 +252,19 @@ export function callEvent(event) {
       if (type === 'response-created') return { type, responseId };
       if (typeof delta !== 'string' || !/^[A-Za-z0-9+/]+={0,2}$/.test(delta)) throw new Error();
       return { type, responseId, delta };
+    case 'transcript': {
+      const { event_type, transcript_id } = event;
+      if (typeof transcript_id !== 'string' || transcript_id.length > 512) break;
+      if (event_type === 'output.transcript.start' && ['user', 'model'].includes(event.source)) {
+        return { type, event_type, transcript_id, source: event.source };
+      }
+      if (event_type === 'output.transcript.delta' && typeof event.text === 'string') {
+        return { type, event_type, transcript_id, text: event.text.slice(0, 4000),
+          transcription_type: event.transcription_type === 'interim' ? 'interim' : 'final' };
+      }
+      if (event_type === 'output.transcript.stop') return { type, event_type, transcript_id };
+      break;
+    }
     case 'audio-transcript-delta':
       if (typeof delta === 'string') return { type, delta: delta.slice(0, 4000) };
       break;
@@ -258,33 +281,61 @@ export function callEvent(event) {
   }
 }
 
-// Opt-in private PCM relay: Vercel's server WebSocket authenticates via headers.
-// Only the selected container sees the key. No browser events reach this socket.
-function gatewayCall(key, model, voice) {
-  if (!vercel || !validGatewayCall(model, voice)) process.exit(20);
-  const url = new URL(`wss://${gateway}/v4/ai/realtime-model`);
-  url.searchParams.set('ai-model-id', 'google/' + model);
-  const socket = new WebSocket(url, { headers: gatewayHeaders(key) });
+// Project Live Interactions events onto the same private PCM relay as Vercel.
+function googleCallEvent(event) {
+  const responseId = event.stream_id == null ? undefined : String(event.stream_id);
+  switch (event.event_type) {
+    case 'interaction.created': case 'interaction.connected': return { type: 'session-created' };
+    case 'output.audio.start': return { type: 'response-created', responseId };
+    case 'output.audio.append': return { type: 'audio-delta', responseId, delta: event.data };
+    case 'output.interrupted': return { type: 'speech-started' };
+    case 'output.transcript.start': case 'output.transcript.delta': case 'output.transcript.stop':
+      return { ...event, type: 'transcript' };
+    case 'function_call':
+      return { type: 'function-call-arguments-done', callId: event.call_id, name: event.name,
+        arguments: typeof event.arguments === 'string' ? event.arguments : JSON.stringify(event.arguments) };
+    case 'error': {
+      const status = event.error?.status ?? event.error?.code;
+      if (status === 'RESOURCE_EXHAUSTED' || status === 429) process.exit(providerExit.quota);
+      if (status === 'PERMISSION_DENIED' || status === 403) process.exit(providerExit.access);
+      return process.exit(providerExit.liveSetup);
+    }
+    case 'interaction.requires_reconnection': case 'interaction.completed': case 'interaction.cancelled':
+      process.exit(providerExit.unavailable);
+  }
+}
+
+// The selected workspace authenticates directly. No client-supplied setup,
+// tool results, endpoint URLs or credentials travel on the browser socket.
+function workspaceCall(key, model, voice) {
+  const url = new URL(vercel ? `wss://${gateway}/v4/ai/realtime-model` : `wss://${host}/v1beta/interactions/live`);
+  if (vercel) url.searchParams.set('ai-model-id', 'google/' + model);
+  const headers = vercel ? gatewayHeaders(key) : { 'x-goog-api-key': key, 'api-revision': '2026-05-20' };
+  const socket = new WebSocket(url, { headers });
   socket.binaryType = 'arraybuffer';
-  socket.onopen = () => socket.send(JSON.stringify(gatewaySetup(voice, lang)));
+  socket.onopen = () => socket.send(JSON.stringify(vercel ? gatewaySetup(voice, lang) :
+    { event_type: 'interaction.create', ...googleSetup(model, voice) }));
   socket.onerror = () => process.exit(providerExit.network);
   socket.onclose = () => process.exit(providerExit.unavailable);
   socket.onmessage = ({ data }) => {
     try {
       if ((typeof data === 'string' ? data.length : data.byteLength) > 262144 || process.stdout.writableLength > 524288) process.exit(21);
-      const event = JSON.parse(typeof data === 'string' ? data : Buffer.from(data).toString());
+      const raw = JSON.parse(typeof data === 'string' ? data : Buffer.from(data).toString());
+      const event = vercel ? raw : googleCallEvent(raw);
+      if (!event) return;
       if (event.type === 'error' || event.type === 'session-closed') process.exit(providerExit.rejected);
       const safe = callEvent(event);
       if (safe) emit(safe);
       if (event.type === 'function-call-arguments-done' && typeof event.callId === 'string') {
-        socket.send(JSON.stringify({ type: 'conversation-item-create', item: {
-          type: 'function-call-output', name: event.name, callId: event.callId,
-          output: JSON.stringify({ status: safe ? 'draft_only_awaiting_on_screen_review' : 'rejected' }),
-        } }));
+        const result = { status: safe ? 'draft_only_awaiting_on_screen_review' : 'rejected' };
+        socket.send(JSON.stringify(vercel ? { type: 'conversation-item-create', item: {
+          type: 'function-call-output', name: event.name, callId: event.callId, output: JSON.stringify(result),
+        } } : { event_type: 'function_result', name: event.name, call_id: event.callId, is_error: !safe, result }));
       }
     } catch { process.exit(21); }
   };
-  microphoneFrames(socket, audio => JSON.stringify({ type: 'input-audio-append', audio }));
+  microphoneFrames(socket, audio => JSON.stringify(vercel ? { type: 'input-audio-append', audio } :
+    { event_type: 'input.audio.append', data: audio }));
 }
 
 // Node 22's WebSocket client accepts handshake headers. Keep the key out of URLs.
@@ -341,7 +392,14 @@ function microphoneFrames(socket, encode) {
     if (socket.readyState !== 1 || socket.bufferedAmount > 96000 || data.length !== 2136) process.exit(21);
     socket.send(encode(data));
   });
-  frames.on('close', () => process.exit(0));
+  frames.on('close', () => {
+    if (action !== 'call' || vercel || socket.readyState !== 1) process.exit(0);
+    // Cancel rather than detach the live interaction when the browser hangs up.
+    socket.onclose = () => process.exit(0);
+    socket.send(JSON.stringify({ event_type: 'interaction.cancel' }));
+    socket.close();
+    setTimeout(() => process.exit(0), 500).unref();
+  });
 }
 
 // No provider response, diagnostics or auth output in Hub logs or Pi RPC.
@@ -357,13 +415,18 @@ export async function runVoice() {
     if (!selected || (action === 'listen' && !selected.stream) || (action === 'live' && !selected.live)) process.exit(20);
     const key = credential(selected.auth, false);
     if (!key) process.exit(23);
-    if (action === 'call') return gatewayCall(key, process.argv[4], process.argv[5]);
+    if (action === 'call') {
+      const [model, voice] = process.argv.slice(4);
+      if (!validCall(selected, model, voice)) process.exit(20);
+      return workspaceCall(key, model, voice);
+    }
     if (action === 'listen') return listen(key);
     if (action === 'transcribe') return await transcribe(key);
     const data = JSON.parse((await read(process.stdin, 65536)).toString());
-    if (!voices.includes(data?.voice)) process.exit(20);
-    if (action === 'live') await live(key, data);
-    else if (action === 'speak') await speak(key, data);
+    if (action === 'live') {
+      if (!validCall(selected, data?.model, data?.voice)) process.exit(20);
+      await live(key, data);
+    } else if (action === 'speak' && voices.includes(data?.voice)) await speak(key, data);
     else process.exit(20);
   } catch { process.exit(21); }
 }

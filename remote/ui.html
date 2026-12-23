@@ -1,7 +1,7 @@
 <!--
 name: ui.html
 description: Mobile-first Pi Chat Web App for hihi --remote.
-version: 1.15.1
+version: 1.15.2
 updated: 2026.12.23
 -->
 <!doctype html>
@@ -543,8 +543,8 @@ updated: 2026.12.23
           <select id="voice-live-model" disabled></select>
         </label>
         <div id="voice-route" hidden>
-          <label class="check-row"><input type="checkbox" id="voice-relay" /> Connect to Vercel via the workspace</label>
-          <p class="muted">If direct calls disconnect, send call audio through Remote Hub and the selected container instead. This can add latency.</p>
+          <label class="check-row"><input type="checkbox" id="voice-relay" /> Connect via the workspace</label>
+          <p class="muted">Use a private WebSocket through Remote Hub and the selected container instead of a direct call. This can add latency. Saved per provider.</p>
         </div>
         <p class="muted" id="voice-availability" role="status"></p>
         <button type="button" class="btn" id="voice-refresh">Refresh providers</button>

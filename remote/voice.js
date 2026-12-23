@@ -1,7 +1,7 @@
 // ---
 // name: voice.js
 // description: Workspace-scoped voice discovery, composer dictation and reviewed Pi tasks.
-// version: 1.4.0
+// version: 1.4.1
 // updated: 2026.12.23
 // ---
 import { call, captions, capture, microphone, play, post, transcribe, utterance } from "./voice-audio.js";
@@ -42,17 +42,25 @@ export function dictationSuffix(draft, transcript) {
 }
 
 function preferences() {
-  const fields = ["provider", "lang", "recognition", "relay", "name", "quality", "speed", "speak", "continue"];
+  const fields = ["provider", "lang", "recognition", "name", "quality", "speed", "speak", "continue"];
   let saved = {};
   try { saved = JSON.parse(localStorage.getItem("hihi_remote_voice") || "{}") ?? {}; } catch { /* defaults */ }
   // Options arrive after the paired workspace connects. Keep the requested
   // provider even when another workspace has a different set of credentials.
-  const prefs = { provider: typeof saved.provider === "string" ? saved.provider : "google", models: {} };
+  const prefs = { provider: typeof saved.provider === "string" ? saved.provider : "google", models: {}, routes: {} };
+  // The original relay switch applied only to Vercel, never opt Google in implicitly.
+  if (saved.routes && typeof saved.routes === "object") prefs.routes = { ...saved.routes };
+  else if (saved.relay === true) prefs.routes.vercel = true;
   if (saved.models && typeof saved.models === "object") prefs.models = { ...saved.models };
   else if (typeof saved.liveModel === "string") prefs.models[prefs.provider] = saved.liveModel;
   function save() {
     try { localStorage.setItem("hihi_remote_voice", JSON.stringify(prefs)); } catch { /* session only */ }
   }
+  const relay = byId("relay");
+  relay.addEventListener("input", () => {
+    prefs.routes[prefs.provider] = relay.checked;
+    save();
+  });
   const model = byId("live-model");
   model.addEventListener("input", () => {
     prefs.models[prefs.provider] = model.value;
@@ -91,7 +99,8 @@ export function setupVoice({ editor, submit, workspace, busy, extractText }) {
 
   const modelMenu = byId("live-model");
   function config() {
-    return { ...prefs, channel, live: selected?.live, liveModel: modelMenu.value, recognition: selected?.stream ? prefs.recognition : "batch" };
+    return { ...prefs, channel, live: selected?.live, liveModel: modelMenu.value,
+      relay: prefs.routes[selected?.id] === true, recognition: selected?.stream ? prefs.recognition : "batch" };
   }
 
   function syncProvider(message) {
@@ -104,7 +113,8 @@ export function setupVoice({ editor, submit, workspace, busy, extractText }) {
     if (!selected) providerMenu.options[0].disabled = true;
     byId("recognition").disabled = !selected?.stream;
     byId("recognition").value = config().recognition;
-    byId("route").hidden = selected?.live !== "gateway";
+    byId("route").hidden = !selected?.live;
+    byId("relay").checked = config().relay;
     const models = Object.entries(selected?.models ?? {});
     const requested = prefs.models[selected?.id] ?? models[0]?.[0];
     modelMenu.replaceChildren(...models.map(([id, label]) => new Option(label, id)));
@@ -181,7 +191,7 @@ export function setupVoice({ editor, submit, workspace, busy, extractText }) {
     if (phase === "working") hint = "Mic off. Closing voice will not stop Pi.";
     if (idle) hint += " Provider charges may apply.";
     if (assistantContinues() && (idle || phase === "recording" || phase === "speaking")) hint += " The mic reopens after each reply.";
-    const route = live && selected?.live === "gateway" ? (prefs.relay ? " via workspace" : " direct") : "";
+    const route = live && selected?.live ? (config().relay ? " via workspace" : selected.live === "webrtc" ? " · WebRTC" : " direct") : "";
     byId("hint").textContent = selected ? `${selected.name}${route} · ${hint}` : info.textContent;
     byId("test-sound").disabled = !selected && prefs.quality !== "device";
     byId("review").hidden = !review;

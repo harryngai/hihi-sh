@@ -1,7 +1,7 @@
 ---
 name: README.md
 description: AI, within your boundaries. Run agents in isolated workspaces on your own machine.
-version: 1.19.0+docs.2
+version: 1.19.0+docs.3
 updated: 2026.12.23
 ---
 
@@ -199,13 +199,15 @@ Remote runs `pi auth check --provider <id> --no-refresh --json` in that containe
 
 | Provider | Pi ID | Optional `[env]` variable | Voice capabilities |
 | --- | --- | --- | --- |
-| Google Direct (default) | `google` | `GEMINI_API_KEY` | Dictation, readouts, live captions and WebRTC calls |
+| Google Direct (default) | `google` | `GEMINI_API_KEY` | Dictation, readouts, live captions and WebRTC or workspace WebSocket calls |
 | Vercel AI Gateway | `vercel-ai-gateway` | `AI_GATEWAY_API_KEY` | Dictation, readouts, live captions and WebSocket calls |
 | OpenRouter | `openrouter` | `OPENROUTER_API_KEY` | Dictation, readouts and Pi Assistant with local pause detection |
 
 Detection checks configuration, not model access or quota. The long-lived key is resolved only for the selected operation and stays inside the container. By default, the browser connects directly to Google or Vercel for Conversation. Direct Vercel calls use a short-lived, model-bound client secret. No Vercel hosting or extra Cloudflare AI permission is needed.
 
-If the browser cannot open a Vercel WebSocket, select **Voice settings → Connect to Vercel via the workspace** and start a new call. With this option enabled, call audio and captions travel through the paired Hub and selected Pi container. Only that container connects to Vercel. This can add latency. The route setting is saved on this device and shown before each call. For session setup failures, check model access or explicitly select **Gemini 3.8 Live** under **Conversation model**. Remote does not retry, reroute a call or change models on failure.
+If **Pi Assistant** works but **Conversation** fails, check the selected Live model separately. Transcription and Live use different APIs. For Google Direct, try **Gemini Live 1** with **Voice settings → Connect via the workspace** enabled, then start a new call. This uses Google's [Live Interactions WebSocket](https://ai.google.dev/gemini-api/docs/live-api/live-interactions#websocket) instead of browser WebRTC. Vercel supports the same route option and also offers **Gemini 3.8 Live**.
+
+With the workspace route enabled, call audio and captions travel through the paired Hub and selected container. Only that container connects to the chosen provider. This can add latency. The setting is saved separately for each provider on this device and shown before each call. Remote does not retry, reroute a call or change models on failure.
 
 Pi already supplies the reasoning model list. A new text model, OAuth login or arbitrary API key does not establish a voice protocol. Voice capabilities come from the trusted adapters in [remote/gemini.mjs](remote/gemini.mjs), not a separate browser preset list.
 

@@ -1,7 +1,7 @@
 // ---
 // name: remote-voice.test.mjs
 // description: Local paired Remote Hub integration tests with synthetic audio and no real credentials.
-// version: 1.3.0
+// version: 1.4.0
 // updated: 2026.12.23
 // ---
 import assert from 'node:assert/strict';
@@ -120,6 +120,38 @@ test('Google batch audio, readout and WebRTC use fixed models, scoped auth and a
   assert.equal((await post('live', { ...params, model: 'other' })).status, 400);
   assert.equal((await post('live', { ...params, offer: params.offer + 'm=video 9\r\n' })).status, 400);
   assert.deepEqual(await (await post('live', params)).json(), { answer: 'v=0\r\n' });
+  const rejected = await post('live', { ...params, offer: params.offer + 'a=reject\r\n' });
+  assert.equal(rejected.status, 424);
+  assert.match((await rejected.json()).error, /WebRTC negotiation/);
+});
+
+test('Google Direct workspace calls bypass WebRTC and filter Gemini Live events', { timeout: 10000 }, async t => {
+  const { open, socket, channel } = await session(t);
+  const path = '/api/voice/call?provider=google&model=gemini-live-1&voice=Kore&channel=' + channel;
+  await once(open(path.replace('google', 'openrouter')), 'error');
+  await once(open(path, { origin: 'https://other.test' }), 'error');
+  const pi = [];
+  socket.onmessage = e => pi.push(JSON.parse(e.data));
+  const ws = open(path);
+  const events = [];
+  ws.onmessage = e => {
+    const event = JSON.parse(e.data);
+    events.push(event);
+    if (event.type === 'session-created') ws.send(new Int16Array(800));
+    if (event.type === 'speech-started') ws.close();
+  };
+  await once(ws, 'close');
+  assert.deepEqual(events, [
+    { type: 'session-created' },
+    { type: 'transcript', event_type: 'output.transcript.start', transcript_id: 't', source: 'user' },
+    { type: 'transcript', event_type: 'output.transcript.delta', transcript_id: 't', text: 'check tests', transcription_type: 'final' },
+    { type: 'transcript', event_type: 'output.transcript.stop', transcript_id: 't' },
+    { type: 'response-created', responseId: 'one' },
+    { type: 'audio-delta', responseId: 'one', delta: 'AAAAAA==' },
+    { type: 'function-call-arguments-done', name: 'propose_task', arguments: '{"task":"check tests"}' },
+    { type: 'speech-started' },
+  ]);
+  assert.ok(pi.every(e => e.type === 'response'));
 });
 
 test('provider failures survive the proxy as safe JSON, not a generic HTTP 502', { timeout: 15000 }, async t => {
