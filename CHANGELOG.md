@@ -1,13 +1,17 @@
 ---
 name: hihi CLI changelog
 description: User-facing changes to hihi CLI.
-version: "1.0.9"
-updated: 2026.12.22
+version: "1.0.10"
+updated: 2026.12.23
 ---
 
 # hihi CLI changelog
 
 ## Unreleased
+
+### Added
+
+- Add Google voice to Remote Hub: push-to-talk, Live WebRTC calls, Assistant captions and optional spoken results. Review tasks before sending them to Pi. The Google key stays in the selected container.
 
 ### Changed
 

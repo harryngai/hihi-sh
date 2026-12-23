@@ -1,8 +1,8 @@
 <!--
 name: ui.html
 description: Mobile-first Pi Chat Web App for hihi --remote.
-version: 1.12.4
-updated: 2026.12.15
+version: 1.13.0
+updated: 2026.12.23
 -->
 <!doctype html>
 <html lang="en">
@@ -27,6 +27,7 @@ updated: 2026.12.15
     --text: #e6edf3;
     --muted: #9da5b0;
     --accent: #c084fc;
+    --on-accent: #0d1117;
     --user-bg: #1f324d;
     --code-bg: #090c10;
     --code-hdr: #11161d;
@@ -101,7 +102,7 @@ updated: 2026.12.15
   .btn:active { opacity: 0.75; }
   .btn.danger { color: #ff7b72; border-color: rgba(248,81,73,0.45); background: rgba(248,81,73,0.1); }
   .btn.warn { color: #e3b341; border-color: rgba(210,153,34,0.45); background: rgba(210,153,34,0.1); }
-  .btn.primary { background: var(--accent); color: #0d1117; border-color: transparent; font-weight: 600; }
+  .btn.primary { background: var(--accent); color: var(--on-accent); border-color: transparent; font-weight: 600; }
   .menu-pop {
     position: absolute; top: 100%; right: 0; margin-top: 6px; min-width: 220px;
     background: var(--surface); border: 1px solid var(--border); border-radius: 10px;
@@ -322,6 +323,75 @@ updated: 2026.12.15
     white-space: pre-wrap; word-break: break-word; background: var(--code-bg); margin: 0;
   }
   .file-img { max-width: 100%; height: auto; border-radius: 8px; display: block; margin: 10px auto; }
+  /* The dock stays in the conversation flow so Pi progress remains visible. */
+  .voice-panel {
+    margin: 0 12px 8px;
+    padding: 12px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    max-height: min(54dvh, max(110px, calc(100% - 208px)));
+    flex: none;
+    overflow: auto;
+    font-size: 14px;
+  }
+  .voice-panel [hidden], .voice-panel :empty:is(p, #voice-captions),
+  .voice-actions:not(:has(button:not([hidden]))) { display: none; }
+  .voice-line { display: flex; align-items: center; gap: 7px; }
+  .voice-line + .voice-line, #voice-review, .voice-actions, #voice-captions { margin-top: 10px; }
+  .voice-modes { display: flex; flex: 1; border-radius: 10px; padding: 3px; background: var(--bg); }
+  .voice-modes button {
+    background: none; border: 0; color: var(--muted); border-radius: 8px;
+    padding: 0 5px; height: 32px; font: 600 13px system-ui; flex: 1; cursor: pointer;
+  }
+  .voice-modes button[aria-pressed=true], #voice-btn[aria-expanded=true] {
+    background: var(--accent); color: var(--on-accent); border-color: transparent;
+  }
+  #voice-close { font-size: 21px; }
+  #voice-btn, #voice-start { touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+  #voice-panel button:focus-visible, #voice-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  #voice-clock { margin-left: auto; color: var(--muted); font: 12px var(--mono); }
+  #voice-hint, #voice-error { margin: 5px 0 0; }
+  #voice-captions { color: var(--text); overflow-wrap: anywhere; white-space: pre-wrap; max-height: 6em; overflow-y: auto; }
+  #voice-review .voice-line { justify-content: flex-end; margin-top: 10px; flex-wrap: wrap; }
+  #voice-draft {
+    display: block; width: 100%; margin: 6px 0; resize: vertical; min-height: 54px;
+    background: var(--bg); color: var(--text); border: 1px solid var(--border);
+    border-radius: 8px; padding: 8px; font: 16px/1.35 system-ui;
+  }
+  .voice-actions { flex-wrap: wrap; }
+  .voice-actions .btn { flex: 1 0 auto; min-height: 40px; }
+  .voice-level { display: flex; align-items: center; gap: 3px; height: 28px; }
+  .voice-level i { width: 4px; height: calc(4px + 14px * var(--level, 0)); background: var(--accent); border-radius: 4px; }
+  .voice-level i:first-child, .voice-level i:last-child { height: calc(4px + 7px * var(--level, 0)); }
+  .voice-level i:nth-child(3) { height: calc(4px + 23px * var(--level, 0)); }
+  #voice-options .voice-line { flex-wrap: wrap; }
+  #voice-options .voice-line .btn { flex: 1 0 auto; }
+  #voice-meter { min-width: 0; width: 100%; }
+  #voice-state { overflow-wrap: anywhere; }
+  #voice-options select { min-width: 0; width: 100%; }
+  #voice-options input { accent-color: var(--accent); }
+  @media (prefers-reduced-motion: reduce) {
+    .voice-level { --level: 0.25 !important; }
+  }
+  @media (max-width: 420px) {
+    .voice-panel { padding: 9px; }
+    .voice-modes button { padding: 0 2px; font-size: 12px; }
+    footer { gap: 4px; }
+    footer .btn.icon { width: 36px; }
+  }
+  @media (max-height: 460px) {
+    .voice-panel { max-height: 45dvh; }
+  }
+  #voice-options .modal-list { padding: 14px; gap: 14px; }
+  #voice-options .section-box, #voice-options .field-row { display: grid; min-width: 0; gap: 12px; }
+  #voice-options .field-row { grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); }
+  #voice-options label { display: grid; gap: 6px; font-size: 13px; min-width: 0; }
+  #voice-options .check-row { display: flex; align-items: center; }
+  #voice-options select { font-weight: 400; }
+  #voice-options .muted, .voice-panel .muted { color: var(--muted); font-size: 13px; margin: 0; }
+  #voice-error { color: var(--err); overflow-wrap: anywhere; }
+  #voice-btn:disabled, .voice-panel button:disabled, #voice-options button:disabled { opacity: .5; cursor: not-allowed; }
 </style>
 </head>
 <body>
@@ -374,12 +444,50 @@ updated: 2026.12.15
     </div>
   </header>
   <main id="chat"></main>
+  <section id="voice-panel" class="voice-panel" aria-label="Voice" hidden>
+    <div class="voice-line">
+      <div class="voice-modes" role="group" aria-label="Voice mode">
+        <button type="button" data-mode="talk" aria-pressed="true">Talk</button>
+        <button type="button" data-mode="live" aria-pressed="false">Live</button>
+        <button type="button" data-mode="assistant" aria-pressed="false">Assistant</button>
+      </div>
+      <button id="voice-settings" class="btn icon" type="button" title="Voice settings" aria-label="Voice settings">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M3 7h4m4 0h10M3 17h10m4 0h4"/><circle cx="9" cy="7" r="2"/><circle cx="15" cy="17" r="2"/></svg>
+      </button>
+      <button id="voice-close" class="btn icon" type="button" aria-label="End voice session">×</button>
+    </div>
+    <div class="voice-line">
+      <div class="voice-level" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></div>
+      <strong id="voice-state" role="status">Ready</strong><span id="voice-clock"></span>
+    </div>
+    <p id="voice-hint" class="muted"></p>
+    <div id="voice-captions" dir="auto"></div>
+    <div id="voice-review" hidden>
+      <label for="voice-draft">Review before sending to Pi</label>
+      <textarea id="voice-draft" rows="3" maxlength="4000" dir="auto"></textarea>
+      <p class="muted" id="voice-warning"></p>
+      <div class="voice-line">
+        <button type="button" class="btn" id="voice-discard">Discard</button>
+        <button type="button" class="btn primary" id="voice-approve">Approve &amp; send</button>
+      </div>
+    </div>
+    <div class="voice-line voice-actions">
+      <button type="button" class="btn primary" id="voice-start">Hold to talk</button>
+      <button type="button" class="btn" id="voice-mute" hidden>Mute mic</button>
+      <button type="button" class="btn" id="voice-quiet" hidden>Stop speech</button>
+      <button type="button" class="btn" id="voice-task" hidden>Review task</button>
+    </div>
+    <p class="error-text" role="alert" id="voice-error"></p>
+  </section>
   <footer>
     <input id="importInput" type="file" multiple style="display:none">
     <button id="importBtn" class="btn icon" title="Add files to .hihi/import" aria-label="Add files to .hihi/import">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>
     </button>
     <div id="input" contenteditable="plaintext-only" role="textbox" aria-multiline="true" enterkeyhint="send" data-placeholder="Message pi… (prefix ! to run bash)"></div>
+    <button id="voice-btn" class="btn icon" type="button" aria-label="Voice modes" title="Voice modes" aria-expanded="false" aria-controls="voice-panel" disabled>
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 10v2a7 7 0 0 0 14 0v-2M12 19v3M9 22h6"/></svg>
+    </button>
     <button id="steerBtn" class="btn warn icon" style="display:none" title="Steer (interrupt after current tool)">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
     </button>
@@ -391,6 +499,70 @@ updated: 2026.12.15
     </button>
   </footer>
 </div>
+<div class="modal-bg" id="voice-options" role="dialog" aria-modal="true" aria-label="Voice settings">
+  <div class="modal">
+    <div class="modal-hdr">
+      <span>Gemini voice</span>
+      <button id="voice-done" type="button" class="btn">Done</button>
+    </div>
+    <div class="modal-list">
+      <p class="muted">Audio goes to Google using this workspace’s Pi key. Live calls go directly to Google. Charges may apply. Remote does not save recordings.</p>
+      <div class="section-box">
+        <div class="field-row">
+          <label>Language
+            <select id="voice-lang">
+              <option value="hk">廣東話 + English</option>
+              <option value="en">English</option>
+              <option value="auto">Auto-detect</option>
+            </select>
+          </label>
+        </div>
+        <label>Assistant transcription
+          <select id="voice-recognition">
+            <option value="stream">Gemini Transcribe Live 1 · live captions</option>
+            <option value="batch">Detect pauses on this device</option>
+          </select>
+        </label>
+        <label>Live call model
+          <select id="voice-live-model">
+            <option value="gemini-live-1">Gemini Live 1</option>
+            <option value="gemini-live-duplex-1">Gemini Live Duplex 1 · best in English</option>
+          </select>
+        </label>
+        <p class="muted" id="voice-availability"></p>
+      </div>
+      <div class="section-box">
+        <div class="field-row">
+          <label>Pi readout
+            <select id="voice-quality">
+              <option value="lite">Gemini 3.8 Flash-Lite TTS</option>
+              <option value="flash">Gemini 3.8 Flash TTS</option>
+              <option value="device">Browser voice</option>
+            </select>
+          </label>
+          <label>Gemini voice
+            <select id="voice-name">
+              <option>Kore</option><option>Puck</option><option>Aoede</option><option>Charon</option><option>Zephyr</option>
+            </select>
+          </label>
+        </div>
+        <label>Readout speed <output id="voice-speed-value" for="voice-speed">1.0×</output>
+          <input id="voice-speed" type="range" min="0.75" max="1.5" step="0.05" value="1" />
+        </label>
+        <label class="check-row"><input type="checkbox" id="voice-speak" /> Read short Pi results aloud (may send text to Google)</label>
+        <label class="check-row"><input type="checkbox" id="voice-continue" checked /> Reopen the mic after each Assistant reply</label>
+        <div class="voice-line">
+          <button type="button" class="btn" id="voice-test-mic">Test mic</button>
+          <button type="button" class="btn" id="voice-test-sound">Test voice</button>
+          <meter min="0" max="1" value="0" aria-label="Microphone level" id="voice-meter"></meter>
+        </div>
+        <p class="muted" id="voice-test-note" role="status">Mic test stays local. Test voice uses the selected readout.</p>
+      </div>
+      <p class="muted">Only approved tasks enter Pi history. Readouts filter likely secrets, but keep them off for confidential work. Closing voice or leaving the tab stops the mic, not Pi.</p>
+    </div>
+  </div>
+</div>
+
 <div id="historyModal" class="modal-bg">
   <div class="modal">
     <div class="modal-hdr">
@@ -534,6 +706,7 @@ updated: 2026.12.15
   let renderRaf = 0;
   let toolCards = new Map();
   let isBusy = false;
+  let voice = null;
   let availableModels = [];
   let currentModel = null;
   let currentThinkingLevel = '';
@@ -828,9 +1001,12 @@ updated: 2026.12.15
     if (!ev || !ev.type) return;
 
     if (ev.type === 'hub_ready') {
+      ws.voiceChannel = ev.voiceChannel;
+      voice?.connect(ev.voiceChannel);
       dot.className = 'dot ok';
       return;
     }
+    voice?.rpc(ev);
     if (ev.type === 'hub_stderr') {
       addMessage('system', esc(ev.message));
       return;
@@ -1044,6 +1220,7 @@ updated: 2026.12.15
   }
 
   function connectWs(container) {
+    voice?.connect(null);
     if (reconnectTimer) { clearTimeout(reconnectTimer); reconnectTimer = null; }
     if (pingTimer) { clearInterval(pingTimer); pingTimer = null; }
     if (ws) {
@@ -1077,6 +1254,7 @@ updated: 2026.12.15
     };
     socket.onclose = () => {
       if (ws !== socket) return;
+      voice?.connect(null);
       ws = null;
       dot.className = 'dot err';
       clearInterval(pingTimer);
@@ -1154,6 +1332,7 @@ updated: 2026.12.15
   function sendPrompt(forceMode = 'auto') {
     const val = (input.innerText || '').trim();
     if (!val || !ws || ws.readyState !== 1) return;
+    voice?.close();
     input.textContent = '';
     const empty = chat.querySelector('.empty');
     if (empty) empty.remove();
@@ -1191,6 +1370,7 @@ updated: 2026.12.15
   sessionSelect.addEventListener('change', () => selectContainer(sessionSelect.value));
 
   async function openHistory() {
+    voice?.close();
     if (!currentContainer) return;
     historyList.innerHTML = '<div style="padding:12px;color:var(--muted)">Loading sessions…</div>';
     historyModal.classList.add('open');
@@ -1248,6 +1428,7 @@ updated: 2026.12.15
   }
 
   modelBtn.addEventListener('click', () => {
+    voice?.close();
     modelModal.classList.add('open');
     renderModelModal();
     setTimeout(() => modelSearch.focus(), 50);
@@ -1260,6 +1441,7 @@ updated: 2026.12.15
   closeHistoryBtn.addEventListener('click', () => historyModal.classList.remove('open'));
   historyModal.addEventListener('click', (e) => { if (e.target === historyModal) historyModal.classList.remove('open'); });
   newBtn.addEventListener('click', () => {
+    voice?.close();
     if (ws && ws.readyState === 1) ws.send(JSON.stringify({ id: `new-${Date.now()}`, type: 'new_session' }));
   });
   function applyAppearance() {
@@ -1293,6 +1475,7 @@ updated: 2026.12.15
   }
 
   async function openFiles(relPath = curFilesPath) {
+    voice?.close();
     if (!currentContainer) return;
     curFilesPath = relPath;
     previewFilePath = '';
@@ -1510,6 +1693,7 @@ updated: 2026.12.15
   refreshBtn.addEventListener('click', () => { menuPop.classList.remove('open'); location.reload(); });
   steerBtn.addEventListener('click', () => sendPrompt('steer'));
   abortBtn.addEventListener('click', () => {
+    voice?.close();
     if (ws && ws.readyState === 1) ws.send(JSON.stringify({ id: `abort-${Date.now()}`, type: 'abort' }));
   });
   sendBtn.addEventListener('click', () => sendPrompt('auto'));
@@ -1722,6 +1906,25 @@ updated: 2026.12.15
     input.addEventListener('blur', () => setTimeout(syncViewport, 50));
     syncViewport();
   }
+
+  // Voice is optional. An unavailable audio module must not break text chat.
+  import('/voice.js').then(({ setupVoice }) => {
+    voice = setupVoice({
+      submit(message, channel) {
+        if (!channel || channel !== ws?.voiceChannel || ws.readyState !== WebSocket.OPEN || isBusy) return null;
+        const id = 'voice-' + crypto.randomUUID();
+        // Do not hand dictated input to the composer's shell or slash shortcuts.
+        ws.send(JSON.stringify({ id, type: 'prompt', message }));
+        chat.querySelector('.empty')?.remove();
+        addMessage('user', renderMd(message));
+        return id;
+      },
+      workspace: () => sessionSelect.selectedOptions[0]?.textContent || currentContainer,
+      busy: () => isBusy,
+      extractText,
+    });
+    voice.connect(ws?.voiceChannel);
+  }).catch(() => { document.getElementById('voice-btn').title = 'Voice unavailable'; });
 
   applyAppearance();
   initPasskeyUi();

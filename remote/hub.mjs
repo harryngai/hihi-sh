@@ -1,8 +1,8 @@
 // ---
 // name: hub.mjs
 // description: Zero-dependency HTTP/WebSocket Remote Hub for hihi --remote containers.
-// version: 1.14.2
-// updated: 2026.12.20
+// version: 1.15.0
+// updated: 2026.12.23
 // ---
 
 import http from 'node:http';
@@ -15,6 +15,7 @@ import zlib from 'node:zlib';
 import { spawn, execFile } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { buildMatrix } from './qr.mjs';
+import { bindVoice, voiceRequest, voiceTarget, listen } from './voice-relay.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.HIHI_REMOTE_PORT || 8765);
@@ -228,7 +229,7 @@ function verifyTokenCookie(cookieHeader) {
   if (!crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(expected))) return false;
   try {
     const obj = JSON.parse(Buffer.from(b64, 'base64url').toString('utf8'));
-    return obj.epoch === state.epoch && typeof obj.exp === 'number' && Date.now() < obj.exp;
+    return obj.epoch === state.epoch && typeof obj.exp === 'number' && Date.now() < obj.exp ? obj : false;
   } catch {
     return false;
   }
@@ -252,6 +253,13 @@ function isDirectLocalhost(req) {
   return isLocalhost(req) && /^(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$/i.test(host) &&
     (!req.headers.origin || req.headers.origin === 'http://' + host) &&
     !req.headers['cf-connecting-ip'] && !req.headers['cf-ray'] && !req.headers['x-forwarded-for'];
+}
+
+function voiceOrigin(req) {
+  const origin = req.headers.origin;
+  if (!origin) return false;
+  if (isDirectLocalhost(req)) return true;
+  return AUTH_MODE !== 'none' && origin.startsWith('https://') && origin === (CF_URL || 'https://' + req.headers.host);
 }
 
 function totpRateKey(req, token) {
@@ -466,7 +474,7 @@ function wsPong(socket, data) {
 const MAX_WS_PAYLOAD = 2 * 1024 * 1024;
 const MAX_RPC_BYTES = 16 * 1024 * 1024;
 
-function attachWsDecoder(socket, onMessage, onClose) {
+function attachWsDecoder(socket, onMessage, onClose, audio = false) {
   let buf = Buffer.alloc(0);
   socket.on('data', (chunk) => {
     if (buf.length + chunk.length > MAX_WS_PAYLOAD + 14) {
@@ -496,7 +504,7 @@ function attachWsDecoder(socket, onMessage, onClose) {
         len = Number(bigLen);
         off = 10;
       }
-      if (len > MAX_WS_PAYLOAD) {
+      if (len > MAX_WS_PAYLOAD || (audio && len > 1600)) {
         socket.destroy();
         return;
       }
@@ -518,7 +526,10 @@ function attachWsDecoder(socket, onMessage, onClose) {
         wsPong(socket, payload);
         continue;
       }
-      if (opcode === 0x1 || opcode === 0x0) {
+      if (audio) {
+        if (opcode !== 0x2 || len !== 1600) return socket.destroy();
+        onMessage(payload);
+      } else if (opcode === 0x1 || opcode === 0x0) {
         onMessage(payload.toString('utf8'));
       }
     }
@@ -621,9 +632,10 @@ class PiSession {
     this.proc.stdin.write(rawJsonLine.replace(/\r?\n/g, '') + '\n');
   }
 
-  addClient(sock) {
+  addClient(sock, device) {
     this.clients.add(sock);
-    wsSend(sock, JSON.stringify({ type: 'hub_ready', container: this.containerName }));
+    const voiceChannel = bindVoice(sock, this.id, device);
+    wsSend(sock, JSON.stringify({ type: 'hub_ready', container: this.containerName, voiceChannel }));
     // Fetch fresh state, models, and messages from Pi
     this.sendCommand(JSON.stringify({ id: `hub-state-${Date.now()}`, type: 'get_state' }));
     this.sendCommand(JSON.stringify({ id: `hub-models-${Date.now()}`, type: 'get_available_models' }));
@@ -1003,6 +1015,19 @@ async function handleRequest(req, res) {
     saveState(state);
   }
 
+  if (['/voice.js', '/voice-audio.js', '/pcm-worklet.js'].includes(url.pathname) && req.method === 'GET') {
+    if (!authed) return jsonRes(res, 401, { error: 'unauthorized' });
+    const source = await fs.promises.readFile(path.join(__dirname, url.pathname.slice(1)));
+    res.writeHead(200, { 'Content-Type': 'text/javascript; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' });
+    return res.end(source);
+  }
+
+  if (url.pathname.startsWith('/api/voice/')) {
+    if (!authed) return jsonRes(res, 401, { error: 'unauthorized' });
+    if (!voiceOrigin(req)) return jsonRes(res, 403, { error: 'Voice requires a secure paired origin.' });
+    return voiceRequest(req, res, url, authed.did, jsonRes);
+  }
+
   if (url.pathname === '/api/sessions') {
     if (!authed) return jsonRes(res, 401, { error: 'unauthorized' });
     const list = await listRemoteContainers();
@@ -1366,7 +1391,8 @@ document.getElementById('pkBtn').onclick = async () => {
     }
     try {
       const html = getUiHtml();
-      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store',
+        'Permissions-Policy': 'microphone=(self), camera=()', 'X-Frame-Options': 'DENY' });
       res.end(html);
     } catch {
       res.writeHead(500, { 'Content-Type': 'text/plain' });
@@ -1385,7 +1411,9 @@ server.on('upgrade', (req, socket, head) => {
 });
 async function upgrade(req, socket, head) {
   const url = new URL(req.url || '/', 'http://localhost');
-  if (url.pathname !== '/ws' || !verifyTokenCookie(req.headers.cookie)) {
+  const auth = verifyTokenCookie(req.headers.cookie);
+  const captions = url.pathname === '/api/voice/listen';
+  if ((!captions && url.pathname !== '/ws') || !auth) {
     socket.write('HTTP/1.1 401 Unauthorized\r\n\r\n');
     socket.destroy();
     return;
@@ -1410,8 +1438,14 @@ async function upgrade(req, socket, head) {
   }
 
   const container = url.searchParams.get('container') || '';
-  const match = await findContainer(container);
-  if (!match || socket.destroyed || !verifyTokenCookie(req.headers.cookie)) {
+  const device = voiceOrigin(req) ? auth.did : null;
+  const target = captions ? voiceTarget(url, device) : null;
+  if (target?.status) {
+    socket.end('HTTP/1.1 ' + target.status + ' Voice unavailable\r\nConnection: close\r\n\r\n');
+    return;
+  }
+  const match = captions ? null : await findContainer(container);
+  if ((!captions && !match) || socket.destroyed || !verifyTokenCookie(req.headers.cookie)) {
     socket.write('HTTP/1.1 404 Not Found\r\n\r\n');
     socket.destroy();
     return;
@@ -1434,6 +1468,12 @@ async function upgrade(req, socket, head) {
       `Sec-WebSocket-Accept: ${accept}\r\n\r\n`
   );
 
+  if (captions) {
+    listen(target, socket, attachWsDecoder, wsSend);
+    if (head.length) socket.unshift(head);
+    return;
+  }
+
   let session = sessions.get(container);
   if (session && session.id !== match.id) {
     for (const old of session.clients) old.destroy();
@@ -1446,7 +1486,7 @@ async function upgrade(req, socket, head) {
   }
   const devLabel = clientInfo(req);
   logEvent(`client connected (${devLabel})`, container);
-  session.addClient(socket);
+  session.addClient(socket, device);
 
   attachWsDecoder(
     socket,

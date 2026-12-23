@@ -2,8 +2,8 @@
 # ---
 # name: smoke.sh
 # description: Syntax and sandboxed smoke tests for hihi and schedule.sh.
-# version: 1.16.4
-# updated: 2026.12.22
+# version: 1.16.5
+# updated: 2026.12.23
 # ---
 set -euo pipefail
 
@@ -25,6 +25,9 @@ for f in "$ROOT_DIR/remote/"*.mjs; do
 done
 awk '/^#!\/bin\/sh/{p=1} /^HIHI_EOF$/{p=0} p' "$ROOT_DIR/container/vpn.Dockerfile" | sh -n
 ok "syntax checks (bash, sh, node, gateway)"
+
+node --test "$ROOT_DIR/tests/remote-voice.test.mjs" || fail "offline Remote voice"
+ok "paired Remote voice (mock Docker, Pi and Gemini)"
 
 # 2. CLI help check
 env -u HIHI_CONTAINER "$ROOT_DIR/hihi" help >/dev/null || fail "hihi help"

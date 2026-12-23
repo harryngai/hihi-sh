@@ -1,0 +1,127 @@
+// ---
+// name: remote-voice.test.mjs
+// description: Local paired Remote Hub integration tests with synthetic audio and no real credentials.
+// version: 1.0.1
+// updated: 2026.12.23
+// ---
+import assert from 'node:assert/strict';
+import { once } from 'node:events';
+import { test } from 'node:test';
+import { startHub } from './fixtures/remote-hub.mjs';
+import { spokenSummary, taskText } from '../remote/voice.js';
+
+async function session(t) {
+  const { origin, pair, stop } = await startHub();
+  t.after(stop);
+  const cookie = await pair();
+  const headers = { cookie, origin };
+  const get = (path, headers) => fetch(origin + path, { headers });
+  const open = (path, extra) => new WebSocket(origin.replace('http:', 'ws:') + path, { headers: { ...headers, ...extra } });
+  async function select(name) {
+    const socket = open('/ws?container=' + name);
+    const [event] = await once(socket, 'message');
+    const { type, voiceChannel } = JSON.parse(event.data);
+    assert.equal(type, 'hub_ready');
+    assert.ok(voiceChannel);
+    return { socket, channel: voiceChannel };
+  }
+  const { socket, channel } = await select('hihi-cli-00001');
+  const post = (action, data = {}, extra = {}, id = channel) => {
+    const binary = Buffer.isBuffer(data);
+    return fetch(`${origin}/api/voice/${action}?channel=${id}`, {
+      method: 'POST', headers: { ...headers, 'content-type': binary ? 'application/octet-stream' : 'application/json', ...extra },
+      body: binary ? data : JSON.stringify(data),
+    });
+  };
+  return { get, headers, post, open, socket, channel, pair, select };
+}
+
+test('voice requires a paired device, exact origin and its own active Pi connection', { timeout: 15000 }, async t => {
+  const { get, headers, post, socket, channel, pair, select } = await session(t);
+  for (const path of ['/voice.js', '/voice-audio.js', '/pcm-worklet.js']) {
+    assert.equal((await get(path)).status, 401);
+    const script = await get(path, headers);
+    assert.equal(script.status, 200);
+    assert.match(script.headers.get('content-type'), /javascript/);
+  }
+  assert.equal((await get('/gemini.mjs', headers)).status, 404);
+  assert.equal((await post('status', {}, { cookie: '' })).status, 401);
+  assert.equal((await post('status', {}, { origin: 'https://other.test' })).status, 403);
+  assert.equal((await post('status', {}, { cookie: await pair() })).status, 403);
+  assert.equal((await post('status', {}, {}, 'hihi-cli-00001')).status, 403);
+  assert.deepEqual(await (await post('status')).json(), { google: true });
+  const other = await select('hihi-cli-00002');
+  assert.notEqual(other.channel, channel);
+  assert.deepEqual(await (await post('status', {}, {}, other.channel)).json(), { google: false });
+  assert.equal((await post('transcribe', Buffer.alloc(3200), {}, other.channel)).status, 503);
+  socket.close();
+  await once(socket, 'close');
+  assert.equal((await post('status')).status, 403);
+});
+
+test('Google batch audio, readout and WebRTC use fixed models, scoped auth and a draft-only tool', { timeout: 15000 }, async t => {
+  const { post } = await session(t);
+  assert.equal((await post('live', [])).status, 400);
+  assert.equal((await post('transcribe')).status, 415);
+  assert.equal((await post('transcribe', Buffer.alloc(3201))).status, 400);
+  assert.equal((await post('transcribe', Buffer.alloc(60 * 32000 + 2))).status, 413);
+  assert.deepEqual(await (await post('transcribe', Buffer.alloc(160000))).json(), { text: '幫我 check tests' });
+  const speech = { voice: 'Kore', text: 'Test', quality: 'lite' };
+  const spoken = await post('speak', speech);
+  assert.equal(spoken.headers.get('content-type'), 'audio/wav');
+  assert.equal(spoken.headers.get('cache-control'), 'no-store');
+  assert.equal((await spoken.arrayBuffer()).byteLength, 24044);
+  assert.equal((await post('speak', { ...speech, text: 'a'.repeat(601) })).status, 400);
+  const quota = await post('speak', { ...speech, text: 'limit' });
+  assert.equal(quota.status, 429);
+  assert.doesNotMatch(await quota.text(), /offline-fixture/);
+  const params = { voice: 'Kore', model: 'gemini-live-1', tools: [{ name: 'bash' }], offer: 'v=0\r\nm=audio 9 RTP/AVP 0\r\n' };
+  assert.equal((await post('live', { ...params, model: 'other' })).status, 400);
+  assert.equal((await post('live', { ...params, offer: params.offer + 'm=video 9\r\n' })).status, 400);
+  assert.deepEqual(await (await post('live', params)).json(), { answer: 'v=0\r\n' });
+});
+
+test('private caption socket enforces PCM frames and never forwards audio or captions to Pi', { timeout: 15000 }, async t => {
+  const { socket, open, channel } = await session(t);
+  const path = '/api/voice/listen?channel=' + channel;
+  const pi = [];
+  socket.onmessage = e => pi.push(JSON.parse(e.data));
+  const rejected = open(path, { origin: 'https://other.test' });
+  await once(rejected, 'error');
+  const invalid = open(path);
+  await once(invalid, 'message');
+  invalid.send('{"type":"prompt"}');
+  await once(invalid, 'close');
+  const ws = open(path);
+  const captions = [];
+  ws.onmessage = e => {
+    const message = JSON.parse(e.data);
+    captions.push(message);
+    if (message.ready) for (let n = 0; n < 4; n++) ws.send(new Uint8Array(1600));
+  };
+  await once(ws, 'close');
+  assert.deepEqual(captions, [{ ready: true }, { text: 'check', final: false }, { text: 'check tests', final: true }]);
+  assert.ok(pi.every(e => e.type === 'response' && ['get_state', 'get_messages', 'get_available_models'].includes(e.command)));
+  const pending = open(path);
+  await once(pending, 'message');
+  socket.close();
+  await once(pending, 'close');
+});
+
+test('the Hub bounds burst requests and revocation invalidates existing channels', { timeout: 10000 }, async t => {
+  const { post, headers, socket } = await session(t);
+  for (let i = 0; i < 30; i++) assert.equal((await post('transcribe')).status, 415);
+  assert.equal((await post('status')).status, 429);
+  const closed = once(socket, 'close');
+  const revoked = await fetch(headers.origin + '/_local/clear-devices', { method: 'POST' });
+  assert.equal(revoked.status, 200);
+  await closed;
+  assert.equal((await post('status')).status, 401);
+});
+
+test('voice review rejects shortcuts and bounds sensitive readouts', () => {
+  for (const request of ['!ls', ' /new', '/bash pwd', 'a\u202eb', 'a'.repeat(4001)]) assert.equal(taskText(request), null);
+  assert.equal(taskText(' 幫我 check tests '), '幫我 check tests');
+  assert.equal(spokenSummary('Done.\n```sh\npwd\n```', 'en'), 'Done.');
+  assert.equal(spokenSummary('password: private', 'hk'), spokenSummary('', 'hk'));
+});

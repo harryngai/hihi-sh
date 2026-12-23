@@ -1,0 +1,171 @@
+// ---
+// name: voice-relay.mjs
+// description: Short-lived, device-bound pipes to the Google adapter in a verified Pi container.
+// version: 1.0.2
+// updated: 2026.12.23
+// ---
+import { spawn } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+
+const adapter = readFileSync(new URL('./gemini.mjs', import.meta.url), 'utf8');
+const channels = new Map();
+const starts = [];
+let running = 0;
+
+// Bind to the immutable Docker ID already checked for this Pi socket. Never
+// resolve a second, browser-supplied container name or use the Hub's credentials.
+export function bindVoice(socket, id, device) {
+  if (!device || !/^[0-9a-f]{64}$/.test(id)) return null;
+  const channel = randomUUID();
+  const lifetime = new AbortController();
+  channels.set(channel, { id, device, socket, signal: lifetime.signal });
+  socket.once('close', () => {
+    channels.delete(channel);
+    lifetime.abort();
+  });
+  return channel;
+}
+
+export function voiceTarget(url, device) {
+  const target = channels.get(url.searchParams.get('channel'));
+  if (!device || !target || target.device !== device || target.socket.destroyed) return { status: 403 };
+  const lang = url.searchParams.get('lang') || 'hk';
+  if (!['hk', 'auto', 'en'].includes(lang) || (url.searchParams.get('provider') ?? 'google') !== 'google') return { status: 400 };
+  const now = Date.now();
+  while (starts.length && starts[0] <= now - 60000) starts.shift();
+  if (starts.length >= 30 || running >= 4) return { status: 429 };
+  starts.push(now);
+  return { ...target, lang };
+}
+
+function launch(target, action, connection) {
+  // Only the installed adapter source and allowlisted options are arguments.
+  // The image needs no new files or packages. Audio always travels on stdin.
+  const child = spawn('docker', ['exec', '-i', target.id, 'node', '--input-type=module', '--eval', adapter, action, target.lang], {
+    stdio: ['pipe', 'pipe', 'ignore'], timeout: action === 'listen' ? 76000 : 42000,
+  });
+  running++;
+  const stop = () => {
+    child.stdin.destroy();
+    if (!child.killed && child.exitCode === null) child.kill();
+  };
+  target.signal.addEventListener('abort', stop, { once: true });
+  connection.once('close', stop);
+  child.on('error', () => child.stdin.destroy());
+  child.stdin.on('error', stop);
+  child.stdout.on('error', stop);
+  child.once('close', () => {
+    running--;
+    target.signal.removeEventListener('abort', stop);
+    connection.off('close', stop);
+  });
+  return child;
+}
+
+const failures = new Map([
+  [20, [400, 'Invalid audio or voice options.']],
+  [22, [422, 'No usable transcript. Try a shorter recording.']],
+  [23, [503, 'Set up the Google API key in Pi for this workspace.']],
+  [29, [429, 'Google voice quota reached.']],
+]);
+
+export async function voiceRequest(req, res, url, device, json) {
+  const error = (status, message) => json(res, status, { error: message });
+  const action = url.pathname.slice('/api/voice/'.length);
+  if (req.method !== 'POST' || !['status', 'transcribe', 'speak', 'live'].includes(action)) return error(404, 'Not found.');
+  const target = voiceTarget(url, device);
+  if (target.status) return error(target.status, target.status === 429 ? 'Voice busy. Try again later.' : 'Reconnect to your workspace.');
+  const pcm = action === 'transcribe';
+  const mime = req.headers['content-type']?.split(';')[0];
+  if (mime !== (pcm ? 'application/octet-stream' : 'application/json')) return error(415, 'Invalid voice content type.');
+  const limit = pcm ? 60 * 32000 : 65536;
+  const chunks = [];
+  let size = 0;
+  for await (const chunk of req.iterator({ destroyOnReturn: false })) {
+    size += chunk.length;
+    if (size > limit) {
+      req.resume();
+      return error(413, 'Recording or voice request too large.');
+    }
+    chunks.push(chunk);
+  }
+  if (pcm && (size < 3200 || size % 2)) return error(400, 'Expected 16 kHz mono PCM.');
+  const input = Buffer.concat(chunks, size);
+  if (!pcm) {
+    try {
+      const options = JSON.parse(input.toString());
+      if (!options || typeof options !== 'object' || Array.isArray(options)) return error(400, 'Expected a JSON object.');
+    } catch { return error(400, 'Invalid voice request.'); }
+  }
+  if (res.destroyed) return;
+  if (target.signal.aborted || target.socket.destroyed) return error(403, 'Workspace disconnected.');
+  if (running >= 4) return error(429, 'Voice busy. Try again later.');
+  const child = launch(target, action, res);
+  const outputLimit = action === 'speak' ? 8 * 1024 * 1024 : 65536;
+  const output = [];
+  let total = 0;
+  child.stdout.on('data', data => {
+    total += data.length;
+    if (total > outputLimit) return child.kill();
+    output.push(data);
+  });
+  child.once('close', code => {
+    if (res.destroyed) return;
+    if (failures.has(code)) return error(...failures.get(code));
+    if (code === 0 && !target.signal.aborted && total <= outputLimit) {
+      const data = Buffer.concat(output);
+      if (action === 'speak') {
+        if (data.length >= 44 && data.toString('ascii', 0, 4) === 'RIFF' && data.toString('ascii', 8, 12) === 'WAVE') {
+          res.writeHead(200, { 'Content-Type': 'audio/wav', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' });
+          return res.end(data);
+        }
+      } else {
+        try {
+          const result = JSON.parse(data.toString());
+          if (action === 'status') return json(res, 200, { google: result.google === true });
+          if (action === 'transcribe' && typeof result.text === 'string' && result.text.length <= 4000) return json(res, 200, { text: result.text });
+          if (action === 'live' && result.answer?.startsWith('v=0')) return json(res, 200, { answer: result.answer });
+        } catch { /* Never forward raw process output. */ }
+      }
+    }
+    error(502, 'Gemini unavailable. Check the workspace key, model access and network.');
+  });
+  child.stdin.end(input);
+}
+
+// One private caption socket per utterance. No voice traffic is broadcast on Pi RPC.
+export function listen(target, socket, decode, send) {
+  const child = launch(target, 'listen', socket);
+  let readyAt = 0, received = 0, pending = '';
+  child.stdout.setEncoding('utf8');
+  child.stdout.on('data', chunk => {
+    if (socket.writableEnded || target.signal.aborted) return;
+    pending += chunk;
+    if (pending.length > 65536) return socket.destroy();
+    let newline;
+    while ((newline = pending.indexOf('\n')) >= 0) {
+      try {
+        const msg = JSON.parse(pending.slice(0, newline));
+        pending = pending.slice(newline + 1);
+        if (msg.ready === true && !readyAt) {
+          readyAt = Date.now();
+          send(socket, '{"ready":true}');
+        } else if (readyAt && typeof msg.text === 'string' && msg.text.length <= 4000) {
+          send(socket, JSON.stringify({ text: msg.text, final: msg.final === true }));
+          if (msg.final === true) return socket.end(Buffer.from([0x88, 2, 3, 232])); // Close 1000
+        } else return socket.destroy();
+      } catch { return socket.destroy(); }
+    }
+  });
+  child.once('close', () => {
+    if (!socket.writableEnded) socket.end(Buffer.from([0x88, 2, 3, 243])); // Close 1011
+  });
+  decode(socket, data => {
+    if (socket.writableEnded) return;
+    received += data.length;
+    if (!readyAt || data.length !== 1600 || received > Math.min(60 * 32000, (Date.now() - readyAt + 1500) * 32) ||
+        child.stdin.writableLength > 64000 || !child.stdin.writable) return socket.destroy();
+    child.stdin.write(data.toString('base64') + '\n');
+  }, () => child.stdin.end(), true);
+}
