@@ -1,7 +1,7 @@
 ---
 name: README.md
 description: AI, within your boundaries. Run agents in isolated workspaces on your own machine.
-version: 1.18.0+docs.7
+version: 1.19.0+docs.1
 updated: 2026.12.23
 ---
 
@@ -13,7 +13,7 @@ I built hihi so I could ask an agent to clean up one project without giving it m
 
 Run `hihi pi` in a project folder. Pi starts in a fresh Docker container on your machine, with that folder mounted at `/home/hihi`. When you exit, hihi removes the container. Your edits, settings and saved Pi sessions persist between runs.
 
-[Quick start](#quick-start) · [hihi.sh](https://hihi.sh/) · [v1.18.0](VERSION) · [MIT License](LICENSE)
+[Quick start](#quick-start) · [hihi.sh](https://hihi.sh/) · [Current version](VERSION) · [MIT License](LICENSE)
 
 > [!IMPORTANT]
 > **The mounted folder is writable.** Agents, packages and extensions can change or delete files there and use credentials available inside the container. Only run trusted projects. Choose the smallest folder the task needs and keep backups. Exiting does not undo changes.
@@ -214,6 +214,8 @@ Pi already supplies the reasoning model list. A new text model, OAuth login or a
 **Approve & send** sends a plain prompt to the selected Pi session. Check the task and workspace carefully: Pi can run tools and change files. Stopping audio, switching workspaces or leaving the tab stops voice, not Pi. Use Abort to cancel Pi.
 
 Hong Kong Cantonese with English terms is the default. Voice settings stay in the browser and do not change the Pi reasoning model. **Test mic** stays local. Recording, calls and speech tests can incur provider charges. Local pause detection still sends the utterance to the selected service. Optional spoken results are off by default. Cloud readouts send a filtered excerpt of Pi's answer to the selected provider, and browser voices may use a network service. Filtering cannot guarantee removal of secrets.
+
+If a voice request fails, use **Refresh providers** to check the paired Hub and selected workspace without uploading audio or running inference. This checks configuration, not provider access or quota. If the Hub returns no details (HTTP 502), compare with paired localhost on the host to isolate a possible tunnel issue. When reporting a failure, include the operation, provider and error message, not URLs, keys or recordings. Remote never retries audio automatically.
 
 Remote does not save recordings. Approved prompts and replies enter normal Pi history. Audio and captions stay off the shared Pi RPC stream. The Hub limits requests to 30 starts per minute, four concurrent adapters and one minute per recorded utterance. These are not spending caps. Run `node --test tests/remote-voice.test.mjs` for local tests with simulated Docker, Pi, Google, Vercel and OpenRouter services.
 

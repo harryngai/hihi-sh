@@ -1,15 +1,17 @@
 // ---
 // name: voice-relay.mjs
 // description: Short-lived, device-bound pipes to the selected voice adapter in a verified Pi container.
-// version: 1.2.0
+// version: 1.2.1
 // updated: 2026.12.23
 // ---
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
-import { voiceProviders } from './gemini.mjs';
+import { providerExit, voiceProviders } from './gemini.mjs';
 
-const adapter = readFileSync(new URL('./gemini.mjs', import.meta.url), 'utf8');
+// The workspace Node may predate import.meta.main. Always invoke the adapter
+// explicitly in --eval, never when this Hub imports its trusted descriptors.
+const adapter = readFileSync(new URL('./gemini.mjs', import.meta.url), 'utf8') + '\nawait runVoice();';
 const channels = new Map();
 const starts = [];
 let running = 0;
@@ -69,11 +71,24 @@ function launch(target, action, connection) {
   return child;
 }
 
+// A failed dependency is not a broken tunnel. Proxies can replace 502/504
+// responses with their own error pages, losing the actionable JSON message.
+const invalidReply = [424, 'Unexpected voice response. Check the selected model and audio format.'];
 const failures = new Map([
   [20, [400, 'Invalid audio or voice options.']],
+  [21, invalidReply],
   [22, [422, 'No usable transcript. Try a shorter recording.']],
   [23, [503, 'Set up the selected API key in Pi for this workspace.']],
-  [29, [429, 'Voice provider quota reached.']],
+  [providerExit.quota, [429, 'Provider rate limit or quota reached.']],
+  [providerExit.rejected, [424, 'The provider rejected the request. Check the model and voice settings.']],
+  [providerExit.key, [424, 'The provider rejected the workspace API key. Check Pi credentials.']],
+  [providerExit.access, [424, 'Provider access denied (403). Check project and model permissions.']],
+  [providerExit.billing, [424, 'The provider requires payment. Check credits and billing.']],
+  [providerExit.model, [424, 'Provider model or endpoint not found (404). Check model availability.']],
+  [providerExit.region, [424, 'The provider does not support the workspace network location.']],
+  [providerExit.unavailable, [424, 'The voice service is temporarily unavailable. Try again later.']],
+  [providerExit.network, [424, 'Cannot reach the provider. Check the workspace network and DNS.']],
+  [providerExit.timeout, [424, 'The voice request timed out. Check the workspace connection.']],
 ]);
 
 export async function voiceRequest(req, res, url, device, json) {
@@ -118,8 +133,9 @@ export async function voiceRequest(req, res, url, device, json) {
   });
   child.once('close', code => {
     if (res.destroyed) return;
+    if (target.signal.aborted) return error(403, 'Workspace disconnected.');
     if (failures.has(code)) return error(...failures.get(code));
-    if (code === 0 && !target.signal.aborted && total <= outputLimit) {
+    if (code === 0 && total <= outputLimit) {
       const data = Buffer.concat(output);
       if (action === 'speak') {
         if (data.length >= 44 && data.toString('ascii', 0, 4) === 'RIFF' && data.toString('ascii', 8, 12) === 'WAVE') {
@@ -149,7 +165,10 @@ export async function voiceRequest(req, res, url, device, json) {
         } catch { /* Never forward raw process output. */ }
       }
     }
-    error(502, 'Voice provider unavailable. Check the workspace key, model access and network.');
+    if (action === 'status' || (code !== 0 && total <= outputLimit)) {
+      return error(503, 'Workspace voice adapter failed. Check the running container, Node.js and Pi.');
+    }
+    error(...invalidReply);
   });
   child.stdin.end(input);
 }

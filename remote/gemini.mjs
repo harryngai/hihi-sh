@@ -1,7 +1,7 @@
 // ---
 // name: gemini.mjs
 // description: Trusted voice capabilities and container-local Pi credential resolution for Gemini services.
-// version: 1.2.1
+// version: 1.2.2
 // updated: 2026.12.23
 // ---
 import { spawnSync } from 'node:child_process';
@@ -14,6 +14,13 @@ export const voiceProviders = [
   { id: 'vercel', auth: 'vercel-ai-gateway', name: 'Vercel AI Gateway', stream: true, live: 'gateway' },
   { id: 'openrouter', auth: 'openrouter', name: 'OpenRouter', stream: false, live: null },
 ];
+
+// Only these fixed exit codes cross the container boundary on upstream errors.
+// Never relay exception messages, URLs, headers or provider error bodies.
+export const providerExit = {
+  quota: 29, rejected: 30, key: 31, access: 32, billing: 33, model: 34,
+  region: 35, unavailable: 36, network: 37, timeout: 38,
+};
 
 // The Hub imports the descriptors above. Only the selected container runs the adapter.
 const [action, lang, provider] = process.argv.slice(1);
@@ -40,7 +47,7 @@ function credential(auth, checkOnly) {
   try { data = JSON.parse(result.stdout); } catch { return null; }
   if (data?.status !== 'ready' || data.authType !== 'api_key') return null;
   if (checkOnly) return true;
-  return typeof data.credentials === 'string' && data.credentials.trim() ? data.credentials : null;
+  return typeof data.credentials === 'string' ? data.credentials.trim() || null : null;
 }
 
 async function read(stream, limit) {
@@ -71,14 +78,39 @@ function gatewayModel(key, type, model, payload) {
   }, payload);
 }
 
+async function rejection(res) {
+  const { status } = res;
+  if (status === 429) return providerExit.quota;
+  if (status === 401) return providerExit.key;
+  if (status === 402) return providerExit.billing;
+  if (status === 404) return providerExit.model;
+  if (status === 408 || status === 504) return providerExit.timeout;
+  if (status >= 500) return providerExit.unavailable;
+  // Google also reports invalid keys and location restrictions as HTTP 400.
+  if (status === 400 || status === 403) {
+    try {
+      const { error } = JSON.parse((await read(res.body, 16384)).toString());
+      if (error?.details?.some(d => d.reason === 'API_KEY_INVALID') || error?.code === 'invalid_api_key') return providerExit.key;
+      if (/user location is not supported|unsupported country|region not supported/i.test(error?.message)) return providerExit.region;
+    } catch { /* A malformed error page must not obscure the HTTP status. */ }
+  }
+  return status === 403 ? providerExit.access : providerExit.rejected;
+}
+
 async function request(url, headers, payload, binary = false) {
   headers['content-type'] = 'application/json';
-  const res = await fetch(url, {
-    method: 'POST', headers, body: JSON.stringify(payload), redirect: 'error', signal: AbortSignal.timeout(28000),
-  });
-  if (res.status === 429) process.exit(29);
-  if (!res.ok) throw new Error();
-  const data = await read(res.body, 8 * 1024 * 1024);
+  let data;
+  try {
+    const res = await fetch(url, {
+      method: 'POST', headers, body: JSON.stringify(payload), redirect: 'error', signal: AbortSignal.timeout(28000),
+    });
+    if (!res.ok) process.exit(await rejection(res));
+    data = await read(res.body, 8 * 1024 * 1024);
+  } catch (err) {
+    if (err.name === 'TimeoutError' || err.name === 'AbortError') process.exit(providerExit.timeout);
+    if (err instanceof TypeError) process.exit(providerExit.network);
+    throw err;
+  }
   return binary ? data : JSON.parse(data.toString());
 }
 
@@ -232,7 +264,7 @@ function listen(key) {
 
 // No provider response, diagnostics or auth output in Hub logs or Pi RPC.
 export async function runVoice() {
-  setTimeout(() => process.exit(21), action === 'listen' ? 75000 : 40000).unref();
+  setTimeout(() => process.exit(providerExit.timeout), action === 'listen' ? 75000 : 40000).unref();
   try {
     const selected = voiceProviders.find(p => p.id === provider);
     if (provider && !selected) process.exit(20);
@@ -252,5 +284,3 @@ export async function runVoice() {
     else process.exit(20);
   } catch { process.exit(21); }
 }
-
-if (import.meta.main) await runVoice();

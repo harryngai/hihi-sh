@@ -1,13 +1,17 @@
 ---
 name: hihi CLI changelog
 description: User-facing changes to hihi CLI.
-version: "1.0.13"
+version: "1.0.14"
 updated: 2026.12.23
 ---
 
 # hihi CLI changelog
 
 ## Unreleased
+
+### Fixed
+
+- Start the Remote voice adapter explicitly in the selected workspace. Show separate errors for provider access, billing, network failures and Hub connectivity instead of a generic 502.
 
 ## 1.19.0 - 2026.12.23
 

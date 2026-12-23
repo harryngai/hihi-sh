@@ -2,7 +2,7 @@
 // ---
 // name: remote-runtime.mjs
 // description: Isolated Docker, Pi and speech-provider stand-ins for Remote Hub integration tests.
-// version: 1.2.0
+// version: 1.2.1
 // updated: 2026.12.23
 // ---
 import assert from 'node:assert/strict';
@@ -113,7 +113,14 @@ if (basename(process.argv[1]) === 'pi') {
     if (action === 'speak') {
       if (!router && !gateway) {
         assert.equal(data.model, 'gemini-3.8-flash-lite-tts');
-        if (data.input[0].content[0].text === 'limit') return new Response(key, { status: 429 });
+        const sample = data.input[0].content[0].text;
+        if (sample === 'limit') return new Response(key, { status: 429 });
+        if (sample === 'bad-key') return Response.json({ error: { message: key, details: [{ reason: 'API_KEY_INVALID' }] } }, { status: 400 });
+        if (sample === 'region') return Response.json({ error: { message: 'User location is not supported. ' + key } }, { status: 400 });
+        if (sample === 'network') throw new TypeError(key);
+        if (sample === 'timeout') throw new DOMException(key, 'TimeoutError');
+        if (sample === 'bad-audio') return output({ type: 'audio', data: Buffer.from(key).toString('base64') });
+        if (/^http-\d{3}$/.test(sample)) return new Response(key, { status: Number(sample.slice(5)) });
       }
       const wav = Buffer.alloc(24044);
       wav.write('RIFF'); wav.writeUInt32LE(wav.length - 8, 4); wav.write('WAVEfmt ', 8);
@@ -169,6 +176,5 @@ if (basename(process.argv[1]) === 'pi') {
   };
   // Execute the exact adapter sent to Docker, with all outbound APIs replaced.
   process.argv = [process.execPath, action, lang, provider];
-  const { runVoice } = await import('data:text/javascript;base64,' + Buffer.from(source).toString('base64'));
-  await runVoice();
+  await import('data:text/javascript;base64,' + Buffer.from(source).toString('base64'));
 }

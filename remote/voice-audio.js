@@ -1,7 +1,7 @@
 // ---
 // name: voice-audio.js
 // description: Browser audio capture, bounded voice transport, playback and Gemini calls via WebRTC or Vercel WebSocket.
-// version: 1.3.0
+// version: 1.3.1
 // updated: 2026.12.23
 // ---
 function endpoint(action, prefs) {
@@ -16,13 +16,21 @@ function endpoint(action, prefs) {
 export async function post(action, prefs, data, signal) {
   const binary = data instanceof Blob;
   const response = await fetch(endpoint(action, prefs), {
-    method: "POST", signal,
-    headers: { "content-type": binary ? "application/octet-stream" : "application/json" },
+    method: "POST", signal, redirect: "error",
+    headers: {
+      "content-type": binary ? "application/octet-stream" : "application/json",
+      accept: action === "speak" ? "audio/wav, application/json" : "application/json",
+    },
     body: binary ? data : JSON.stringify(data),
   });
   if (!response.ok) {
-    const body = await response.json().catch(() => ({}));
-    throw new Error(body.error || `Voice request failed (${response.status}).`);
+    const label = { status: "Provider check", transcribe: "Transcription", speak: "Speech", live: "Conversation" }[action];
+    const where = prefs.provider ? `${label} (${prefs.provider})` : label;
+    const json = response.headers.get("content-type")?.split(";")[0] === "application/json";
+    const body = json ? await response.json().catch(() => null) : null;
+    if (typeof body?.error === "string" && body.error) throw new Error(`${where}: ${body.error}`);
+    // A proxy error page isn't a provider refusal. Never retry audio automatically.
+    throw new Error(`${where}: no details from Remote Hub (HTTP ${response.status}). Check the Hub and tunnel connection.`);
   }
   return response;
 }

@@ -1,13 +1,14 @@
 // ---
 // name: remote-voice.test.mjs
 // description: Local paired Remote Hub integration tests with synthetic audio and no real credentials.
-// version: 1.2.0
+// version: 1.2.1
 // updated: 2026.12.23
 // ---
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { test } from 'node:test';
 import { startHub } from './fixtures/remote-hub.mjs';
+import { post as voicePost } from '../remote/voice-audio.js';
 import { dictationSuffix, spokenSummary, taskText } from '../remote/voice.js';
 
 async function session(t) {
@@ -118,6 +119,38 @@ test('Google batch audio, readout and WebRTC use fixed models, scoped auth and a
   assert.equal((await post('live', { ...params, model: 'other' })).status, 400);
   assert.equal((await post('live', { ...params, offer: params.offer + 'm=video 9\r\n' })).status, 400);
   assert.deepEqual(await (await post('live', params)).json(), { answer: 'v=0\r\n' });
+});
+
+test('provider failures survive the proxy as safe JSON, not a generic HTTP 502', { timeout: 15000 }, async t => {
+  const { post } = await session(t);
+  for (const [text, reason] of [
+    ['bad-key', /API key/], ['region', /location/], ['http-400', /rejected the request/],
+    ['http-401', /API key/], ['http-402', /billing/], ['http-403', /access denied/],
+    ['http-404', /model or endpoint/], ['http-502', /temporarily unavailable/],
+    ['timeout', /timed out/], ['network', /network/], ['bad-audio', /Unexpected voice response/],
+  ]) {
+    const response = await post('speak', { voice: 'Kore', quality: 'lite', text });
+    assert.equal(response.status, 424);
+    assert.match(response.headers.get('content-type'), /application\/json/);
+    const body = await response.json();
+    assert.match(body.error, reason);
+    assert.doesNotMatch(JSON.stringify(body), /offline-fixture/);
+  }
+});
+
+test('the browser distinguishes a proxy page from a Hub error and never resends audio', async t => {
+  const fetch = t.mock.method(globalThis, 'fetch', async () => new Response('<html>private gateway page</html>', {
+    status: 502, headers: { 'content-type': 'text/html' },
+  }));
+  const prefs = { channel: 'private', provider: 'google', lang: 'hk' };
+  await assert.rejects(voicePost('transcribe', prefs, new Blob([Buffer.alloc(3200)])), err => {
+    assert.match(err.message, /Transcription .*google.*Remote Hub.*502.*tunnel/);
+    assert.doesNotMatch(err.message, /private/);
+    return true;
+  });
+  assert.equal(fetch.mock.callCount(), 1);
+  fetch.mock.mockImplementation(async () => Response.json({ error: 'Access denied.' }, { status: 424 }));
+  await assert.rejects(voicePost('live', prefs, {}), /Conversation .*google.*Access denied/);
 });
 
 test('Vercel uses only the selected workspace key, fixed models and scoped browser token', { timeout: 15000 }, async t => {
