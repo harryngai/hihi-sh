@@ -2,7 +2,7 @@
 # ---
 # name: hihi
 # description: Disposable Docker sandbox launcher for CLI agents behind Surfshark WireGuard.
-# version: 1.18.9
+# version: 1.18.10
 # updated: 2026.12.23
 # ---
 set -euo pipefail
@@ -656,7 +656,7 @@ show_unmanaged_containers() {
 }
 
 stop_containers() {
-    local target="${1:-}" rows cid name id remote_flag dir kind count=0
+    local target="${1:-}" rows cid name id remote_flag dir kind count=0 t0 t_all=$SECONDS
     target=${target#hihi-cli-}; target=${target#hihi-gw-}; target=${target#hihi-browser-}
     [[ "$target" =~ ^(all|remote|[0-9]{5})$ ]] || die "Usage: hihi stop <id|remote|all>"
     rows=$(docker ps -a --no-trunc --filter "label=$owner_label" \
@@ -666,8 +666,13 @@ stop_containers() {
             [[ "$cid" =~ ^[0-9a-f]{64}$ && "$name" =~ ^hihi-$kind-[0-9]{5}$ ]] || continue
             id=${name##*-}
             [ "$target" = all ] || [ "$target" = "$id" ] || { [ "$target" = remote ] && [ "$remote_flag" = 1 ]; } || continue
+            t0=$SECONDS
             docker rm -f "$cid" >/dev/null || die "could not stop $name"
-            printf '[hihi] stopped %s\n' "$name"
+            if [ "${debug:-0}" -eq 1 ]; then
+                printf '[hihi] stopped %s (%ds)\n' "$name" "$((SECONDS - t0))"
+            else
+                printf '[hihi] stopped %s\n' "$name"
+            fi
             count=$((count+1))
             if [ "$kind" = cli ] && [[ "$dir" =~ ^agents-$id\.[a-zA-Z0-9]+$ ]] && [ -f "$STATE_DIR/$dir/cli.cid" ] &&
                [ "$(<"$STATE_DIR/$dir/cli.cid")" = "$cid" ]; then
@@ -676,8 +681,15 @@ stop_containers() {
         done <<< "$rows"
     done
     printf '[hihi] stopped %d container(s)\n' "$count"
+    t0=$SECONDS
     prune_sessions || true
+    [ "${debug:-0}" -eq 1 ] && printf '[hihi:debug] prune_sessions %ds\n' "$((SECONDS - t0))" >&2 || true
+    t0=$SECONDS
     [ ! -x "$SHARE_DIR/remote/remote.sh" ] || HIHI_INTERNAL=1 HIHI_STATE_DIR="$STATE_DIR" "$SHARE_DIR/remote/remote.sh" _cleanup
+    if [ "${debug:-0}" -eq 1 ]; then
+        printf '[hihi:debug] remote_cleanup %ds\n' "$((SECONDS - t0))" >&2
+        printf '[hihi:debug] stop total %ds\n' "$((SECONDS - t_all))" >&2
+    fi
 }
 
 usage() {
@@ -711,7 +723,7 @@ usage() {
     printf '  \033[1;36m--remote pi\033[0m                  Start remote Pi session in background (--debug for foreground)\n'
     printf '  \033[1;36m--vpn on|off\033[0m                 Override HIHI_VPN for this run\n'
     printf '  \033[1;36m--browser\033[0m                    Attach headless Chromium sidecar (HIHI_BROWSER_CDP) for Pi\n'
-    printf '  \033[1;36m--debug\033[0m                      VPN diagnostics on start, foreground --remote pi, or logs on ls/remote on\n\n'
+    printf '  \033[1;36m--debug\033[0m                      VPN diagnostics on start, timing on stop, foreground --remote pi, or logs on ls/remote on\n\n'
     printf '\033[1;36mPaths:\033[0m\n'
     printf '  \033[2m~/.config/hihi/hihi.conf\033[0m     User config & WireGuard [Interface]/[Peer]\n'
     printf '  \033[2m<dir>/.hihi/hihi.conf\033[0m        Project auto-build and explicit environment values\n'
@@ -971,7 +983,7 @@ while [ $# -gt 0 ]; do
         --vpn=*) cli_vpn="${1#*=}"; shift ;;
         help) usage; exit 0 ;;
         ls|status) shift; mode="status"; while [ $# -gt 0 ]; do case "$1" in --debug) debug=1; shift ;; -v|--verbose) verbose=1; shift ;; -w|--watch) watch=1; shift ;; *) die "unexpected arg '$1' after status" ;; esac; done; break ;;
-        stop) shift; mode="stop"; cli_args=("$@"); break ;;
+        stop) shift; mode="stop"; while [ $# -gt 0 ]; do case "$1" in --debug) debug=1; shift ;; *) cli_args+=("$1"); shift ;; esac; done; break ;;
         update) shift; mode="update"; while [ $# -gt 0 ]; do case "$1" in --all) update_all=1; shift ;; *) die "unexpected arg '$1' after update" ;; esac; done; break ;;
         install) shift; [ $# -eq 0 ] || die "unexpected arg '$1' after install"; mode="install"; break ;;
         uninstall) shift; [ $# -eq 0 ] || die "unexpected arg '$1' after uninstall"; mode="uninstall"; break ;;
@@ -1368,6 +1380,23 @@ if [ "$mode" = "status" ]; then
                     fi
                 done
                 printf '\n'
+            fi
+            local i stat_cids=() stat_out sname scpu smem spids
+            for ((i=0; i<${#p_id[@]}; i++)); do
+                [ -n "${p_cli[$i]}" ] && stat_cids+=("${p_cli[$i]}")
+                [ -n "${p_br[$i]}" ] && stat_cids+=("${p_br[$i]}")
+                [ -n "${p_gw[$i]}" ] && stat_cids+=("${p_gw[$i]}")
+            done
+            if [ "${#stat_cids[@]}" -gt 0 ]; then
+                stat_out=$(docker stats --no-stream --format '{{.Name}}\t{{.CPUPerc}}\t{{.MemUsage}}\t{{.PIDs}}' "${stat_cids[@]}" 2>/dev/null || true)
+                if [ -n "$stat_out" ]; then
+                    printf '\033[1;36mResources:\033[0m\n'
+                    while IFS=$'\t' read -r sname scpu smem spids; do
+                        [ -n "$sname" ] || continue
+                        printf '  \033[1;34m%-18s\033[0m %7s CPU  %s  \033[2m(%s PIDs)\033[0m\n' "$sname" "$scpu" "$smem" "$spids"
+                    done <<< "$stat_out"
+                    printf '\n'
+                fi
             fi
             rm -rf "$vpn_tmp"
             return 0
