@@ -1,7 +1,7 @@
 ---
 name: README.md
 description: AI, within your boundaries. Run agents in isolated workspaces on your own machine.
-version: 1.19.0+docs.4
+version: 1.19.0+docs.5
 updated: 2026.12.23
 ---
 
@@ -201,13 +201,17 @@ Remote runs `pi auth check --provider <id> --no-refresh --json` in that containe
 | --- | --- | --- | --- |
 | Google Direct (default) | `google` | `GEMINI_API_KEY` | Dictation, readouts, live captions and WebRTC or workspace WebSocket calls |
 | Vercel AI Gateway | `vercel-ai-gateway` | `AI_GATEWAY_API_KEY` | Dictation, readouts, live captions and WebSocket calls |
-| OpenRouter | `openrouter` | `OPENROUTER_API_KEY` | Dictation, readouts and Pi Assistant with local pause detection |
+| OpenRouter | `openrouter` | `OPENROUTER_API_KEY` | Dictation, readouts, local pause detection and workspace WebSocket calls (alpha) |
 
 Detection checks configuration, not model access or quota. The long-lived key is resolved only for the selected operation and stays inside the container. By default, the browser connects directly to Google or Vercel for Conversation. Direct Vercel calls use a short-lived, model-bound client secret. No Vercel hosting or extra Cloudflare AI permission is needed.
 
 For **Vercel AI Gateway**, select **Check Vercel access** in Voice settings. The selected container reads the [team's model eligibility](https://vercel.com/docs/ai-gateway/sdks-and-apis/rest-api#team-availability-annotations) without uploading audio, minting a call token or running inference. Only verdicts for supported options leave the container. A blocked selection stays selected but cannot start. Unknown means the check was inconclusive. Eligible does not guarantee a successful call.
 
 If [Zero Data Retention (ZDR)](https://vercel.com/docs/ai-gateway/security-and-compliance/zdr) blocks Gemini, check whether **Grok STT** and **Grok Voice 3.0 · Eve** are eligible. Select them separately under **Voice Input & Pi Assistant transcription model** and **Conversation model** to use xAI through Vercel. Grok STT supports live captions and recorded audio. Grok calls use Eve, not the Gemini voice setting. Optional Pi readouts still use the selected Gemini TTS or browser voice. Neither the call route nor local pause detection overrides team policy.
+
+For **OpenRouter**, select **Check OpenRouter access** to check the key's transcription and speech list separately from the realtime list. This does not send audio or open a call. Listed does not guarantee inference. Unknown means a list could not be checked. For **Voice Input** and **Pi Assistant**, select **Gemini 3.5 Transcribe**, **Grok STT 2.0** or **Whisper 1**. OpenRouter uses local pause detection rather than live captions in Pi Assistant.
+
+OpenRouter **Conversation** uses [Realtime (alpha)](https://openrouter.ai/docs/guides/overview/multimodal/realtime) with **Gemini Live 1**, **Gemini 3.8 Live** or **Grok Voice**. It always goes through the paired Hub and selected container because the API requires a server key. Realtime requires Global region access and compatible workspace policies. Opening a session can temporarily reserve US$0.50 in addition to usage billing. Gemini calls on this route can transcribe the caller but not the spoken reply.
 
 If **Pi Assistant** works but **Conversation** fails, check the selected Live model separately. Transcription and Live use different APIs. For Google Direct, try **Gemini Live 1** with **Voice settings → Connect via the workspace** enabled, then start a new call. This uses Google's [Live Interactions WebSocket](https://ai.google.dev/gemini-api/docs/live-api/live-interactions#websocket) instead of browser WebRTC. Vercel supports the same route option and also offers **Gemini 3.8 Live**.
 
@@ -217,7 +221,7 @@ Pi already supplies the reasoning model list. A new text model, OAuth login or a
 
 - **Voice Input** (microphone): hold and release to dictate, or tap once to start and again to finish. Keyboard users can activate the button twice. The transcript is appended to the current message. Edit it and use the normal Send button. Dictation never submits or executes a command on its own.
 - **Voice Agent** (waveform): choose **Conversation** to talk with the selected voice model or **Pi Assistant** to work with the selected workspace. Conversation supports interruption and muting either side. It has no workspace access. Reviewing a suggested task ends the call and opens an editable draft. The browser ends calls after ten minutes.
-- In **Pi Assistant**, pause for live captions or choose local pause detection in Voice settings. Review every task. The mic is off during approval and Pi execution. The panel shows tool progress and can read out a short result. By default the mic reopens after a successful reply.
+- In **Pi Assistant**, pause to finish a request. With local pause detection, tap **Finish & transcribe** if quiet speech or background noise prevents automatic completion. This sends the current recording once. **Cancel** discards it. Review every task. The mic is off during approval and Pi execution. The panel shows tool progress and can read out a short result. By default the mic reopens after a successful reply.
 
 **Approve & send** sends a plain prompt to the selected Pi session. Check the task and workspace carefully: Pi can run tools and change files. Stopping audio, switching workspaces or leaving the tab stops voice, not Pi. Use Abort to cancel Pi.
 

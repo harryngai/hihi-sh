@@ -1,7 +1,7 @@
 <!--
 name: ui.html
 description: Mobile-first Pi Chat Web App for hihi --remote.
-version: 1.16.1
+version: 1.17.0
 updated: 2026.12.23
 -->
 <!doctype html>
@@ -482,6 +482,7 @@ updated: 2026.12.23
       </div>
     </div>
     <div class="voice-line voice-actions">
+      <button type="button" class="btn primary" id="voice-finish" hidden>Finish &amp; transcribe</button>
       <button type="button" class="btn primary" id="voice-start">Start conversation</button>
       <button type="button" class="btn" id="voice-mute" hidden>Mute mic</button>
       <button type="button" class="btn" id="voice-quiet" hidden>Stop speech</button>
@@ -519,7 +520,7 @@ updated: 2026.12.23
       <button id="voice-done" type="button" class="btn">Done</button>
     </div>
     <div class="modal-list">
-      <p class="muted">Voice providers come from Pi and the environment of this workspace. Calls connect directly unless you choose the workspace route. Charges may apply. Remote does not save recordings.</p>
+      <p class="muted">Voice providers come from Pi and the environment of this workspace. OpenRouter calls use the workspace. Other calls connect directly unless you choose the workspace route. Charges may apply. Remote does not save recordings.</p>
       <div class="section-box">
         <div class="field-row">
           <label>Voice provider
@@ -550,7 +551,7 @@ updated: 2026.12.23
           <p class="muted">Use a private WebSocket through Remote Hub and the selected container instead of a direct call. This can add latency. Saved per provider.</p>
         </div>
         <p class="muted" id="voice-availability" role="status"></p>
-        <button type="button" class="btn" id="voice-access" hidden>Check Vercel access</button>
+        <button type="button" class="btn" id="voice-access" hidden>Check model access</button>
         <p class="muted" id="voice-report" role="status" hidden></p>
         <button type="button" class="btn" id="voice-refresh">Refresh providers</button>
       </div>

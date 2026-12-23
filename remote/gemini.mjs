@@ -1,7 +1,7 @@
 // ---
 // name: gemini.mjs
 // description: Trusted voice models, container-local Pi credential resolution and speech adapters.
-// version: 1.5.0
+// version: 1.6.2
 // updated: 2026.12.23
 // ---
 import { spawnSync } from 'node:child_process';
@@ -17,12 +17,21 @@ const gatewaySTT = {
   grok: { name: 'Grok STT', batch: 'spacexai/grok-stt', stream: 'spacexai/grok-stt' },
 };
 const speechModels = { lite: 'gemini-3.8-flash-lite-tts', flash: 'gemini-3.8-flash-tts' };
-const transcribers = Object.fromEntries(Object.entries(gatewaySTT).map(([id, { name }]) => [id, name]));
+const routerModels = {
+  'gemini-live-1': directModels['gemini-live-1'], 'gemini-3.8-live': gatewayModels['gemini-3.8-live'], 'grok-voice': 'Grok Voice · Eve',
+};
+const routerSTT = {
+  gemini: { name: 'Gemini 3.5 Transcribe', batch: 'google/gemini-3.5-transcribe' },
+  grok: { name: 'Grok STT 2.0', batch: 'x-ai/grok-stt-2.0' },
+  whisper: { name: 'Whisper 1', batch: 'openai/whisper-1' },
+};
+const transcribers = models => Object.fromEntries(Object.entries(models).map(([id, { name }]) => [id, name]));
 export const voiceProviders = [
   { id: 'google', auth: 'google', name: 'Google Direct', stream: true, live: 'webrtc', models: directModels },
   { id: 'vercel', auth: 'vercel-ai-gateway', name: 'Vercel AI Gateway', stream: true, live: 'gateway', models: gatewayModels,
-    fixedVoices: { [grokVoice]: 'eve' }, transcribers },
-  { id: 'openrouter', auth: 'openrouter', name: 'OpenRouter', stream: false, live: null },
+    fixedVoices: { [grokVoice]: 'eve' }, transcribers: transcribers(gatewaySTT) },
+  { id: 'openrouter', auth: 'openrouter', name: 'OpenRouter', stream: false, live: 'router', models: routerModels,
+    fixedVoices: { 'grok-voice': 'eve' }, transcribers: transcribers(routerSTT) },
 ];
 
 // Only these fixed exit codes cross the container boundary on upstream errors.
@@ -30,13 +39,13 @@ export const voiceProviders = [
 export const providerExit = {
   quota: 29, rejected: 30, key: 31, access: 32, billing: 33, model: 34,
   region: 35, unavailable: 36, network: 37, timeout: 38,
-  liveSetup: 39, liveToken: 40, webrtc: 41,
+  liveSetup: 39, liveToken: 40, webrtc: 41, routerConnect: 42, routerPolicy: 43, routerSTT: 44,
 };
 
 // The Hub imports the descriptors above. Only the selected container runs the adapter.
 const [action, lang, provider] = process.argv.slice(1);
 const vercel = provider === 'vercel';
-const router = 'https://openrouter.ai/api/v1/audio';
+const router = 'https://openrouter.ai/api';
 const gateway = 'ai-gateway.vercel.sh';
 const host = 'generativelanguage.googleapis.com';
 const vocabulary = ['hihi.sh', 'Pi RPC', 'Docker', 'Cloudflare', 'Wrangler', 'WebSocket', 'Passkey', 'GitHub', 'typecheck'];
@@ -59,25 +68,64 @@ export function gatewayCallId(model) {
   return (model === grokVoice ? 'spacexai/' : 'google/') + model;
 }
 
-// The catalog may contain private models and account metadata. Return only
-// fixed verdicts for our supported choices, never model rows or reason text.
-const accessModels = new Map([
-  ...Object.keys(gatewayModels).map(id => [id, gatewayCallId(id)]),
-  ...Object.entries(gatewaySTT).flatMap(([id, stt]) => [[id + ':batch', stt.batch], [id + ':stream', stt.stream]]),
-  ...Object.entries(speechModels).map(([id, model]) => [id, 'google/' + model]),
-]);
+function routerCallId(model) {
+  if (!Object.hasOwn(routerModels, model)) throw new Error();
+  return (model === 'grok-voice' ? 'x-ai/' : 'google/') + model;
+}
 
-export function safeAccess(report) {
-  const states = ['eligible', 'blocked', 'zdr', 'unavailable'];
-  return Object.fromEntries([...accessModels.keys()].map(id => [id, states.includes(report?.[id]) ? report[id] : 'unknown']));
+// The catalogs may contain private models and account metadata. Return only
+// fixed verdicts for our supported choices, never model rows or reason text.
+function accessModels(models, qualify, transcription) {
+  const entries = Object.keys(models).map(id => [id, qualify(id)]);
+  for (const [id, stt] of Object.entries(transcription)) {
+    entries.push([id + ':batch', stt.batch]);
+    if (stt.stream) entries.push([id + ':stream', stt.stream]);
+  }
+  for (const [id, model] of Object.entries(speechModels)) entries.push([id, 'google/' + model]);
+  return new Map(entries);
+}
+const gatewayAccess = accessModels(gatewayModels, gatewayCallId, gatewaySTT);
+const routerAccess = accessModels(routerModels, routerCallId, routerSTT);
+
+export function safeAccess(service, report) {
+  const isRouter = service === 'openrouter';
+  const states = isRouter ? ['listed', 'unlisted', 'denied'] : ['eligible', 'blocked', 'zdr', 'unavailable'];
+  const ids = isRouter ? routerAccess : gatewayAccess;
+  return Object.fromEntries([...ids.keys()].map(id => [id, states.includes(report?.[id]) ? report[id] : 'unknown']));
+}
+
+// A realtime outage must not mark unrelated transcription models as blocked.
+async function routerCatalog(key, realtime) {
+  const path = realtime ? '/alpha/realtime/models' : '/v1/models/user?output_modalities=transcription,speech';
+  try {
+    const response = await fetch(router + path, {
+      headers: { authorization: `Bearer ${key}` }, redirect: 'error', signal: AbortSignal.timeout(10000),
+    });
+    if (!response.ok) {
+      await response.body?.cancel();
+      return [401, 403].includes(response.status) ? 'denied' : 'unknown';
+    }
+    const { data } = JSON.parse((await read(response.body, 8 * 1024 * 1024)).toString());
+    if (!Array.isArray(data)) return 'unknown';
+    return new Set(data.filter(m => !realtime || m.endpoints?.some(e => e.event_schema === 'openai_realtime')).map(m => m.id));
+  } catch { return 'unknown'; }
 }
 
 async function checkAccess(key) {
+  if (provider === 'openrouter') {
+    const [calls, recordings] = await Promise.all([routerCatalog(key, true), routerCatalog(key, false)]);
+    const report = {};
+    for (const [id, model] of routerAccess) {
+      const list = Object.hasOwn(routerModels, id) ? calls : recordings;
+      report[id] = typeof list === 'string' ? list : list.has(model) ? 'listed' : 'unlisted';
+    }
+    return emit(safeAccess(provider, report));
+  }
   const catalog = await request(`https://${gateway}/v1/models?include_availability`, gatewayHeaders(key));
   if (!Array.isArray(catalog.data)) throw new Error();
   const verdicts = new Map(catalog.data.map(m => [m.id, m.model_eligibility]));
   const report = {};
-  for (const [id, model] of accessModels) {
+  for (const [id, model] of gatewayAccess) {
     const verdict = verdicts.get(model);
     if (verdict?.status === 'ineligible') {
       report[id] = verdict.reason === 'zero_data_retention' ? 'zdr' : 'blocked';
@@ -87,7 +135,7 @@ async function checkAccess(key) {
     if (runtime === 'unavailable') report[id] = 'unavailable';
     else if (runtime === 'available' && verdict?.status === 'eligible') report[id] = 'eligible';
   }
-  emit(safeAccess(report));
+  emit(safeAccess(provider, report));
 }
 
 // Keep both transports on the same model, instructions and draft-only tool.
@@ -164,17 +212,19 @@ async function rejection(res) {
   if (status === 429) return providerExit.quota;
   if (status === 401) return providerExit.key;
   if (status === 402) return providerExit.billing;
-  if (status === 404) return providerExit.model;
+  if (status === 404 && provider !== 'openrouter') return providerExit.model;
   if (status === 408 || status === 504) return providerExit.timeout;
   if (status >= 500) return providerExit.unavailable;
   // Google also reports invalid keys and location restrictions as HTTP 400.
-  if (status === 400 || status === 403) {
+  if ([400, 403, 404, 422].includes(status)) {
     try {
       const { error } = JSON.parse((await read(res.body, 16384)).toString());
       if (error?.details?.some(d => d.reason === 'API_KEY_INVALID') || error?.code === 'invalid_api_key') return providerExit.key;
       if (/user location is not supported|unsupported country|region not supported/i.test(error?.message)) return providerExit.region;
+      if (provider === 'openrouter' && /data policy|guardrail|privacy settings|zero data retention/i.test(error?.message)) return providerExit.routerPolicy;
     } catch { /* A malformed error page must not obscure the HTTP status. */ }
   }
+  if (status === 404) return providerExit.model;
   return status === 403 ? providerExit.access : providerExit.rejected;
 }
 
@@ -223,13 +273,12 @@ async function transcribe(key, stt) {
   header.write('data', 36);
   header.writeUInt32LE(pcm.length, 40);
   const audio = Buffer.concat([header, pcm]).toString('base64');
-  const model = 'gemini-transcribe-1';
   let text;
   if (provider === 'openrouter') {
-    const result = await request(`${router}/transcriptions`, { authorization: `Bearer ${key}` }, {
-      model: 'google/gemini-3.5-transcribe', input_audio: { data: audio, format: 'wav' },
-      language: lang === 'en' ? 'en' : undefined, keyterms: vocabulary,
-    });
+    const result = await request(`${router}/v1/audio/transcriptions`, { authorization: `Bearer ${key}` }, {
+      model: routerSTT[stt].batch, input_audio: { data: audio, format: 'wav' }, response_format: 'json',
+      language: lang === 'en' ? 'en' : undefined, keyterms: stt === 'whisper' ? undefined : vocabulary,
+    }, false, providerExit.routerSTT);
     text = result.text;
   } else if (vercel) {
     text = (await gatewayModel(key, 'transcription', gatewaySTT[stt].batch, {
@@ -237,7 +286,7 @@ async function transcribe(key, stt) {
     })).text;
   } else {
     const result = await google(key, {
-      model, store: false, input: [{ type: 'audio', mime_type: 'audio/wav', data: audio }],
+      model: 'gemini-transcribe-1', store: false, input: [{ type: 'audio', mime_type: 'audio/wav', data: audio }],
       generation_config: { transcription_config: { language_codes: languages, custom_vocabulary: vocabulary } },
     });
     text = result.output_text ?? output(result, 'text').map(p => p.text).join('');
@@ -252,7 +301,7 @@ async function speak(key, { voice, text, quality }) {
     lang === 'en' ? 'Clear conversational English' : 'Friendly conversational delivery';
   const model = speechModels[quality];
   if (provider === 'openrouter') {
-    const wav = await request(`${router}/speech`, { authorization: `Bearer ${key}` }, {
+    const wav = await request(`${router}/v1/audio/speech`, { authorization: `Bearer ${key}` }, {
       model: `google/${model}`, input: text, voice, instructions: style, response_format: 'wav',
     }, true);
     return process.stdout.write(wav);
@@ -357,37 +406,129 @@ function googleCallEvent(event) {
   }
 }
 
-// The selected workspace authenticates directly. No client-supplied setup,
-// tool results, endpoint URLs or credentials travel on the browser socket.
-function workspaceCall(key, model, voice) {
-  const url = new URL(vercel ? `wss://${gateway}/v4/ai/realtime-model` : `wss://${host}/v1beta/interactions/live`);
-  if (vercel) url.searchParams.set('ai-model-id', gatewayCallId(model));
-  const headers = vercel ? gatewayHeaders(key) : { 'x-goog-api-key': key, 'api-revision': '2026-05-20' };
-  const socket = new WebSocket(url, { headers });
+// All providers share the same output filter, draft-only result and PCM limits.
+function publishCall(event) {
+  if (!event) return;
+  if (event.type === 'error' || event.type === 'session-closed') process.exit(providerExit.rejected);
+  const safe = callEvent(event);
+  if (safe) emit(safe);
+  if (event.type === 'function-call-arguments-done' && typeof event.callId === 'string') {
+    return { status: safe ? 'draft_only_awaiting_on_screen_review' : 'rejected' };
+  }
+}
+
+function callSocket(socket, setup, encode, receive) {
   socket.binaryType = 'arraybuffer';
-  socket.onopen = () => socket.send(JSON.stringify(vercel ? gatewaySetup(voice, lang) :
-    { event_type: 'interaction.create', ...googleSetup(model, voice) }));
-  socket.onerror = () => process.exit(providerExit.network);
+  socket.onerror = () => process.exit(provider === 'openrouter' ? providerExit.routerConnect : providerExit.network);
+  socket.onopen = () => {
+    socket.onerror = () => process.exit(providerExit.network);
+    socket.send(JSON.stringify(setup));
+  };
   socket.onclose = () => process.exit(providerExit.unavailable);
   socket.onmessage = ({ data }) => {
     try {
       if ((typeof data === 'string' ? data.length : data.byteLength) > 262144 || process.stdout.writableLength > 524288) process.exit(21);
-      const raw = JSON.parse(typeof data === 'string' ? data : Buffer.from(data).toString());
-      const event = vercel ? raw : googleCallEvent(raw);
-      if (!event) return;
-      if (event.type === 'error' || event.type === 'session-closed') process.exit(providerExit.rejected);
-      const safe = callEvent(event);
-      if (safe) emit(safe);
-      if (event.type === 'function-call-arguments-done' && typeof event.callId === 'string') {
-        const result = { status: safe ? 'draft_only_awaiting_on_screen_review' : 'rejected' };
-        socket.send(JSON.stringify(vercel ? { type: 'conversation-item-create', item: {
-          type: 'function-call-output', name: event.name, callId: event.callId, output: JSON.stringify(result),
-        } } : { event_type: 'function_result', name: event.name, call_id: event.callId, is_error: !safe, result }));
-      }
+      receive(JSON.parse(typeof data === 'string' ? data : Buffer.from(data).toString()));
     } catch { process.exit(21); }
   };
-  microphoneFrames(socket, audio => JSON.stringify(vercel ? { type: 'input-audio-append', audio } :
-    { event_type: 'input.audio.append', data: audio }));
+  microphoneFrames(socket, audio => JSON.stringify(encode(audio)));
+}
+
+// OpenRouter Realtime (alpha) requires a server key. Only the selected
+// workspace opens this connection. Use the GA audio schema, never delegation.
+function routerCall(key, model, voice) {
+  const grok = model === 'grok-voice';
+  const url = new URL('wss://openrouter.ai/api/alpha/realtime');
+  url.searchParams.set('model', routerCallId(model));
+  url.searchParams.set('provider', JSON.stringify({ allow_fallbacks: false }));
+  const socket = new WebSocket(url, { headers: { authorization: `Bearer ${key}` } });
+  const setup = { type: 'session.update', session: {
+    type: 'realtime', ...callSettings(lang), output_modalities: ['audio'], tool_choice: 'auto',
+    audio: {
+      input: { format: { type: 'audio/pcm', rate: 16000 }, transcription: {}, turn_detection: { type: 'server_vad' } },
+      output: grok ? { voice, format: { type: 'audio/pcm', rate: 24000 } } : { voice },
+    },
+  } };
+  function draft(event) {
+    const result = publishCall(event);
+    if (result) socket.send(JSON.stringify({ type: 'conversation.item.create', item: {
+      type: 'function_call_output', call_id: event.callId, output: JSON.stringify(result),
+    } }));
+  }
+  let current, pending = [];
+  callSocket(socket, setup, audio => ({ type: 'input_audio_buffer.append', audio }), event => {
+    const responseId = event.response_id;
+    switch (event.type) {
+      case 'session.created': case 'session.updated': return publishCall({ type: 'session-created' });
+      case 'input_audio_buffer.committed':
+      case 'input_audio_buffer.speech_started':
+        current = null;
+        pending = [];
+        if (event.type === 'input_audio_buffer.speech_started') publishCall({ type: 'speech-started' });
+        break;
+      case 'conversation.item.input_audio_transcription.completed':
+        return publishCall({ type: 'input-transcription-completed', transcript: event.transcript });
+      case 'response.created':
+        current = event.response?.id;
+        pending = [];
+        return publishCall({ type: 'response-created', responseId: current });
+      case 'response.output_audio.delta': case 'response.audio.delta':
+        return publishCall({ type: 'audio-delta', responseId, delta: event.delta });
+      case 'response.output_audio_transcript.delta': case 'response.audio_transcript.delta':
+        return publishCall({ type: 'audio-transcript-delta', delta: event.delta });
+      case 'response.output_audio_transcript.done': case 'response.audio_transcript.done':
+        return publishCall({ type: 'audio-transcript-done', transcript: event.transcript });
+      case 'response.function_call_arguments.done': {
+        if (typeof event.call_id !== 'string' || event.call_id.length > 512 || typeof event.name !== 'string' ||
+            event.name.length > 128 || typeof event.arguments !== 'string' || event.arguments.length > 32768) process.exit(21);
+        const call = { type: 'function-call-arguments-done', callId: event.call_id, name: event.name, arguments: event.arguments };
+        // Gemini tools are non-blocking. Grok requires a completed response
+        // before returning any results, and exactly one continuation per turn.
+        if (!grok) return draft(call);
+        if (current && current === responseId && pending.length < 8) pending.push(call);
+        break;
+      }
+      case 'response.done':
+        if (event.response?.status === 'failed') process.exit(providerExit.rejected);
+        if (!current || current !== event.response?.id) break;
+        if (event.response.status === 'completed' && pending.length) {
+          for (const call of pending) draft(call);
+          socket.send(JSON.stringify({ type: 'response.create' }));
+        }
+        pending = [];
+        current = null;
+        break;
+      case 'error':
+        switch (event.error?.code) {
+          case 'session_option_ignored': return;
+          case 'budget_exhausted': case 'reservation_expired': return process.exit(providerExit.billing);
+          case 'rate_limited': case 'session_limit_reached': return process.exit(providerExit.quota);
+          case 'access_revoked': return process.exit(providerExit.routerPolicy);
+          case 'provider_unavailable': return process.exit(providerExit.unavailable);
+          default: return process.exit(providerExit.rejected);
+        }
+    }
+  });
+}
+
+// The selected workspace authenticates directly. No client-supplied setup,
+// tool results, endpoint URLs or credentials travel on the browser socket.
+function workspaceCall(key, model, voice) {
+  if (provider === 'openrouter') return routerCall(key, model, voice);
+  const url = new URL(vercel ? `wss://${gateway}/v4/ai/realtime-model` : `wss://${host}/v1beta/interactions/live`);
+  if (vercel) url.searchParams.set('ai-model-id', gatewayCallId(model));
+  const headers = vercel ? gatewayHeaders(key) : { 'x-goog-api-key': key, 'api-revision': '2026-05-20' };
+  const socket = new WebSocket(url, { headers });
+  const setup = vercel ? gatewaySetup(voice, lang) : { event_type: 'interaction.create', ...googleSetup(model, voice) };
+  const encode = audio => vercel ? { type: 'input-audio-append', audio } : { event_type: 'input.audio.append', data: audio };
+  callSocket(socket, setup, encode, raw => {
+    const event = vercel ? raw : googleCallEvent(raw);
+    const result = publishCall(event);
+    if (!result) return;
+    socket.send(JSON.stringify(vercel ? { type: 'conversation-item-create', item: {
+      type: 'function-call-output', name: event.name, callId: event.callId, output: JSON.stringify(result),
+    } } : { event_type: 'function_result', name: event.name, call_id: event.callId, is_error: result.status === 'rejected', result }));
+  });
 }
 
 // Node 22's WebSocket client accepts handshake headers. Keep the key out of URLs.
@@ -450,10 +591,11 @@ function microphoneFrames(socket, encode) {
     socket.send(encode(data));
   });
   frames.on('close', () => {
-    if (action !== 'call' || vercel || socket.readyState !== 1) process.exit(0);
-    // Cancel rather than detach the live interaction when the browser hangs up.
+    if (action !== 'call' || socket.readyState !== 1) process.exit(0);
     socket.onclose = () => process.exit(0);
-    socket.send(JSON.stringify({ event_type: 'interaction.cancel' }));
+    // Google Direct must cancel rather than detach. Closing the WebSocket
+    // itself ends a metered OpenRouter or Vercel session.
+    if (provider === 'google') socket.send(JSON.stringify({ event_type: 'interaction.cancel' }));
     socket.close();
     setTimeout(() => process.exit(0), 500).unref();
   });
@@ -469,7 +611,8 @@ export async function runVoice() {
       const candidates = selected ? [selected] : voiceProviders;
       return emit(Object.fromEntries(candidates.map(p => [p.id, !!credential(p.auth, true)])));
     }
-    if (!selected || (action === 'listen' && !selected.stream) || (action === 'live' && !selected.live)) process.exit(20);
+    if (!selected || (action === 'listen' && !selected.stream) || (action === 'access' && !selected.transcribers) ||
+        (action === 'live' && !['webrtc', 'gateway'].includes(selected.live))) process.exit(20);
     const key = credential(selected.auth, false);
     if (!key) process.exit(23);
     if (action === 'call') {
@@ -477,10 +620,10 @@ export async function runVoice() {
       if (!validCall(selected, model, voice)) process.exit(20);
       return workspaceCall(key, model, voice);
     }
-    if (action === 'access' && vercel) return await checkAccess(key);
+    if (action === 'access') return await checkAccess(key);
     if (action === 'listen' || action === 'transcribe') {
       const stt = process.argv[4];
-      if (vercel ? !Object.hasOwn(gatewaySTT, stt) : stt !== undefined) process.exit(20);
+      if (selected.transcribers ? !Object.hasOwn(selected.transcribers, stt) : stt !== undefined) process.exit(20);
       if (action === 'listen') return listen(key, stt);
       return await transcribe(key, stt);
     }

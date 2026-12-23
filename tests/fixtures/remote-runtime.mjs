@@ -2,7 +2,7 @@
 // ---
 // name: remote-runtime.mjs
 // description: Isolated Docker, Pi and speech-provider stand-ins for Remote Hub integration tests.
-// version: 1.5.0
+// version: 1.6.0
 // updated: 2026.12.23
 // ---
 import assert from 'node:assert/strict';
@@ -51,10 +51,10 @@ if (basename(process.argv[1]) === 'pi') {
   assert.ok(['1', '2', '3'].some(n => n.repeat(64) === id));
   if (id.startsWith('3')) process.env.OPENROUTER_API_KEY = key + 'openrouter';
   const call = action === 'call';
-  const transcribe = gateway && (action === 'listen' || action === 'transcribe');
-  const grok = gateway && (transcribe ? args[10] === 'grok' : args[10] === 'grok-voice-3.0');
+  const transcribe = (gateway || router) && (action === 'listen' || action === 'transcribe');
+  const grok = transcribe ? args[10] === 'grok' : args[10] === (router ? 'grok-voice' : 'grok-voice-3.0');
   assert.equal(args.length, call ? 12 : transcribe ? 11 : 10);
-  if (transcribe) assert.ok(['gemini', 'grok'].includes(args[10]));
+  if (transcribe) assert.ok(['gemini', 'grok'].includes(args[10]) || (router && args[10] === 'whisper'));
   function checkOptions(options) {
     if (grok) {
       assert.deepEqual(Object.keys(options), ['xai']);
@@ -66,6 +66,21 @@ if (basename(process.argv[1]) === 'pi') {
     const u = new URL(url);
     assert.equal(u.origin, router ? 'https://openrouter.ai' : gateway ? 'https://ai-gateway.vercel.sh' : 'https://generativelanguage.googleapis.com');
     assert.equal(init.redirect, 'error');
+    if (action === 'access' && router) {
+      assert.equal(init.headers.authorization, 'Bearer ' + key + 'openrouter');
+      assert.equal(init.method ?? 'GET', 'GET');
+      assert.equal(init.body, undefined);
+      if (u.pathname === '/api/alpha/realtime/models') {
+        if (id.startsWith('3')) return new Response(key, { status: 503 });
+        const model = (id, event_schema) => ({ id, endpoints: [{ event_schema, private: key }] });
+        return Response.json({ data: [model('google/gemini-live-1', 'openai_realtime'),
+          model('google/gemini-3.8-live', 'some_other_protocol'), model('x-ai/grok-voice', 'openai_realtime'), model(key, 'openai_realtime')] });
+      }
+      assert.equal(u.pathname, '/api/v1/models/user');
+      assert.equal(u.searchParams.get('output_modalities'), 'transcription,speech');
+      return Response.json({ data: ['google/gemini-3.5-transcribe', 'x-ai/grok-stt-2.0', 'openai/whisper-1',
+        'google/gemini-3.8-flash-lite-tts', key].map(id => ({ id })) });
+    }
     if (action === 'access') {
       assert.equal(init.method, 'GET');
       assert.equal(init.body, undefined);
@@ -95,10 +110,16 @@ if (basename(process.argv[1]) === 'pi') {
       assert.equal(init.headers['x-goog-api-key'], undefined);
       if (action === 'transcribe') {
         assert.equal(u.pathname, '/api/v1/audio/transcriptions');
-        assert.equal(data.model, 'google/gemini-3.5-transcribe');
+        const models = { gemini: 'google/gemini-3.5-transcribe', grok: 'x-ai/grok-stt-2.0', whisper: 'openai/whisper-1' };
+        assert.equal(data.model, models[args[10]]);
+        assert.equal(data.response_format, 'json');
         assert.equal(data.input_audio.format, 'wav');
-        assert.equal(Buffer.from(data.input_audio.data, 'base64').readUInt32LE(24), 16000);
-        return Response.json({ text: 'OpenRouter dictation', private: key });
+        assert.equal(!!data.keyterms, args[10] !== 'whisper');
+        const audio = Buffer.from(data.input_audio.data, 'base64');
+        assert.equal(audio.readUInt32LE(24), 16000);
+        if (audio.length === 3246) return Response.json({ error: { message: 'No endpoints matching your data policy: ' + key } }, { status: 404 });
+        if (audio.length === 3248) return new Response(key, { status: 400 });
+        return Response.json({ text: args[10] === 'gemini' ? 'OpenRouter dictation' : args[10] + ' dictation', private: key });
       }
       assert.equal(u.pathname, '/api/v1/audio/speech');
       assert.equal(data.model, 'google/gemini-3.8-flash-lite-tts');
@@ -177,7 +198,15 @@ if (basename(process.argv[1]) === 'pi') {
     readyState = 1;
     frames = 0;
     constructor(url, { headers }) {
-      if (gateway) {
+      if (router) {
+        assert.ok(call);
+        assert.equal(url.origin, 'wss://openrouter.ai');
+        assert.equal(url.pathname, '/api/alpha/realtime');
+        assert.equal(url.searchParams.get('model'), (grok ? 'x-ai/' : 'google/') + args[10]);
+        assert.deepEqual(JSON.parse(url.searchParams.get('provider')), { allow_fallbacks: false });
+        assert.deepEqual([...url.searchParams.keys()], ['model', 'provider']);
+        assert.deepEqual(headers, { authorization: 'Bearer ' + key + 'openrouter' });
+      } else if (gateway) {
         assert.equal(headers.authorization, 'Bearer ' + key + 'vercel-ai-gateway');
         assert.equal(new URL(url).pathname, call ? '/v4/ai/realtime-model' : '/v4/ai/transcription-model');
         const model = call ? (grok ? 'spacexai/' : 'google/') + args[10] :
@@ -203,6 +232,52 @@ if (basename(process.argv[1]) === 'pi') {
     close() { this.onclose(); }
     send(data) {
       const reply = value => this.onmessage({ data: JSON.stringify(value) });
+      if (router) {
+        const msg = JSON.parse(data);
+        if (msg.type === 'session.update') {
+          assert.equal(msg.session.type, 'realtime');
+          assert.deepEqual(msg.session.tools.map(t => t.name), ['propose_task']);
+          assert.equal(msg.session.delegation, undefined);
+          assert.deepEqual(msg.session.audio.input, { format: { type: 'audio/pcm', rate: 16000 },
+            transcription: {}, turn_detection: { type: 'server_vad' } });
+          assert.equal(msg.session.audio.output.voice, grok ? 'eve' : args[11]);
+          if (grok) assert.equal(msg.session.audio.output.format.rate, 24000);
+          reply({ type: 'openrouter.session.started', session_id: key });
+          reply({ type: 'error', error: { code: 'session_option_ignored', message: key } });
+          if (args[11] === 'Zephyr') return reply({ type: 'error', error: { code: 'budget_exhausted', message: key } });
+          return reply({ type: 'session.updated', private: key });
+        }
+        if (msg.type === 'conversation.item.create') {
+          assert.ok(!grok || this.completed);
+          assert.equal(msg.item.type, 'function_call_output');
+          assert.equal(msg.item.call_id, 'draft');
+          assert.deepEqual(JSON.parse(msg.item.output), { status: 'draft_only_awaiting_on_screen_review' });
+          this.answered = true;
+          if (!grok) reply({ type: 'input_audio_buffer.speech_started' });
+          return;
+        }
+        if (msg.type === 'response.create') {
+          assert.ok(grok && this.answered);
+          return reply({ type: 'input_audio_buffer.speech_started' });
+        }
+        assert.equal(msg.type, 'input_audio_buffer.append');
+        assert.equal(Buffer.from(msg.audio, 'base64').length, 1600);
+        if (++this.frames !== 1) return;
+        const draft = { type: 'response.function_call_arguments.done', call_id: 'draft', name: 'propose_task',
+          arguments: JSON.stringify({ task: 'check tests', private: key }) };
+        if (grok) {
+          reply({ type: 'response.created', response: { id: 'old' } });
+          reply({ ...draft, response_id: 'old', call_id: 'cancelled' });
+          reply({ type: 'response.done', response: { id: 'old', status: 'cancelled' } });
+        }
+        reply({ type: 'conversation.item.input_audio_transcription.completed', transcript: 'check tests', private: key });
+        reply({ type: 'response.created', response: { id: 'r', private: key } });
+        reply({ type: 'response.output_audio.delta', response_id: 'r', delta: 'AAAAAA==', private: key });
+        reply({ ...draft, response_id: 'r' });
+        this.completed = true;
+        if (grok) reply({ type: 'response.done', response: { id: 'r', status: 'completed' } });
+        return;
+      }
       if (call && !gateway) {
         const msg = JSON.parse(data);
         if (msg.event_type === 'interaction.create') {

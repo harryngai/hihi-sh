@@ -1,7 +1,7 @@
 // ---
 // name: voice-audio.js
 // description: Browser audio capture, bounded voice transport, playback and calls via WebRTC or WebSocket.
-// version: 1.6.0
+// version: 1.7.0
 // updated: 2026.12.23
 // ---
 function endpoint(action, prefs) {
@@ -198,9 +198,9 @@ export function liveEvents({ caption, propose, status, fail }, send) {
 // A workspace call sends only PCM to the paired Hub. A direct Vercel call
 // sends its short-lived, model-bound secret only to the fixed Gateway host.
 async function socketCall(context, prefs, media, signal, handlers) {
-  const service = prefs.live === "webrtc" ? "Google" : "Vercel";
+  const service = { webrtc: "Google", gateway: "Vercel", router: "OpenRouter" }[prefs.live];
   const model = prefs.liveModel;
-  const relay = prefs.relay === true;
+  const relay = prefs.live === "router" || prefs.relay === true;
   let socket, setup, opened = false;
   if (relay) {
     const url = new URL(endpoint("call", prefs), location.href);
@@ -220,7 +220,7 @@ async function socketCall(context, prefs, media, signal, handlers) {
     url.searchParams.set("ai-model-id", data.modelId);
     socket = new WebSocket(url, ["ai-gateway-realtime.v1", "ai-gateway-auth." + data.token]);
   }
-  const setupHint = service === "Vercel" ? "Check Vercel access in Voice settings." : "Check model access or choose another Conversation model.";
+  const setupHint = service === "Google" ? "Check model access or choose another Conversation model." : `Check ${service} access in Voice settings.`;
   const timeout = setTimeout(() => handlers.fail(`${service} call timed out.`), 30000);
   const gain = context.createGain();
   gain.connect(context.destination);
@@ -344,8 +344,8 @@ async function socketCall(context, prefs, media, signal, handlers) {
 }
 
 export async function call(context, prefs, media, signal, handlers) {
-  if (prefs.live !== "gateway" && prefs.live !== "webrtc") throw new Error("Conversation is unavailable with this provider.");
-  if (prefs.live === "gateway" || prefs.relay) return socketCall(context, prefs, media, signal, handlers);
+  if (!["gateway", "webrtc", "router"].includes(prefs.live)) throw new Error("Conversation is unavailable with this provider.");
+  if (prefs.live !== "webrtc" || prefs.relay) return socketCall(context, prefs, media, signal, handlers);
   if (!window.RTCPeerConnection) throw new Error("WebRTC is unavailable. Try connecting via the workspace.");
   const pc = new RTCPeerConnection();
   const audio = new Audio();

@@ -1,7 +1,7 @@
 // ---
 // name: remote-voice.test.mjs
 // description: Local paired Remote Hub integration tests with synthetic audio and no real credentials.
-// version: 1.5.0
+// version: 1.6.0
 // updated: 2026.12.23
 // ---
 import assert from 'node:assert/strict';
@@ -68,7 +68,9 @@ test('workspace discovery returns only usable voice capabilities without fetchin
   assert.equal((await discover(channel, { cookie: await pair() })).status, 403);
   const result = await discover(channel);
   assert.match(result.headers.get('cache-control'), /no-store/);
-  const router = { id: 'openrouter', name: 'OpenRouter', stream: false, live: null };
+  const router = { id: 'openrouter', name: 'OpenRouter', stream: false, live: 'router',
+    models: { 'gemini-live-1': 'Gemini Live 1', 'gemini-3.8-live': 'Gemini 3.8 Live', 'grok-voice': 'Grok Voice · Eve' },
+    fixedVoices: { 'grok-voice': 'eve' }, transcribers: { gemini: 'Gemini 3.5 Transcribe', grok: 'Grok STT 2.0', whisper: 'Whisper 1' } };
   const models = { 'gemini-live-1': 'Gemini Live 1', 'gemini-live-duplex-1': 'Gemini Live Duplex 1 · best in English' };
   assert.deepEqual(await result.json(), { providers: [
     { id: 'google', name: 'Google Direct', stream: true, live: 'webrtc', models },
@@ -86,11 +88,21 @@ test('workspace discovery returns only usable voice capabilities without fetchin
   assert.equal((await post('status', {}, {}, channel, '__proto__')).status, 400);
 });
 
-test('OpenRouter accepts dictation and speech but never realtime or caption sockets', { timeout: 10000 }, async t => {
+test('OpenRouter accepts batch transcription and speech but no direct tokens or live captions', { timeout: 10000 }, async t => {
   const { post, select, open } = await session(t);
   const { channel } = await select('hihi-cli-00003');
   const request = (action, data) => post(action, data, {}, channel, 'openrouter');
   assert.deepEqual(await (await request('transcribe', Buffer.alloc(3200))).json(), { text: 'OpenRouter dictation' });
+  const recorded = (transcriber, size = 3200) => post('transcribe', Buffer.alloc(size), {}, channel, 'openrouter', { transcriber });
+  for (const id of ['grok', 'whisper']) assert.deepEqual(await (await recorded(id)).json(), { text: id + ' dictation' });
+  for (const id of ['constructor', 'other/model']) assert.equal((await recorded(id)).status, 400);
+  for (const [size, reason] of [[3202, /policy/], [3204, /rejected the recording/]]) {
+    const result = await recorded('gemini', size);
+    assert.equal(result.status, 424);
+    const body = await result.json();
+    assert.match(body.error, reason);
+    assert.doesNotMatch(body.error, /offline-fixture/);
+  }
   const readout = { text: 'hello', quality: 'lite', voice: 'Kore' };
   const wav = await request('speak', readout);
   assert.equal(wav.headers.get('content-type'), 'audio/wav');
@@ -100,6 +112,57 @@ test('OpenRouter accepts dictation and speech but never realtime or caption sock
   assert.doesNotMatch(await quota.text(), /offline-fixture/);
   assert.equal((await request('live', { voice: 'Kore', model: 'gemini-live-1' })).status, 400);
   await once(open('/api/voice/listen?channel=' + channel + '&provider=openrouter'), 'error');
+});
+
+test('OpenRouter checks the two key-filtered catalogs independently and returns only fixed verdicts', { timeout: 10000 }, async t => {
+  const { post, pair, channel, select } = await session(t);
+  assert.equal((await post('access', {}, { cookie: await pair() }, channel, 'openrouter')).status, 403);
+  const check = async id => (await post('access', {}, {}, id, 'openrouter')).json();
+  const results = { 'gemini:batch': 'listed', 'grok:batch': 'listed', 'whisper:batch': 'listed', lite: 'listed', flash: 'unlisted' };
+  assert.deepEqual(await check(channel), {
+    ...results, 'gemini-live-1': 'listed', 'gemini-3.8-live': 'unlisted', 'grok-voice': 'listed',
+  });
+  const other = await select('hihi-cli-00003');
+  assert.deepEqual(await check(other.channel), {
+    ...results, 'gemini-live-1': 'unknown', 'gemini-3.8-live': 'unknown', 'grok-voice': 'unknown',
+  });
+});
+
+test('OpenRouter calls keep credentials in the workspace and drop cancelled drafts', { timeout: 10000 }, async t => {
+  const { channel, open, socket, pair } = await session(t);
+  const path = (model, voice) => '/api/voice/call?' + new URLSearchParams({ provider: 'openrouter', channel, model, voice });
+  const gemini = path('gemini-live-1', 'Kore');
+  await once(open(gemini, { origin: 'https://other.test' }), 'error');
+  await once(open(gemini, { cookie: await pair() }), 'error');
+  await once(open(path('grok-voice-3.0', 'eve')), 'error');
+  await once(open(path('grok-voice', 'Kore')), 'error');
+  const refused = open(path('gemini-live-1', 'Zephyr'));
+  const [failure] = await once(refused, 'message');
+  assert.match(failure.data, /billing/);
+  assert.doesNotMatch(failure.data, /offline-fixture/);
+  const pi = [];
+  socket.onmessage = e => pi.push(JSON.parse(e.data));
+  for (const url of [gemini, path('grok-voice', 'eve')]) {
+    const events = [];
+    const ws = open(url);
+    ws.onmessage = e => {
+      const event = JSON.parse(e.data);
+      events.push(event);
+      if (event.type === 'session-created') ws.send(new Int16Array(800));
+      if (event.type === 'speech-started') ws.close();
+    };
+    await once(ws, 'close');
+    assert.deepEqual(events, [
+      { type: 'session-created' },
+      ...(url === gemini ? [] : [{ type: 'response-created', responseId: 'old' }]),
+      { type: 'input-transcription-completed', transcript: 'check tests' },
+      { type: 'response-created', responseId: 'r' },
+      { type: 'audio-delta', responseId: 'r', delta: 'AAAAAA==' },
+      { type: 'function-call-arguments-done', name: 'propose_task', arguments: '{"task":"check tests"}' },
+      { type: 'speech-started' },
+    ]);
+  }
+  assert.ok(pi.every(e => e.type === 'response'));
 });
 
 test('Google batch audio, readout and WebRTC use fixed models, scoped auth and a draft-only tool', { timeout: 15000 }, async t => {
@@ -130,7 +193,7 @@ test('Google batch audio, readout and WebRTC use fixed models, scoped auth and a
 test('Google Direct workspace calls bypass WebRTC and filter Gemini Live events', { timeout: 10000 }, async t => {
   const { open, socket, channel } = await session(t);
   const path = '/api/voice/call?provider=google&model=gemini-live-1&voice=Kore&channel=' + channel;
-  await once(open(path.replace('google', 'openrouter')), 'error');
+  await once(open(path.replace('google', 'unknown')), 'error');
   await once(open(path, { origin: 'https://other.test' }), 'error');
   const pi = [];
   socket.onmessage = e => pi.push(JSON.parse(e.data));

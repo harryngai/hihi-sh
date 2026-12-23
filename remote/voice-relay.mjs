@@ -1,7 +1,7 @@
 // ---
 // name: voice-relay.mjs
 // description: Short-lived, device-bound pipes to the selected voice adapter in a verified Pi container.
-// version: 1.5.0
+// version: 1.6.0
 // updated: 2026.12.23
 // ---
 import { spawn } from 'node:child_process';
@@ -38,9 +38,9 @@ export function voiceTarget(url, device) {
   const discover = url.pathname === '/api/voice/status' && id === null;
   const provider = discover ? null : voiceProviders.find(p => p.id === id);
   if (!['hk', 'auto', 'en'].includes(lang) || (!discover && !provider) ||
-      (url.pathname === '/api/voice/access' && provider?.id !== 'vercel') ||
+      (url.pathname === '/api/voice/access' && !provider?.transcribers) ||
       (url.pathname === '/api/voice/listen' && !provider?.stream) ||
-      (url.pathname === '/api/voice/live' && !provider?.live)) return { status: 400 };
+      (url.pathname === '/api/voice/live' && !['webrtc', 'gateway'].includes(provider?.live))) return { status: 400 };
   let stt = url.searchParams.get('transcriber');
   if (provider?.transcribers && ['/api/voice/listen', '/api/voice/transcribe'].includes(url.pathname)) {
     stt ??= 'gemini'; // Older clients only supported Gemini.
@@ -107,6 +107,9 @@ const failures = new Map([
   [providerExit.liveSetup, [424, 'Gemini Live rejected the session. Check model access and voice settings.']],
   [providerExit.liveToken, [424, 'Gemini Live could not issue a call token. Try connecting via the workspace.']],
   [providerExit.webrtc, [424, 'Google WebRTC negotiation failed. Try connecting via the workspace.']],
+  [providerExit.routerConnect, [424, 'Could not open OpenRouter Realtime. Check workspace connectivity, alpha access, Global region and available credits.']],
+  [providerExit.routerPolicy, [424, 'OpenRouter policy prevents this request. Check permitted models in Voice settings.']],
+  [providerExit.routerSTT, [424, 'OpenRouter rejected the recording. Check access or choose another transcription model.']],
 ]);
 
 export async function voiceRequest(req, res, url, device, json) {
@@ -178,7 +181,7 @@ export async function voiceRequest(req, res, url, device, json) {
               .map(({ id, name, stream, live, models, fixedVoices, transcribers }) => ({ id, name, stream, live, models, fixedVoices, transcribers }));
             return json(res, 200, { providers });
           }
-          if (action === 'access') return json(res, 200, safeAccess(result));
+          if (action === 'access') return json(res, 200, safeAccess(target.provider.id, result));
           if (action === 'transcribe' && typeof result.text === 'string' && result.text.length <= 4000) return json(res, 200, { text: result.text });
           if (action === 'live' && target.provider.live === 'gateway') {
             if (typeof result.token === 'string' && /^vcst_[\w.-]{1,4096}$/.test(result.token)) {

@@ -1,7 +1,7 @@
 ---
 name: hihi CLI changelog
 description: User-facing changes to hihi CLI.
-version: "1.0.17"
+version: "1.0.18"
 updated: 2026.12.23
 ---
 
@@ -11,6 +11,8 @@ updated: 2026.12.23
 
 ### Added
 
+- Use OpenRouter Realtime (alpha) for Conversation through the paired workspace. Check the models listed for the selected key, or choose Gemini, Grok STT or Whisper for transcription.
+- Finish and transcribe a Pi Assistant recording manually when local pause detection misses the end of a request.
 - Check Vercel model eligibility, including Zero Data Retention restrictions, before recording. Choose Grok STT for dictation and Pi Assistant or Grok Voice 3.0 for Conversation without changing team policy.
 - Offer a workspace WebSocket connection for Google Direct and Vercel calls, with separate route preferences for each provider. Add Gemini 3.8 Live on Vercel.
 
