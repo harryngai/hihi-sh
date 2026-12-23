@@ -1,7 +1,7 @@
 // ---
 // name: remote-voice.test.mjs
 // description: Local paired Remote Hub integration tests with synthetic audio and no real credentials.
-// version: 1.8.0
+// version: 1.9.0
 // updated: 2026.12.23
 // ---
 import assert from 'node:assert/strict';
@@ -68,12 +68,12 @@ test('workspace discovery returns only usable voice capabilities without fetchin
   assert.equal((await discover(channel, { cookie: await pair() })).status, 403);
   const result = await discover(channel);
   assert.match(result.headers.get('cache-control'), /no-store/);
-  const router = { id: 'openrouter', name: 'OpenRouter', stream: false, live: 'router',
+  const router = { id: 'openrouter', name: 'OpenRouter', stream: false, live: 'router', search: 'exa',
     models: { 'gemini-live-1': 'Gemini Live 1', 'gemini-3.8-live': 'Gemini 3.8 Live', 'grok-voice': 'Grok Voice · Eve' },
     fixedVoices: { 'grok-voice': 'eve' }, transcribers: { gemini: 'Gemini 3.5 Transcribe', grok: 'Grok STT 2.0', whisper: 'Whisper 1' } };
   const models = { 'gemini-live-1': 'Gemini Live 1', 'gemini-live-duplex-1': 'Gemini Live Duplex 1 · best in English' };
   assert.deepEqual(await result.json(), { providers: [
-    { id: 'google', name: 'Google Direct', stream: true, live: 'webrtc', models },
+    { id: 'google', name: 'Google Direct', stream: true, live: 'webrtc', search: 'google', models },
     { id: 'vercel', name: 'Vercel AI Gateway', stream: true, live: 'gateway',
       models: { ...models, 'gemini-3.8-live': 'Gemini 3.8 Live', 'grok-voice-3.0': 'Grok Voice 3.0 · Eve' },
       fixedVoices: { 'grok-voice-3.0': 'eve' }, transcribers: { gemini: 'Gemini Transcribe 1', grok: 'Grok STT' } },
@@ -194,6 +194,47 @@ test('Google batch audio, readout and WebRTC use fixed models, scoped auth and a
   assert.match((await rejected.json()).error, /WebRTC negotiation/);
 });
 
+test('search is opt-in for each Google call and never accepts arbitrary tools or truthy strings', { timeout: 10000 }, async t => {
+  const { post, channel } = await session(t);
+  const params = { model: 'gemini-live-duplex-1', voice: 'Kore', offer: 'v=0\r\nm=audio 9 RTP/AVP 0\r\n',
+    tools: [{ type: 'google_search' }, { type: 'web_fetch' }] };
+  for (const search of [null, 'true', 1, {}]) assert.equal((await post('live', { ...params, search })).status, 400);
+  assert.equal((await post('live', { ...params, search: true }, {}, channel, 'vercel')).status, 400);
+  assert.equal((await post('speak', { voice: 'Kore', text: 'test', search: true })).status, 400);
+  for (const search of [undefined, true, false]) {
+    const result = await post('live', { ...params, search });
+    assert.deepEqual(await result.json(), { answer: search ? 'v=0\r\na=search\r\n' : 'v=0\r\n' });
+  }
+});
+
+test('workspace search limits opt-in to supported calls, filters private events and preserves task review', { timeout: 10000 }, async t => {
+  const { channel, open, socket } = await session(t);
+  const path = '/api/voice/call?model=gemini-live-1&voice=Kore&channel=' + channel;
+  for (const params of ['provider=vercel&search=1', 'provider=google&search=true', 'provider=google&search=1&search=1']) {
+    await once(open(path + '&' + params), 'error');
+  }
+  const pi = [];
+  socket.onmessage = e => pi.push(e.data);
+  for (const provider of ['google', 'openrouter']) {
+    const ws = open(path + '&provider=' + provider + '&search=1');
+    const events = [];
+    ws.onmessage = e => {
+      const event = JSON.parse(e.data);
+      events.push(event);
+      if (event.type === 'session-created') ws.send(new Int16Array(800));
+      if (event.type === 'speech-started') ws.close();
+    };
+    await once(ws, 'close');
+    const display = provider === 'google' ? { suggestions: ['<a href="https://www.google.com/search?q=test">test</a>'] } : {};
+    assert.deepEqual(events.filter(e => e.type === 'search'), [
+      { type: 'search', state: 'started' }, { type: 'search', state: 'completed', ...display },
+    ]);
+    assert.doesNotMatch(JSON.stringify(events), /offline-fixture/);
+    assert.deepEqual(events.filter(e => e.name).map(e => e.name), ['propose_task']);
+  }
+  assert.ok(pi.every(data => JSON.parse(data).type === 'response'));
+});
+
 test('WebRTC accepts overlapping text and binary captions without starting another mic meter', async t => {
   const controller = new AbortController();
   const channel = { close() {} }, track = {}, media = { getAudioTracks: () => [track] };
@@ -215,7 +256,10 @@ test('WebRTC accepts overlapping text and binary captions without starting anoth
     setRemoteDescription() {}
     close() {}
   };
-  t.mock.method(globalThis, 'fetch', async () => Response.json({ answer: 'answer' }));
+  t.mock.method(globalThis, 'fetch', async (_, init) => {
+    assert.equal(JSON.parse(init.body).search, true);
+    return Response.json({ answer: 'answer' });
+  });
   t.mock.method(globalThis, 'setInterval', fn => { tick = fn; return fn; });
   t.mock.method(globalThis, 'clearInterval', id => { if (id === tick) tick = null; });
   const analyser = { fftSize: 2, getFloatTimeDomainData: data => data.set([0.25, -0.25]) };
@@ -226,10 +270,11 @@ test('WebRTC accepts overlapping text and binary captions without starting anoth
       return { connect(node) { assert.equal(node, analyser); }, disconnect() { disconnected = true; } };
     },
   };
-  const prefs = { provider: 'google', live: 'webrtc', liveModel: 'gemini-live-duplex-1' };
+  const searches = [];
+  const prefs = { provider: 'google', live: 'webrtc', liveModel: 'gemini-live-duplex-1', search: true };
   await call(context, prefs, media, controller.signal, {
     status: label => statuses.push(label), level: rms => levels.push(rms),
-    caption: (...args) => captions.push(args), fail: assert.fail,
+    caption: (...args) => captions.push(args), search: (...args) => searches.push(args), fail: assert.fail,
   });
   channel.readyState = 'open';
   channel.onopen();
@@ -238,6 +283,9 @@ test('WebRTC accepts overlapping text and binary captions without starting anoth
   assert.equal(incoming.binaryType, 'arraybuffer');
   const binary = event => incoming.onmessage({ data: new TextEncoder().encode(JSON.stringify(event)).buffer });
   const send = event => channel.onmessage({ data: JSON.stringify(event) });
+  binary({ event_type: 'step.start', step: { type: 'google_search_call', arguments: { queries: ['private'] } } });
+  send({ event_type: 'step.delta', delta: { type: 'google_search_result', result: [{ search_suggestions: 'widget' }] } });
+  assert.deepEqual(searches, [['started'], ['completed', ['widget']]]);
   binary({ event_type: 'output.transcript.start', transcript_id: 'u', source: 'user' });
   send({ event_type: 'output.transcript.start', transcript_id: 'm', source: 'model' });
   binary({ event_type: 'output.transcript.delta', transcript_id: 'u', text: '請檢查 ' });

@@ -1,7 +1,7 @@
 // ---
 // name: voice.js
 // description: Workspace-scoped voice discovery, composer dictation and reviewed Pi tasks.
-// version: 1.8.0
+// version: 1.9.0
 // updated: 2026.12.23
 // ---
 import { call, captions, capture, microphone, play, post, transcribe, utterance } from "./voice-audio.js";
@@ -112,12 +112,64 @@ function preferences() {
   return prefs;
 }
 
+// Keep Google's supplied suggestion chips and light/dark styling together.
+// Parse inertly. A workspace is not trusted to inject page markup, load any
+// resources, or navigate anywhere other than a Google search result.
+function searchWidget(html) {
+  const template = document.createElement("template");
+  template.innerHTML = html;
+  const nodes = template.content.querySelectorAll("*");
+  if (nodes.length > 200 || !template.content.querySelector("a[href]")) return;
+  // Reject imports, escapes and resource-loading functions even inside
+  // quoted strings. Never reparse the validated nodes as HTML.
+  const safeStyle = css => !/\\|@(?!media\b)|host/i.test(css) &&
+    !css.replace(/\b(?:media|and|calc|rgba?|hsla?|light-dark|linear-gradient|var|min|max|clamp)\s*\(/gi, "").includes("(");
+  for (const node of nodes) {
+    const tag = node.localName;
+    const svg = node.namespaceURI === "http://www.w3.org/2000/svg";
+    if (svg ? !/^(svg|g|path|circle|rect|title)$/.test(tag) :
+        node.namespaceURI !== "http://www.w3.org/1999/xhtml" || !/^(div|span|a|style)$/.test(tag)) return;
+    for (const { name, value } of node.attributes) {
+      if (/^(class|title|role|aria-label|aria-hidden|dir)$/.test(name)) continue;
+      if (tag === "a" && /^(href|target|rel)$/.test(name)) continue;
+      if (svg && /^(xmlns|width|height|viewBox|d|x|y|cx|cy|r|fill-rule|clip-rule|transform)$/.test(name)) continue;
+      if (!/^(style|fill|stroke)$/.test(name) || !safeStyle(value)) return;
+    }
+    if (tag === "style" && !safeStyle(node.textContent)) return;
+    if (tag === "a") {
+      if (!/^https:\/\/(?:www\.google\.com\/search\?|vertexaisearch\.cloud\.google\.com\/grounding-api-redirect\/)/.test(node.getAttribute("href"))) return;
+      node.target = "_blank";
+      node.rel = "noopener noreferrer";
+    }
+  }
+  const host = document.createElement("div");
+  host.attachShadow({ mode: "closed" }).append(template.content);
+  return host;
+}
+
+function showSearch(status, suggestions, state, items = []) {
+  const labels = { started: "Searching…", completed: "Search done", failed: "Search failed", cancelled: "Search cancelled" };
+  if (!Object.hasOwn(labels, state)) return;
+  status.textContent = labels[state];
+  if (state === "started") return;
+  suggestions.replaceChildren();
+  if (state !== "completed") return;
+  if (!Array.isArray(items) || !items.length || items.length > 5 ||
+      !items.every(s => typeof s === "string") || items.join("").length > 49152) return;
+  for (const item of items) {
+    const widget = searchWidget(item);
+    if (widget) suggestions.append(widget);
+    else status.textContent = "Suggestions unavailable";
+  }
+}
+
 export function setupVoice({ editor, submit, workspace, busy, extractText }) {
   const panel = byId("panel"), mic = byId("btn"), start = byId("start"), draft = byId("draft");
   const quiet = byId("quiet"), mute = byId("mute"), task = byId("task"), note = byId("test-note");
   const caption = byId("captions"), state = byId("state"), error = byId("error"), clock = byId("clock");
   const subtitles = byId("subtitles"), caller = byId("you"), reply = byId("ai");
   const pi = byId("pi"), readResult = byId("read-result");
+  const webSearch = byId("search"), webStatus = byId("search-status"), suggestions = byId("suggestions");
   const prefs = preferences();
   const testHint = note.textContent;
   const agent = byId("agent");
@@ -276,7 +328,16 @@ export function setupVoice({ editor, submit, workspace, busy, extractText }) {
     if (phase === "working") hint = "Mic off. Closing voice will not stop Pi.";
     if (pause) hint = pause.enabled ? "Mic and audio paused. The call resumes after review or readout." : "The call stays connected. Your mic stays muted.";
     else if (phase === "call") hint = "Only approved requests go to Pi. The live model cannot see Pi replies.";
-    if (idle) hint += " Provider charges may apply.";
+    const searchable = ["google", "exa"].includes(selected?.search);
+    byId("search-label").hidden = !idle || !live || !selected?.live;
+    webSearch.disabled = !searchable;
+    webStatus.hidden = suggestions.hidden = !!pause;
+    if (idle && live && searchable && webSearch.checked) {
+      hint = selected.search === "exa" ?
+        "This call sends searches to Exa via OpenRouter. Separate fees and retention apply. Not for ZDR-only data." :
+        "This call can use Google Search. Google keeps prompts, context and replies for 30 days. Extra fees may apply.";
+    } else if (idle && live && selected?.live && !searchable) hint = "Web search is unavailable here. Provider charges may apply.";
+    else if (idle) hint += " Provider charges may apply.";
     const { relay, recognition, transcriber: stt } = config();
     const route = live && selected?.live ? (relay ? " via workspace" : selected.live === "webrtc" ? " · WebRTC" : " direct") : "";
     const manual = mode === "assistant" && recognition === "batch" && phase === "recording";
@@ -330,6 +391,10 @@ export function setupVoice({ editor, submit, workspace, busy, extractText }) {
     pause?.readout?.abort();
     active = media = remoteAudio = frames = proposal = job = pause = null;
     phase = next;
+    // Consent is for one call only, never a browser or workspace preference.
+    webSearch.checked = false;
+    webStatus.textContent = "";
+    suggestions.replaceChildren();
     pi.textContent = "";
     panel.style.removeProperty("--level");
     clock.textContent = caption.textContent = error.textContent = draft.value = "";
@@ -462,6 +527,7 @@ export function setupVoice({ editor, submit, workspace, busy, extractText }) {
 
   function begin() {
     if (phase !== "idle" || panel.hidden || start.disabled) return;
+    const search = mode === "live" && !webSearch.disabled && webSearch.checked;
     state.textContent = "Connecting…";
     void run("connecting", async (signal, lost) => {
       const options = config();
@@ -476,7 +542,12 @@ export function setupVoice({ editor, submit, workspace, busy, extractText }) {
       if (mode === "live") {
         options.name = selected.fixedVoices?.[options.liveModel] ?? options.name;
         reply.dataset.empty = options.live === "router" && options.liveModel.startsWith("gemini-") ? "Audio only via OpenRouter" : "…";
+        options.search = search;
+        if (search) webStatus.textContent = "Search on";
         const audio = await call(context, options, media, signal, {
+          search: search ? (state, items) => {
+            if (!signal.aborted && !pause) showSearch(webStatus, suggestions, state, items);
+          } : undefined,
           fail: lost, level,
           status(label) {
             if (signal.aborted || pause) return;
@@ -630,6 +701,7 @@ export function setupVoice({ editor, submit, workspace, busy, extractText }) {
   }
   byId("done").addEventListener("click", returnToDock);
   options.addEventListener("click", event => { if (event.target === options) returnToDock(); });
+  webSearch.addEventListener("input", render);
   byId("cc").addEventListener("input", () => {
     if (!prefs.cc) caller.textContent = reply.textContent = "";
     render();

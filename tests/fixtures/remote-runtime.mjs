@@ -2,7 +2,7 @@
 // ---
 // name: remote-runtime.mjs
 // description: Isolated Docker, Pi and speech-provider stand-ins for Remote Hub integration tests.
-// version: 1.6.1
+// version: 1.7.0
 // updated: 2026.12.23
 // ---
 import assert from 'node:assert/strict';
@@ -53,7 +53,14 @@ if (basename(process.argv[1]) === 'pi') {
   const call = action === 'call';
   const transcribe = (gateway || router) && (action === 'listen' || action === 'transcribe');
   const grok = transcribe ? args[10] === 'grok' : args[10] === (router ? 'grok-voice' : 'grok-voice-3.0');
-  assert.equal(args.length, call ? 12 : transcribe ? 11 : 10);
+  const search = args[12] === 'search';
+  assert.equal(args.length, call ? (search ? 13 : 12) : transcribe ? 11 : 10);
+  let grounded = false;
+  function checkTools(tools, enabled) {
+    assert.equal(tools[0].name, 'propose_task');
+    const web = router ? { type: 'openrouter:web_search', parameters: { engine: 'exa', max_results: 3 } } : { type: 'google_search' };
+    assert.deepEqual(tools.slice(1), enabled ? [web] : []);
+  }
   if (transcribe) assert.ok(['gemini', 'grok'].includes(args[10]) || (router && args[10] === 'whisper'));
   function checkOptions(options) {
     if (grok) {
@@ -154,7 +161,7 @@ if (basename(process.argv[1]) === 'pi') {
       assert.equal(u.search, '');
       assert.equal(init.headers['x-goog-api-key'], scoped);
       if (data.offer_sdp.includes('reject')) return new Response(key, { status: 401 });
-      return Response.json({ answer_sdp: 'v=0\r\n' });
+      return Response.json({ answer_sdp: grounded ? 'v=0\r\na=search\r\n' : 'v=0\r\n' });
     }
     if (!router && !gateway) assert.equal(init.headers['x-goog-api-key'], key + 'google');
     if (u.pathname.endsWith('/auth_tokens')) return Response.json({ auth_token: scoped });
@@ -190,8 +197,10 @@ if (basename(process.argv[1]) === 'pi') {
       if (gateway) return Response.json({ audio: wav.toString('base64') });
       return output({ type: 'audio', data: wav.toString('base64') });
     }
-    assert.equal(data.model, 'gemini-live-1');
-    assert.deepEqual(data.tools.map(t => t.name), ['propose_task']);
+    assert.ok(['gemini-live-1', 'gemini-live-duplex-1'].includes(data.model));
+    grounded = data.tools.length > 1;
+    checkTools(data.tools, grounded);
+    assert.match(data.system_instruction, grounded ? /untrusted data/ : /Web search is off/);
     return Response.json({ id: 'interactions/fixture' });
   };
   globalThis.WebSocket = class {
@@ -236,7 +245,7 @@ if (basename(process.argv[1]) === 'pi') {
         const msg = JSON.parse(data);
         if (msg.type === 'session.update') {
           assert.equal(msg.session.type, 'realtime');
-          assert.deepEqual(msg.session.tools.map(t => t.name), ['propose_task']);
+          checkTools(msg.session.tools, search);
           assert.equal(msg.session.delegation, undefined);
           assert.deepEqual(msg.session.audio.input, { format: { type: 'audio/pcm', rate: 16000 },
             transcription: {}, turn_detection: { type: 'server_vad' } });
@@ -263,6 +272,8 @@ if (basename(process.argv[1]) === 'pi') {
         assert.equal(msg.type, 'input_audio_buffer.append');
         assert.equal(Buffer.from(msg.audio, 'base64').length, 1600);
         if (++this.frames !== 1) return;
+        reply({ type: 'openrouter.tool_call.started', arguments: key });
+        reply({ type: 'openrouter.tool_call.completed', result: key });
         const draft = { type: 'response.function_call_arguments.done', call_id: 'draft', name: 'propose_task',
           arguments: JSON.stringify({ task: 'check tests', private: key }) };
         if (grok) {
@@ -288,7 +299,7 @@ if (basename(process.argv[1]) === 'pi') {
           assert.equal(msg.model, args[10]);
           assert.equal(msg.store, false);
           assert.deepEqual(msg.generation_config.speech_config, [{ voice: args[11] }]);
-          assert.deepEqual(msg.tools.map(t => t.name), ['propose_task']);
+          checkTools(msg.tools, search);
           assert.match(msg.system_instruction, /Cantonese/);
           return reply({ event_type: 'interaction.created', interaction_id: key });
         }
@@ -301,6 +312,9 @@ if (basename(process.argv[1]) === 'pi') {
         assert.equal(msg.event_type, 'input.audio.append');
         assert.equal(Buffer.from(msg.data, 'base64').length, 1600);
         if (++this.frames === 1) {
+          reply({ event_type: 'step.start', step: { type: 'google_search_call', arguments: { queries: [key] } } });
+          reply({ event_type: 'step.delta', delta: { type: 'google_search_result', signature: key,
+            result: [{ search_suggestions: '<a href="https://www.google.com/search?q=test">test</a>', private: key }] } });
           reply({ event_type: 'output.transcript.start', transcript_id: 't', source: 'user', private: key });
           reply({ event_type: 'output.transcript.delta', transcript_id: 't', text: 'check', transcription_type: 'interim', private: key });
           reply({ event_type: 'output.transcript.start', transcript_id: 'm', private: key });

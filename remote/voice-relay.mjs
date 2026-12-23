@@ -1,7 +1,7 @@
 // ---
 // name: voice-relay.mjs
 // description: Short-lived, device-bound pipes to the selected voice adapter in a verified Pi container.
-// version: 1.6.0
+// version: 1.7.0
 // updated: 2026.12.23
 // ---
 import { spawn } from 'node:child_process';
@@ -46,11 +46,14 @@ export function voiceTarget(url, device) {
     stt ??= 'gemini'; // Older clients only supported Gemini.
     if (!Object.hasOwn(provider.transcribers, stt)) return { status: 400 };
   } else if (stt !== null) return { status: 400 };
+  const flags = url.searchParams.getAll('search');
+  if (flags.length && (url.pathname !== '/api/voice/call' || flags.length !== 1 || flags[0] !== '1')) return { status: 400 };
   let call;
   if (url.pathname === '/api/voice/call') {
     const model = url.searchParams.get('model'), voice = url.searchParams.get('voice');
-    if (!validCall(provider, model, voice)) return { status: 400 };
-    call = { model, voice };
+    const search = flags.length === 1;
+    if (!validCall(provider, model, voice, search)) return { status: 400 };
+    call = { model, voice, search };
   }
   const now = Date.now();
   while (starts.length && starts[0] <= now - 60000) starts.shift();
@@ -64,6 +67,7 @@ function launch(target, action, connection) {
   // The image needs no new files or packages. Audio always travels on stdin.
   const args = ['exec', '-i', target.id, 'node', '--input-type=module', '--eval', adapter, action, target.lang, target.provider?.id ?? ''];
   if (target.call) args.push(target.call.model, target.call.voice);
+  if (target.call?.search) args.push('search');
   if (target.stt) args.push(target.stt);
   const child = spawn('docker', args, {
     stdio: ['pipe', 'pipe', 'ignore'], timeout: target.call ? 632000 : action === 'listen' ? 76000 : 42000,
@@ -139,8 +143,9 @@ export async function voiceRequest(req, res, url, device, json) {
     try {
       options = JSON.parse(input.toString());
       if (!options || typeof options !== 'object' || Array.isArray(options)) return error(400, 'Expected a JSON object.');
-      if (action === 'live' && !validCall(target.provider, options.model, options.voice)) {
-        return error(400, 'Invalid call model or voice.');
+      if (action !== 'live' && options.search !== undefined) return error(400, 'Search requires a live call.');
+      if (action === 'live' && !validCall(target.provider, options.model, options.voice, options.search)) {
+        return error(400, 'Invalid call model, voice or search option.');
       }
     } catch { return error(400, 'Invalid voice request.'); }
   }
@@ -178,7 +183,7 @@ export async function voiceRequest(req, res, url, device, json) {
               return json(res, 200, { [id]: result[id] === true });
             }
             const providers = voiceProviders.filter(p => result[p.id] === true)
-              .map(({ id, name, stream, live, models, fixedVoices, transcribers }) => ({ id, name, stream, live, models, fixedVoices, transcribers }));
+              .map(({ id, name, stream, live, search, models, fixedVoices, transcribers }) => ({ id, name, stream, live, search, models, fixedVoices, transcribers }));
             return json(res, 200, { providers });
           }
           if (action === 'access') return json(res, 200, safeAccess(target.provider.id, result));
@@ -217,7 +222,7 @@ export function listen(target, socket, decode, send) {
         const msg = JSON.parse(pending.slice(0, newline));
         pending = pending.slice(newline + 1);
         if (call) {
-          const event = callEvent(msg);
+          const event = callEvent(msg, target.call.search && target.provider.search);
           if (!event) return socket.destroy();
           if (event.type === 'session-created' || event.type === 'session-updated') readyAt ||= Date.now();
           if (!readyAt) return socket.destroy();

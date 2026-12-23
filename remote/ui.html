@@ -1,7 +1,7 @@
 <!--
 name: ui.html
 description: Mobile-first Pi Chat Web App for hihi --remote.
-version: 1.19.0
+version: 1.20.0
 updated: 2026.12.23
 -->
 <!doctype html>
@@ -335,11 +335,11 @@ updated: 2026.12.23
     overflow: auto;
     font-size: 14px;
   }
-  #voice-options [hidden], .voice-panel [hidden], .voice-panel :empty:is(p, #voice-captions),
+  #voice-options [hidden], .voice-panel [hidden], .voice-panel :empty:is(p, #voice-captions, #voice-suggestions, #voice-search-status),
   .voice-actions:not(:has(button:not([hidden]))) { display: none; }
   .voice-line { display: flex; align-items: center; gap: 7px; }
   .voice-line + .voice-line, #voice-review, .voice-actions, #voice-captions { margin-top: 10px; }
-  #voice-panel > .voice-line:first-child { flex-wrap: wrap; }
+  #voice-panel > .voice-line:not(.voice-actions) { flex-wrap: wrap; }
   #voice-title { flex: 1; white-space: nowrap; }
   .voice-modes { min-width: min(100%, 216px); display: flex; flex: 1; border-radius: 10px; padding: 3px; background: var(--bg); }
   .voice-modes button {
@@ -359,8 +359,15 @@ updated: 2026.12.23
   #voice-clock { margin-left: auto; color: var(--muted); font: 12px var(--mono); }
   #voice-hint, #voice-error { margin: 5px 0 0; }
   #voice-captions { color: var(--text); overflow-wrap: anywhere; white-space: pre-wrap; max-height: 6em; overflow-y: auto; }
-  #voice-cc-label:not([hidden]) { display: flex; align-items: center; gap: 5px; font-size: 13px; min-height: 32px; cursor: pointer; }
-  #voice-cc { width: 16px; height: 16px; margin: 0; accent-color: var(--accent); }
+  :is(#voice-cc-label, #voice-search-label):not([hidden]) { display: flex; align-items: center; gap: 5px; font-size: 13px; min-height: 32px; cursor: pointer; }
+  #voice-cc, #voice-search { width: 16px; height: 16px; margin: 0; accent-color: var(--accent); }
+  #voice-search-label:has(:disabled) { cursor: default; color: var(--muted); }
+  #voice-search-status { color: var(--inline-code-fg); font-size: 12px; }
+  #voice-suggestions { grid-column: 1 / -1; min-width: 0; margin-top: 6px; contain: paint; overflow: auto; max-height: 8rem; }
+  #voice-panel:has(#voice-search-label:not([hidden]), #voice-search-status:not(:empty, [hidden])) { max-height: 68dvh; flex-shrink: 1; }
+  @media (max-width: 380px) {
+    #voice-panel:has(#voice-search-label:not([hidden])) .voice-level { display: none; }
+  }
   #voice-subtitles { margin-top: 8px; padding: 8px 10px; border-radius: 9px; background: var(--bg); font-size: 15px; }
   #voice-subtitles > div { display: grid; grid-template-columns: 2.2em minmax(0, 1fr); align-items: baseline; gap: 5px; }
   #voice-subtitles > div + div { margin-top: 5px; }
@@ -418,8 +425,15 @@ updated: 2026.12.23
     footer #input { min-width: 72px; }
     footer .btn.icon { width: 36px; }
   }
+  @media (max-height: 640px) {
+    #voice-panel:not([hidden]) + footer #input:not(:focus) { max-height: 40px; }
+  }
   @media (max-height: 460px) {
-    .voice-panel { max-height: 45dvh; }
+    .app:has(#voice-panel:not([hidden])) > header { margin-top: 3px; padding-block: 3px; }
+    .app:has(#voice-panel:not([hidden])) .subbar { display: none; }
+    .app:has(#voice-panel:not([hidden])) > main { padding-block: 2px; }
+    #voice-panel:not([hidden]) + footer { padding-block: 3px; margin-bottom: calc(3px + env(safe-area-inset-bottom)); }
+    .voice-panel { max-height: 45dvh; padding-block: 4px; margin-bottom: 4px; }
   }
   #voice-options .modal-list { padding: 14px; gap: 14px; }
   #voice-options .section-box, #voice-options .field-row { display: grid; min-width: 0; gap: 12px; }
@@ -489,6 +503,7 @@ updated: 2026.12.23
         <button type="button" data-mode="live" aria-pressed="true" title="Live conversation with optional Pi tasks">Live + Pi</button>
         <button type="button" data-mode="assistant" aria-pressed="false" title="Pi Assistant without a live call">Pi only</button>
       </div>
+      <span id="voice-search-status" role="status" title="End the call to change web search"></span>
       <button id="voice-settings" class="btn icon" type="button" title="Voice settings" aria-label="Voice settings">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M3 7h4m4 0h10M3 17h10m4 0h4"/><circle cx="9" cy="7" r="2"/><circle cx="15" cy="17" r="2"/></svg>
       </button>
@@ -498,12 +513,14 @@ updated: 2026.12.23
       <div class="voice-level" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></div>
       <strong id="voice-state" role="status">Ready</strong><span id="voice-clock"></span>
       <label id="voice-cc-label" hidden><input id="voice-cc" type="checkbox" aria-controls="voice-subtitles" checked> Captions</label>
+      <label id="voice-search-label" hidden title="Allow web search for this call only"><input id="voice-search" type="checkbox" autocomplete="off" aria-describedby="voice-hint"> Web search</label>
     </div>
     <p id="voice-hint" class="muted"></p>
     <div id="voice-subtitles" role="group" aria-label="Live captions" hidden>
       <div><strong>You</strong><span id="voice-you" dir="auto" data-empty="…"></span></div>
       <div><strong>AI</strong><span id="voice-ai" dir="auto" data-empty="…"></span></div>
     </div>
+    <div id="voice-suggestions" role="group" aria-label="Google Search suggestions"></div>
     <p id="voice-pi" role="status" dir="auto"></p>
     <div id="voice-captions" dir="auto"></div>
     <div id="voice-review" hidden>

@@ -1,7 +1,7 @@
 // ---
 // name: voice-audio.js
 // description: Browser audio capture, bounded voice transport, playback and calls via WebRTC or WebSocket.
-// version: 1.8.0
+// version: 1.9.0
 // updated: 2026.12.23
 // ---
 function endpoint(action, prefs) {
@@ -179,7 +179,7 @@ export async function play(context, prefs, text, signal) {
 }
 
 // A call can only suggest a task. Its data channel has no access to the Pi socket.
-export function liveEvents({ caption, propose, status, fail }, send) {
+export function liveEvents({ caption, propose, status, fail, search }, send) {
   const streams = new Map(), latest = {};
   return event => {
     const id = event.transcript_id;
@@ -215,6 +215,19 @@ export function liveEvents({ caption, propose, status, fail }, send) {
         if (event.status === "idle") status("Listening");
         if (event.status === "in_progress") status("Thinking");
         break;
+      // Native search is executed by Google. Never forward its queries or
+      // results to the draft tool, or send a client function_result for it.
+      case "step.start": case "step.delta": {
+        if (!search) break;
+        const step = event.event_type === "step.start" ? event.step : event.delta;
+        if (step?.type === "google_search_call") search("started");
+        if (step?.type !== "google_search_result") break;
+        if (step.is_error) search("failed");
+        else if (Array.isArray(step.result) && step.result.length) {
+          search("completed", step.result.map(r => r?.search_suggestions).filter(Boolean));
+        }
+        break;
+      }
       case "function_call": {
         const task = event.arguments?.task;
         const valid = event.name === "propose_task" && typeof task === "string" && task.trim() && task.length <= 4000;
@@ -243,6 +256,7 @@ async function socketCall(context, prefs, media, signal, handlers) {
     url.protocol = location.protocol === "https:" ? "wss:" : "ws:";
     url.searchParams.set("model", model);
     url.searchParams.set("voice", prefs.name);
+    if (prefs.search === true) url.searchParams.set("search", "1");
     socket = new WebSocket(url);
   } else {
     const response = await post("live", prefs, { model, voice: prefs.name }, signal);
@@ -347,6 +361,9 @@ async function socketCall(context, prefs, media, signal, handlers) {
         case "response-created": current = event.responseId; reply = ""; break;
         case "audio-delta":
           if (!interrupted || interrupted !== event.responseId) audio(event.delta);
+          break;
+        case "search":
+          if (relay && prefs.search === true) handlers.search?.(event.state, prefs.live === "webrtc" ? event.suggestions : undefined);
           break;
         case "transcript":
           if (relay && prefs.live === "webrtc") receive(event);
@@ -465,7 +482,7 @@ export async function call(context, prefs, media, signal, handlers) {
   await pc.setLocalDescription(offer);
   signal.throwIfAborted();
   const response = await post("live", prefs, {
-    offer: offer.sdp, model: prefs.liveModel, voice: prefs.name,
+    offer: offer.sdp, model: prefs.liveModel, voice: prefs.name, search: prefs.search === true,
   }, signal);
   const { answer } = await response.json();
   signal.throwIfAborted();

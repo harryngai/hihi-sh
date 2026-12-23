@@ -1,7 +1,7 @@
 ---
 name: README.md
 description: AI, within your boundaries. Run agents in isolated workspaces on your own machine.
-version: 1.19.0+docs.7
+version: 1.19.0+docs.8
 updated: 2026.12.23
 ---
 
@@ -223,6 +223,10 @@ Pi already supplies the reasoning model list. A new text model, OAuth login or a
 - **Voice Agent → Live + Pi**: talk normally or ask for a workspace task. Tap **Review Pi task** for a suggestion or **Ask Pi** to edit your last transcribed words or type a new request. Check the workspace and choose **Approve & send** or **Discard**. Neither ends the call.
 - Keep talking while Pi works. The panel shows progress and a short result. For a follow-up about the result, ask Pi again in the same workspace. The live model does not receive Pi replies or gain workspace access. **End call** stops voice, not Pi. **Abort** stops Pi without hanging up.
 - The mic and playback pause during review and optional readouts, then return to their previous mute settings. Choose whether to read the reply on each task. This uses the configured browser or cloud voice, not the live model. The call stays connected and can still incur charges during pauses. The ten-minute limit still applies.
+- **Web search** is off for every new **Live + Pi** call. Enable it before **Start conversation** to let the model look up public information when needed. End the call to change this choice. It does not change Pi's tools or approve tasks. Search activity appears when the service reports it. Search can cost extra, and the provider may retain data.
+  - **Google Direct** supports Gemini Live 1 and Gemini Live Duplex 1 on both routes. [Google Search](https://ai.google.dev/gemini-api/docs/terms#grounding-with-google-search) retains prompts, context and output for 30 days. Google suggestions appear with the reply when provided. They are cleared on hangup.
+  - **OpenRouter** uses its [Realtime search tool](https://openrouter.ai/docs/guides/overview/multimodal/realtime#tools-and-function-calling) with Exa, not a separate key. Free and BYOK endpoints cannot use this tool. [Inference ZDR does not cover Exa](https://openrouter.ai/docs/guides/features/server-tools#privacy-and-regional-availability).
+  - **Vercel AI Gateway** calls do not offer search. [Model ZDR does not guarantee tool ZDR](https://vercel.com/docs/ai-gateway/security-and-compliance/zdr). No provider or route is switched for search.
 - **Captions** are on by default in **Live + Pi**. Follow **You** and **AI** separately, even when you speak at the same time. Toggle captions during a call without reconnecting. The text comes from the call itself, not a second transcription service. What appears and how quickly it updates depend on the model. The browser remembers the switch, not the captions.
 - In **Pi only** (Pi Assistant without a live call), pause to finish a request. With local pause detection, tap **Finish & transcribe** if quiet speech or background noise prevents automatic completion. This sends the current recording once. **Cancel** discards it. Review every task. The mic is off during approval and Pi execution. The panel shows tool progress and can read out a short result. By default the mic reopens after a successful reply.
 
