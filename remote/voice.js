@@ -1,7 +1,7 @@
 // ---
 // name: voice.js
 // description: Workspace-scoped voice discovery, composer dictation and reviewed Pi tasks.
-// version: 1.3.1
+// version: 1.4.0
 // updated: 2026.12.23
 // ---
 import { call, captions, capture, microphone, play, post, transcribe, utterance } from "./voice-audio.js";
@@ -42,15 +42,24 @@ export function dictationSuffix(draft, transcript) {
 }
 
 function preferences() {
-  const fields = ["provider", "lang", "recognition", "live-model", "name", "quality", "speed", "speak", "continue"];
+  const fields = ["provider", "lang", "recognition", "relay", "name", "quality", "speed", "speak", "continue"];
   let saved = {};
   try { saved = JSON.parse(localStorage.getItem("hihi_remote_voice") || "{}") ?? {}; } catch { /* defaults */ }
   // Options arrive after the paired workspace connects. Keep the requested
   // provider even when another workspace has a different set of credentials.
-  const prefs = { provider: typeof saved.provider === "string" ? saved.provider : "google" };
-  for (const field of fields) {
-    const el = byId(field);
-    const key = field === "live-model" ? "liveModel" : field;
+  const prefs = { provider: typeof saved.provider === "string" ? saved.provider : "google", models: {} };
+  if (saved.models && typeof saved.models === "object") prefs.models = { ...saved.models };
+  else if (typeof saved.liveModel === "string") prefs.models[prefs.provider] = saved.liveModel;
+  function save() {
+    try { localStorage.setItem("hihi_remote_voice", JSON.stringify(prefs)); } catch { /* session only */ }
+  }
+  const model = byId("live-model");
+  model.addEventListener("input", () => {
+    prefs.models[prefs.provider] = model.value;
+    save();
+  });
+  for (const key of fields) {
+    const el = byId(key);
     const value = saved[key];
     if (el.type === "checkbox" && typeof value === "boolean") el.checked = value;
     if (el.type === "range" && Number.isFinite(value)) el.value = value;
@@ -60,10 +69,7 @@ function preferences() {
       byId("speed-value").textContent = `${byId("speed").value}×`;
     };
     if (key !== "provider") read();
-    el.addEventListener("input", () => {
-      read();
-      try { localStorage.setItem("hihi_remote_voice", JSON.stringify(prefs)); } catch { /* session only */ }
-    });
+    el.addEventListener("input", () => { read(); save(); });
   }
   return prefs;
 }
@@ -83,8 +89,9 @@ export function setupVoice({ editor, submit, workspace, busy, extractText }) {
   let channel, check, selected, providers = [];
   const titles = new Map([mic, agent].map(button => [button, button.title]));
 
+  const modelMenu = byId("live-model");
   function config() {
-    return { ...prefs, channel, live: selected?.live, recognition: selected?.stream ? prefs.recognition : "batch" };
+    return { ...prefs, channel, live: selected?.live, liveModel: modelMenu.value, recognition: selected?.stream ? prefs.recognition : "batch" };
   }
 
   function syncProvider(message) {
@@ -97,7 +104,19 @@ export function setupVoice({ editor, submit, workspace, busy, extractText }) {
     if (!selected) providerMenu.options[0].disabled = true;
     byId("recognition").disabled = !selected?.stream;
     byId("recognition").value = config().recognition;
-    byId("live-model").disabled = !selected?.live;
+    byId("route").hidden = selected?.live !== "gateway";
+    const models = Object.entries(selected?.models ?? {});
+    const requested = prefs.models[selected?.id] ?? models[0]?.[0];
+    modelMenu.replaceChildren(...models.map(([id, label]) => new Option(label, id)));
+    modelMenu.disabled = !models.length;
+    if (models.length) {
+      modelMenu.value = requested;
+      if (!modelMenu.value) {
+        modelMenu.prepend(new Option("Choose a model", ""));
+        modelMenu.options[0].disabled = true;
+        modelMenu.value = "";
+      }
+    }
     if (selected && !selected.live && mode === "live") mode = activity = "assistant";
     if (message) info.textContent = message;
     else if (!providers.length) info.textContent = "No voice keys detected. Sign in with a Pi API key and refresh, or create a new container after editing hihi.conf [env].";
@@ -162,11 +181,12 @@ export function setupVoice({ editor, submit, workspace, busy, extractText }) {
     if (phase === "working") hint = "Mic off. Closing voice will not stop Pi.";
     if (idle) hint += " Provider charges may apply.";
     if (assistantContinues() && (idle || phase === "recording" || phase === "speaking")) hint += " The mic reopens after each reply.";
-    byId("hint").textContent = selected ? `${selected.name} · ${hint}` : info.textContent;
+    const route = live && selected?.live === "gateway" ? (prefs.relay ? " via workspace" : " direct") : "";
+    byId("hint").textContent = selected ? `${selected.name}${route} · ${hint}` : info.textContent;
     byId("test-sound").disabled = !selected && prefs.quality !== "device";
     byId("review").hidden = !review;
     start.hidden = review || ["speaking", "working", "testing"].includes(phase);
-    start.disabled = idle && (!selected || (live && !selected.live));
+    start.disabled = idle && (!selected || (live && (!selected.live || !modelMenu.value)));
     start.textContent = idle ? (input ? "Start dictation" : live ? "Start conversation" : "Start listening") :
       live ? "End call" : phase === "recording" && input ? "Finish dictation" : "Cancel";
     mute.hidden = !live || phase !== "call";

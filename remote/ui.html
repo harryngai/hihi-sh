@@ -1,7 +1,7 @@
 <!--
 name: ui.html
 description: Mobile-first Pi Chat Web App for hihi --remote.
-version: 1.15.0
+version: 1.15.1
 updated: 2026.12.23
 -->
 <!doctype html>
@@ -519,7 +519,7 @@ updated: 2026.12.23
       <button id="voice-done" type="button" class="btn">Done</button>
     </div>
     <div class="modal-list">
-      <p class="muted">Voice providers come from Pi and the environment of this workspace. Calls connect directly to the chosen provider. Charges may apply. Remote does not save recordings.</p>
+      <p class="muted">Voice providers come from Pi and the environment of this workspace. Calls connect directly unless you choose the workspace route. Charges may apply. Remote does not save recordings.</p>
       <div class="section-box">
         <div class="field-row">
           <label>Voice provider
@@ -540,11 +540,12 @@ updated: 2026.12.23
           </select>
         </label>
         <label>Conversation model
-          <select id="voice-live-model">
-            <option value="gemini-live-1">Gemini Live 1</option>
-            <option value="gemini-live-duplex-1">Gemini Live Duplex 1 · best in English</option>
-          </select>
+          <select id="voice-live-model" disabled></select>
         </label>
+        <div id="voice-route" hidden>
+          <label class="check-row"><input type="checkbox" id="voice-relay" /> Connect to Vercel via the workspace</label>
+          <p class="muted">If direct calls disconnect, send call audio through Remote Hub and the selected container instead. This can add latency.</p>
+        </div>
         <p class="muted" id="voice-availability" role="status"></p>
         <button type="button" class="btn" id="voice-refresh">Refresh providers</button>
       </div>

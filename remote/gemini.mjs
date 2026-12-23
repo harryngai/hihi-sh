@@ -1,7 +1,7 @@
 // ---
 // name: gemini.mjs
 // description: Trusted voice capabilities and container-local Pi credential resolution for Gemini services.
-// version: 1.2.2
+// version: 1.3.1
 // updated: 2026.12.23
 // ---
 import { spawnSync } from 'node:child_process';
@@ -9,9 +9,11 @@ import { createInterface } from 'node:readline';
 
 // Only these adapters know where and how to send audio. Pi's reasoning model
 // list does not describe speech protocols. Never infer a destination from a key.
+const directModels = { 'gemini-live-1': 'Gemini Live 1', 'gemini-live-duplex-1': 'Gemini Live Duplex 1 · best in English' };
+const gatewayModels = { ...directModels, 'gemini-3.8-live': 'Gemini 3.8 Live' };
 export const voiceProviders = [
-  { id: 'google', auth: 'google', name: 'Google Direct', stream: true, live: 'webrtc' },
-  { id: 'vercel', auth: 'vercel-ai-gateway', name: 'Vercel AI Gateway', stream: true, live: 'gateway' },
+  { id: 'google', auth: 'google', name: 'Google Direct', stream: true, live: 'webrtc', models: directModels },
+  { id: 'vercel', auth: 'vercel-ai-gateway', name: 'Vercel AI Gateway', stream: true, live: 'gateway', models: gatewayModels },
   { id: 'openrouter', auth: 'openrouter', name: 'OpenRouter', stream: false, live: null },
 ];
 
@@ -33,6 +35,24 @@ const languages = lang === 'hk' ? ['yue-Hant-HK', 'en-US'] : lang === 'en' ? ['e
 const providerOptions = { google: { ...(languages.length ? { languageCodes: languages } : {}), customVocabulary: vocabulary } };
 const voices = ['Kore', 'Puck', 'Aoede', 'Charon', 'Zephyr'];
 const emit = value => process.stdout.write(JSON.stringify(value) + '\n');
+
+export function validGatewayCall(model, voice) {
+  return typeof model === 'string' && Object.hasOwn(gatewayModels, model) && voices.includes(voice);
+}
+
+// Both Vercel routes use the same fixed session. No caller-supplied tools or URLs.
+export function gatewaySetup(voice, language) {
+  const style = language === 'hk' ? 'Speak Hong Kong Cantonese with English technical terms.' :
+    language === 'en' ? 'Speak English.' : "Match the user's language.";
+  return { type: 'session-update', config: {
+    voice, outputModalities: ['audio'], turnDetection: { type: 'server-vad' },
+    inputAudioFormat: { type: 'audio/pcm', rate: 16000 }, outputAudioFormat: { type: 'audio/pcm', rate: 24000 },
+    inputAudioTranscription: {}, outputAudioTranscription: {},
+    instructions: `${style} Keep replies short. You cannot access the workspace. Use propose_task only to draft a request for on-screen review. Never claim it ran. Do not request or repeat secrets.`,
+    tools: [{ type: 'function', name: 'propose_task', description: 'Draft only. Never executes.',
+      parameters: { type: 'object', properties: { task: { type: 'string' } }, required: ['task'] } }],
+  } };
+}
 
 // Pi already resolves its stored credentials and the effective hihi.conf [env].
 // Discovery never asks for key material and never refreshes OAuth.
@@ -69,7 +89,7 @@ async function google(key, payload, path = '') {
 }
 
 function gatewayHeaders(key) {
-  return { authorization: `Bearer ${key}`, 'ai-gateway-protocol-version': '0.0.1' };
+  return { authorization: `Bearer ${key}`, 'ai-gateway-protocol-version': '0.0.1', 'ai-gateway-auth-method': 'api-key' };
 }
 
 function gatewayModel(key, type, model, payload) {
@@ -181,7 +201,7 @@ async function speak(key, { voice, text, quality }) {
 }
 
 async function live(key, { model, offer, voice }) {
-  if (!['gemini-live-1', 'gemini-live-duplex-1'].includes(model)) process.exit(20);
+  if (typeof model !== 'string' || !Object.hasOwn(vercel ? gatewayModels : directModels, model)) process.exit(20);
   if (vercel) {
     const { token } = await request(`https://${gateway}/v1/realtime/client-secrets`, gatewayHeaders(key), {
       model: `google/${model}`, expiresIn: 60,
@@ -208,6 +228,63 @@ async function live(key, { model, offer, voice }) {
   const { answer_sdp } = await google(null, { offer_sdp: offer }, `${path}:webrtc?auth_token=${encodeURIComponent(auth_token)}`);
   if (!answer_sdp?.startsWith('v=0')) throw new Error();
   emit({ answer: answer_sdp });
+}
+
+// Strip provider-specific raw events, diagnostics and any extra tool fields at
+// both boundaries. The browser receives only what its voice UI uses.
+export function callEvent(event) {
+  const { type, responseId, delta, transcript } = event;
+  switch (type) {
+    case 'session-created': case 'session-updated': case 'speech-started':
+      return { type };
+    case 'response-created': case 'audio-delta':
+      if (responseId != null && (typeof responseId !== 'string' || responseId.length > 512)) throw new Error();
+      if (type === 'response-created') return { type, responseId };
+      if (typeof delta !== 'string' || !/^[A-Za-z0-9+/]+={0,2}$/.test(delta)) throw new Error();
+      return { type, responseId, delta };
+    case 'audio-transcript-delta':
+      if (typeof delta === 'string') return { type, delta: delta.slice(0, 4000) };
+      break;
+    case 'input-transcription-completed': case 'audio-transcript-done':
+      return { type, transcript: typeof transcript === 'string' ? transcript.slice(0, 4000) : undefined };
+    case 'function-call-arguments-done': {
+      if (event.name !== 'propose_task' || typeof event.arguments !== 'string' || event.arguments.length > 32768) break;
+      const { task } = JSON.parse(event.arguments);
+      if (typeof task === 'string' && task.trim() && task.length <= 4000) {
+        return { type, name: 'propose_task', arguments: JSON.stringify({ task }) };
+      }
+      break;
+    }
+  }
+}
+
+// Opt-in private PCM relay: Vercel's server WebSocket authenticates via headers.
+// Only the selected container sees the key. No browser events reach this socket.
+function gatewayCall(key, model, voice) {
+  if (!vercel || !validGatewayCall(model, voice)) process.exit(20);
+  const url = new URL(`wss://${gateway}/v4/ai/realtime-model`);
+  url.searchParams.set('ai-model-id', 'google/' + model);
+  const socket = new WebSocket(url, { headers: gatewayHeaders(key) });
+  socket.binaryType = 'arraybuffer';
+  socket.onopen = () => socket.send(JSON.stringify(gatewaySetup(voice, lang)));
+  socket.onerror = () => process.exit(providerExit.network);
+  socket.onclose = () => process.exit(providerExit.unavailable);
+  socket.onmessage = ({ data }) => {
+    try {
+      if ((typeof data === 'string' ? data.length : data.byteLength) > 262144 || process.stdout.writableLength > 524288) process.exit(21);
+      const event = JSON.parse(typeof data === 'string' ? data : Buffer.from(data).toString());
+      if (event.type === 'error' || event.type === 'session-closed') process.exit(providerExit.rejected);
+      const safe = callEvent(event);
+      if (safe) emit(safe);
+      if (event.type === 'function-call-arguments-done' && typeof event.callId === 'string') {
+        socket.send(JSON.stringify({ type: 'conversation-item-create', item: {
+          type: 'function-call-output', name: event.name, callId: event.callId,
+          output: JSON.stringify({ status: safe ? 'draft_only_awaiting_on_screen_review' : 'rejected' }),
+        } }));
+      }
+    } catch { process.exit(21); }
+  };
+  microphoneFrames(socket, audio => JSON.stringify({ type: 'input-audio-append', audio }));
 }
 
 // Node 22's WebSocket client accepts handshake headers. Keep the key out of URLs.
@@ -254,17 +331,22 @@ function listen(key) {
       }
     } catch { process.exit(21); }
   };
+  microphoneFrames(socket, data => vercel ? Buffer.from(data, 'base64') :
+    JSON.stringify({ realtimeInput: { audio: { mimeType: 'audio/pcm;rate=16000', data } } }));
+}
+
+function microphoneFrames(socket, encode) {
   const frames = createInterface({ input: process.stdin });
   frames.on('line', data => {
     if (socket.readyState !== 1 || socket.bufferedAmount > 96000 || data.length !== 2136) process.exit(21);
-    socket.send(vercel ? Buffer.from(data, 'base64') : JSON.stringify({ realtimeInput: { audio: { mimeType: 'audio/pcm;rate=16000', data } } }));
+    socket.send(encode(data));
   });
   frames.on('close', () => process.exit(0));
 }
 
 // No provider response, diagnostics or auth output in Hub logs or Pi RPC.
 export async function runVoice() {
-  setTimeout(() => process.exit(providerExit.timeout), action === 'listen' ? 75000 : 40000).unref();
+  setTimeout(() => process.exit(providerExit.timeout), action === 'call' ? 630000 : action === 'listen' ? 75000 : 40000).unref();
   try {
     const selected = voiceProviders.find(p => p.id === provider);
     if (provider && !selected) process.exit(20);
@@ -275,6 +357,7 @@ export async function runVoice() {
     if (!selected || (action === 'listen' && !selected.stream) || (action === 'live' && !selected.live)) process.exit(20);
     const key = credential(selected.auth, false);
     if (!key) process.exit(23);
+    if (action === 'call') return gatewayCall(key, process.argv[4], process.argv[5]);
     if (action === 'listen') return listen(key);
     if (action === 'transcribe') return await transcribe(key);
     const data = JSON.parse((await read(process.stdin, 65536)).toString());

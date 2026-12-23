@@ -1,7 +1,7 @@
 // ---
 // name: remote-voice.test.mjs
 // description: Local paired Remote Hub integration tests with synthetic audio and no real credentials.
-// version: 1.2.1
+// version: 1.3.0
 // updated: 2026.12.23
 // ---
 import assert from 'node:assert/strict';
@@ -69,9 +69,10 @@ test('workspace discovery returns only usable voice capabilities without fetchin
   const result = await discover(channel);
   assert.match(result.headers.get('cache-control'), /no-store/);
   const router = { id: 'openrouter', name: 'OpenRouter', stream: false, live: null };
+  const models = { 'gemini-live-1': 'Gemini Live 1', 'gemini-live-duplex-1': 'Gemini Live Duplex 1 · best in English' };
   assert.deepEqual(await result.json(), { providers: [
-    { id: 'google', name: 'Google Direct', stream: true, live: 'webrtc' },
-    { id: 'vercel', name: 'Vercel AI Gateway', stream: true, live: 'gateway' },
+    { id: 'google', name: 'Google Direct', stream: true, live: 'webrtc', models },
+    { id: 'vercel', name: 'Vercel AI Gateway', stream: true, live: 'gateway', models: { ...models, 'gemini-3.8-live': 'Gemini 3.8 Live' } },
     router,
   ] });
   const oauthOnly = await select('hihi-cli-00002');
@@ -169,7 +170,52 @@ test('Vercel uses only the selected workspace key, fixed models and scoped brows
   assert.equal((await gateway('live', { voice: 'Kore', model: 'other' })).status, 400);
   const call = await gateway('live', { voice: 'Kore', model: 'gemini-live-1', tools: ['bash'] });
   assert.match(call.headers.get('cache-control'), /no-store/);
-  assert.deepEqual(await call.json(), { token: 'vcst_offline' });
+  const { token, setup } = await call.json();
+  assert.equal(token, 'vcst_offline');
+  assert.equal(setup.type, 'session-update');
+  assert.deepEqual(setup.config.tools.map(t => t.name), ['propose_task']);
+  const alt = { voice: 'Kore', model: 'gemini-3.8-live' };
+  assert.equal((await gateway('live', alt)).status, 200);
+  assert.equal((await post('live', alt)).status, 400);
+});
+
+test('workspace calls accept only private, provider-bound PCM and return a draft, not Pi RPC', { timeout: 15000 }, async t => {
+  const { socket, open, channel, pair, select } = await session(t);
+  const path = '/api/voice/call?provider=vercel&model=gemini-3.8-live&voice=Kore&channel=' + channel;
+  await once(open(path, { origin: 'https://other.test' }), 'error');
+  await once(open(path, { cookie: await pair() }), 'error');
+  for (const other of [path.replace('vercel', 'google'), path.replace('Kore', 'unknown'), path.replace('gemini-3.8-live', '__proto__')]) {
+    await once(open(other), 'error');
+  }
+  const noKey = await select('hihi-cli-00002');
+  const rejected = open(path.replace(channel, noKey.channel));
+  const [error] = await once(rejected, 'message');
+  assert.match(error.data, /Set up the selected API key/);
+  const invalid = open(path);
+  await once(invalid, 'message');
+  invalid.send('{"type":"session-update"}');
+  await once(invalid, 'close');
+  const pi = [];
+  socket.onmessage = e => pi.push(JSON.parse(e.data));
+  const ws = open(path);
+  const events = [];
+  await new Promise(resolve => {
+    ws.onmessage = e => {
+      events.push(JSON.parse(e.data));
+      if (events.length === 1) ws.send(new Uint8Array(1600));
+      if (events.length === 4) resolve();
+    };
+  });
+  assert.deepEqual(events, [
+    { type: 'session-created' },
+    { type: 'audio-delta', responseId: 'one', delta: 'AAAAAA==' },
+    { type: 'function-call-arguments-done', name: 'propose_task', arguments: '{"task":"check tests"}' },
+    { type: 'audio-transcript-done', transcript: 'Review it' },
+  ]);
+  assert.ok(pi.every(e => e.type === 'response'));
+  const closed = once(ws, 'close');
+  socket.close();
+  await closed;
 });
 
 test('private caption socket enforces PCM frames and never forwards audio or captions to Pi', { timeout: 15000 }, async t => {

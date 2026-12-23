@@ -1,7 +1,7 @@
 // ---
 // name: hub.mjs
 // description: Zero-dependency HTTP/WebSocket Remote Hub for hihi --remote containers.
-// version: 1.15.0
+// version: 1.15.1
 // updated: 2026.12.23
 // ---
 
@@ -1412,8 +1412,8 @@ server.on('upgrade', (req, socket, head) => {
 async function upgrade(req, socket, head) {
   const url = new URL(req.url || '/', 'http://localhost');
   const auth = verifyTokenCookie(req.headers.cookie);
-  const captions = url.pathname === '/api/voice/listen';
-  if ((!captions && url.pathname !== '/ws') || !auth) {
+  const voiceStream = url.pathname === '/api/voice/listen' || url.pathname === '/api/voice/call';
+  if ((!voiceStream && url.pathname !== '/ws') || !auth) {
     socket.write('HTTP/1.1 401 Unauthorized\r\n\r\n');
     socket.destroy();
     return;
@@ -1439,13 +1439,13 @@ async function upgrade(req, socket, head) {
 
   const container = url.searchParams.get('container') || '';
   const device = voiceOrigin(req) ? auth.did : null;
-  const target = captions ? voiceTarget(url, device) : null;
+  const target = voiceStream ? voiceTarget(url, device) : null;
   if (target?.status) {
     socket.end('HTTP/1.1 ' + target.status + ' Voice unavailable\r\nConnection: close\r\n\r\n');
     return;
   }
-  const match = captions ? null : await findContainer(container);
-  if ((!captions && !match) || socket.destroyed || !verifyTokenCookie(req.headers.cookie)) {
+  const match = voiceStream ? null : await findContainer(container);
+  if ((!voiceStream && !match) || socket.destroyed || !verifyTokenCookie(req.headers.cookie)) {
     socket.write('HTTP/1.1 404 Not Found\r\n\r\n');
     socket.destroy();
     return;
@@ -1468,7 +1468,7 @@ async function upgrade(req, socket, head) {
       `Sec-WebSocket-Accept: ${accept}\r\n\r\n`
   );
 
-  if (captions) {
+  if (voiceStream) {
     listen(target, socket, attachWsDecoder, wsSend);
     if (head.length) socket.unshift(head);
     return;

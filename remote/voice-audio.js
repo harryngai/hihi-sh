@@ -1,7 +1,7 @@
 // ---
 // name: voice-audio.js
 // description: Browser audio capture, bounded voice transport, playback and Gemini calls via WebRTC or Vercel WebSocket.
-// version: 1.3.1
+// version: 1.4.0
 // updated: 2026.12.23
 // ---
 function endpoint(action, prefs) {
@@ -196,13 +196,25 @@ export function liveEvents({ caption, propose, status, fail }, send) {
 // secret is sent to this fixed WebSocket host. No workspace socket or API key.
 async function gatewayCall(context, prefs, media, signal, handlers) {
   const model = prefs.liveModel;
-  const response = await post("live", prefs, { model, voice: prefs.name }, signal);
-  const { token } = await response.json();
-  signal.throwIfAborted();
-  if (typeof token !== "string" || !/^vcst_[\w.-]{1,4096}$/.test(token)) throw new Error("Invalid call token.");
-  const url = new URL("wss://ai-gateway.vercel.sh/v4/ai/realtime-model");
-  url.searchParams.set("ai-model-id", "google/" + model);
-  const socket = new WebSocket(url, ["ai-gateway-realtime.v1", "ai-gateway-auth." + token]);
+  const relay = prefs.relay === true;
+  let socket, setup, opened = false;
+  if (relay) {
+    const url = new URL(endpoint("call", prefs), location.href);
+    url.protocol = location.protocol === "https:" ? "wss:" : "ws:";
+    url.searchParams.set("model", model);
+    url.searchParams.set("voice", prefs.name);
+    socket = new WebSocket(url);
+  } else {
+    const response = await post("live", prefs, { model, voice: prefs.name }, signal);
+    const data = await response.json();
+    signal.throwIfAborted();
+    if (typeof data.token !== "string" || !/^vcst_[\w.-]{1,4096}$/.test(data.token)) throw new Error("Invalid call token.");
+    setup = data.setup;
+    if (setup?.type !== "session-update") throw new Error("Restart Remote Hub to update the call settings.");
+    const url = new URL("wss://ai-gateway.vercel.sh/v4/ai/realtime-model");
+    url.searchParams.set("ai-model-id", "google/" + model);
+    socket = new WebSocket(url, ["ai-gateway-realtime.v1", "ai-gateway-auth." + data.token]);
+  }
   const timeout = setTimeout(() => handlers.fail("Vercel call timed out."), 30000);
   const gain = context.createGain();
   gain.connect(context.destination);
@@ -224,7 +236,7 @@ async function gatewayCall(context, prefs, media, signal, handlers) {
     if (socket.readyState !== WebSocket.OPEN || socket.bufferedAmount > 96000) {
       return handlers.fail("Vercel voice connection stalled.");
     }
-    socket.send(JSON.stringify(event));
+    socket.send(relay ? event : JSON.stringify(event));
   }
   // Queue contiguous PCM rather than starting each arriving packet immediately.
   function audio(delta) {
@@ -246,20 +258,21 @@ async function gatewayCall(context, prefs, media, signal, handlers) {
     next += buffer.duration;
   }
   socket.onopen = () => {
-    const language = prefs.lang === "hk" ? "Speak Hong Kong Cantonese with English technical terms." :
-      prefs.lang === "en" ? "Speak English." : "Match the user's language.";
-    send({ type: "session-update", config: {
-      voice: prefs.name, outputModalities: ["audio"], turnDetection: { type: "server-vad" },
-      inputAudioFormat: { type: "audio/pcm", rate: 16000 }, outputAudioFormat: { type: "audio/pcm", rate: 24000 },
-      inputAudioTranscription: {}, outputAudioTranscription: {},
-      instructions: `${language} Keep replies short. You cannot access the workspace. Use propose_task only to draft a request for on-screen review. Never claim it ran. Do not request or repeat secrets.`,
-      tools: [{ type: "function", name: "propose_task", description: "Draft only. Never executes.",
-        parameters: { type: "object", properties: { task: { type: "string" } }, required: ["task"] } }],
-    } });
+    opened = true;
+    if (!relay) send(setup);
   };
-  socket.onclose = socket.onerror = () => handlers.fail("Vercel call disconnected.");
-  // Reuse the same draft-only tool gate as the direct Google connection.
-  const tool = liveEvents(handlers, result => send({ type: "conversation-item-create", item: {
+  // A browser error event precedes close and hides the close code. Do not
+  // report it first or echo a provider's potentially sensitive reason text.
+  socket.onclose = ({ code }) => {
+    if (signal.aborted) return;
+    const route = relay ? "via workspace" : "direct";
+    const hint = !opened ? (relay ? "Reconnect to Remote Hub." : "Try the workspace connection in Voice settings.") :
+      !ready ? "Check model access or choose another Conversation model." : "Start a new call to reconnect.";
+    const stage = !opened ? "WebSocket handshake failed" : !ready ? "session setup failed" : "call ended";
+    handlers.fail(`Vercel ${route}: ${stage} (${code}). ${hint}`);
+  };
+  // In relay mode the container sends the draft-only tool acknowledgement.
+  const tool = liveEvents(handlers, result => !relay && send({ type: "conversation-item-create", item: {
     type: "function-call-output", name: result.name, callId: result.call_id, output: JSON.stringify(result.result),
   } }));
   let current;
@@ -274,6 +287,7 @@ async function gatewayCall(context, prefs, media, signal, handlers) {
           if (ready) break;
           ready = true;
           void capture(context, media, signal, frame => {
+            if (relay) return send(frame);
             const audio = btoa(String.fromCharCode(...new Uint8Array(frame.buffer, frame.byteOffset, frame.byteLength)));
             send({ type: "input-audio-append", audio });
           }, handlers.fail).then(() => {
@@ -303,8 +317,14 @@ async function gatewayCall(context, prefs, media, signal, handlers) {
         case "function-call-arguments-done":
           tool({ event_type: "function_call", name: event.name, call_id: event.callId, arguments: JSON.parse(event.arguments) });
           break;
+        case "relay-error":
+          if (relay) handlers.fail(`Vercel via workspace: ${event.message}`);
+          break;
         case "error":
-        case "session-closed": handlers.fail("Vercel voice session ended."); break;
+        case "session-closed":
+          handlers.fail(ready ? "Vercel ended the call. Check quota and session limits." :
+            "Vercel rejected session setup. Check model access or choose another Conversation model.");
+          break;
       }
     } catch { handlers.fail("Invalid Vercel voice response."); }
   };

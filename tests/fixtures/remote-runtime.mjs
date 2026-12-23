@@ -2,7 +2,7 @@
 // ---
 // name: remote-runtime.mjs
 // description: Isolated Docker, Pi and speech-provider stand-ins for Remote Hub integration tests.
-// version: 1.2.1
+// version: 1.3.1
 // updated: 2026.12.23
 // ---
 import assert from 'node:assert/strict';
@@ -50,7 +50,8 @@ if (basename(process.argv[1]) === 'pi') {
   assert.deepEqual([cmd, flag, node, mode, opt], ['exec', '-i', 'node', '--input-type=module', '--eval']);
   assert.ok(['1', '2', '3'].some(n => n.repeat(64) === id));
   if (id.startsWith('3')) process.env.OPENROUTER_API_KEY = key + 'openrouter';
-  assert.equal(args.length, 10);
+  const call = action === 'call';
+  assert.equal(args.length, call ? 12 : 10);
   globalThis.fetch = async (url, init) => {
     const u = new URL(url);
     assert.equal(u.origin, router ? 'https://openrouter.ai' : gateway ? 'https://ai-gateway.vercel.sh' : 'https://generativelanguage.googleapis.com');
@@ -76,7 +77,8 @@ if (basename(process.argv[1]) === 'pi') {
       assert.equal(init.headers['x-goog-api-key'], undefined);
       if (action === 'live') {
         assert.equal(u.pathname, '/v1/realtime/client-secrets');
-        assert.deepEqual(data, { model: 'google/gemini-live-1', expiresIn: 60 });
+        assert.ok(['google/gemini-live-1', 'google/gemini-3.8-live'].includes(data.model));
+        assert.deepEqual(data, { model: data.model, expiresIn: 60 });
         return Response.json({ token: 'vcst_offline', private: key });
       }
       const type = action === 'transcribe' ? 'transcription' : 'speech';
@@ -141,7 +143,10 @@ if (basename(process.argv[1]) === 'pi') {
     constructor(url, { headers }) {
       if (gateway) {
         assert.equal(headers.authorization, 'Bearer ' + key + 'vercel-ai-gateway');
-        assert.equal(new URL(url).searchParams.get('ai-model-id'), 'google/gemini-transcribe-live-1');
+        assert.equal(new URL(url).pathname, call ? '/v4/ai/realtime-model' : '/v4/ai/transcription-model');
+        assert.equal(new URL(url).searchParams.get('ai-model-id'), call ? 'google/' + args[10] : 'google/gemini-transcribe-live-1');
+        assert.equal(headers['ai-gateway-protocol-version'], '0.0.1');
+        assert.equal(headers['ai-gateway-auth-method'], 'api-key');
         assert.equal(new URL(url).origin, 'wss://ai-gateway.vercel.sh');
       } else {
         assert.equal(headers['x-goog-api-key'], key + 'google');
@@ -151,6 +156,29 @@ if (basename(process.argv[1]) === 'pi') {
     }
     send(data) {
       const reply = value => this.onmessage({ data: JSON.stringify(value) });
+      if (call) {
+        const event = JSON.parse(data);
+        if (event.type === 'session-update') {
+          assert.equal(event.config.voice, args[11]);
+          assert.deepEqual(event.config.tools.map(t => t.name), ['propose_task']);
+          assert.equal(event.config.inputAudioFormat.rate, 16000);
+          assert.equal(event.config.outputAudioFormat.rate, 24000);
+          return reply({ type: 'session-created', raw: key });
+        }
+        if (event.type === 'conversation-item-create') {
+          assert.equal(event.item.callId, 'draft');
+          assert.deepEqual(JSON.parse(event.item.output), { status: 'draft_only_awaiting_on_screen_review' });
+          return reply({ type: 'audio-transcript-done', transcript: 'Review it', raw: key });
+        }
+        assert.equal(event.type, 'input-audio-append');
+        assert.equal(Buffer.from(event.audio, 'base64').length, 1600);
+        if (++this.frames === 1) {
+          reply({ type: 'audio-delta', delta: 'AAAAAA==', responseId: 'one', raw: key });
+          reply({ type: 'function-call-arguments-done', name: 'propose_task', callId: 'draft',
+            arguments: JSON.stringify({ task: 'check tests', unexpected: key }), raw: key });
+        }
+        return;
+      }
       if (gateway) {
         if (typeof data === 'string') {
           const start = JSON.parse(data);
@@ -175,6 +203,6 @@ if (basename(process.argv[1]) === 'pi') {
     }
   };
   // Execute the exact adapter sent to Docker, with all outbound APIs replaced.
-  process.argv = [process.execPath, action, lang, provider];
+  process.argv = [process.execPath, ...args.slice(7)];
   await import('data:text/javascript;base64,' + Buffer.from(source).toString('base64'));
 }

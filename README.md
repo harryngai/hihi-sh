@@ -1,7 +1,7 @@
 ---
 name: README.md
 description: AI, within your boundaries. Run agents in isolated workspaces on your own machine.
-version: 1.19.0+docs.1
+version: 1.19.0+docs.2
 updated: 2026.12.23
 ---
 
@@ -203,7 +203,9 @@ Remote runs `pi auth check --provider <id> --no-refresh --json` in that containe
 | Vercel AI Gateway | `vercel-ai-gateway` | `AI_GATEWAY_API_KEY` | Dictation, readouts, live captions and WebSocket calls |
 | OpenRouter | `openrouter` | `OPENROUTER_API_KEY` | Dictation, readouts and Pi Assistant with local pause detection |
 
-Detection checks configuration, not model access or quota. The long-lived key is resolved only for the selected operation and stays inside the container. The browser connects directly to Google or Vercel for Conversation. Vercel uses a short-lived, model-bound client secret. No Vercel hosting or extra Cloudflare AI permission is needed.
+Detection checks configuration, not model access or quota. The long-lived key is resolved only for the selected operation and stays inside the container. By default, the browser connects directly to Google or Vercel for Conversation. Direct Vercel calls use a short-lived, model-bound client secret. No Vercel hosting or extra Cloudflare AI permission is needed.
+
+If the browser cannot open a Vercel WebSocket, select **Voice settings → Connect to Vercel via the workspace** and start a new call. With this option enabled, call audio and captions travel through the paired Hub and selected Pi container. Only that container connects to Vercel. This can add latency. The route setting is saved on this device and shown before each call. For session setup failures, check model access or explicitly select **Gemini 3.8 Live** under **Conversation model**. Remote does not retry, reroute a call or change models on failure.
 
 Pi already supplies the reasoning model list. A new text model, OAuth login or arbitrary API key does not establish a voice protocol. Voice capabilities come from the trusted adapters in [remote/gemini.mjs](remote/gemini.mjs), not a separate browser preset list.
 

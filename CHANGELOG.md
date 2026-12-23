@@ -1,13 +1,17 @@
 ---
 name: hihi CLI changelog
 description: User-facing changes to hihi CLI.
-version: "1.0.14"
+version: "1.0.15"
 updated: 2026.12.23
 ---
 
 # hihi CLI changelog
 
 ## Unreleased
+
+### Added
+
+- Offer Gemini 3.8 Live and an optional workspace connection for Vercel calls when a direct browser WebSocket fails. Show whether the connection failed before setup or during a call.
 
 ### Fixed
 

@@ -1,13 +1,13 @@
 // ---
 // name: voice-relay.mjs
 // description: Short-lived, device-bound pipes to the selected voice adapter in a verified Pi container.
-// version: 1.2.1
+// version: 1.3.0
 // updated: 2026.12.23
 // ---
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
-import { providerExit, voiceProviders } from './gemini.mjs';
+import { callEvent, gatewaySetup, providerExit, validGatewayCall, voiceProviders } from './gemini.mjs';
 
 // The workspace Node may predate import.meta.main. Always invoke the adapter
 // explicitly in --eval, never when this Hub imports its trusted descriptors.
@@ -40,18 +40,26 @@ export function voiceTarget(url, device) {
   if (!['hk', 'auto', 'en'].includes(lang) || (!discover && !provider) ||
       (url.pathname === '/api/voice/listen' && !provider?.stream) ||
       (url.pathname === '/api/voice/live' && !provider?.live)) return { status: 400 };
+  let call;
+  if (url.pathname === '/api/voice/call') {
+    const model = url.searchParams.get('model'), voice = url.searchParams.get('voice');
+    if (provider?.live !== 'gateway' || !validGatewayCall(model, voice)) return { status: 400 };
+    call = { model, voice };
+  }
   const now = Date.now();
   while (starts.length && starts[0] <= now - 60000) starts.shift();
   if (starts.length >= 30 || running >= 4) return { status: 429 };
   starts.push(now);
-  return { ...target, lang, provider };
+  return { ...target, lang, provider, call };
 }
 
 function launch(target, action, connection) {
   // Only the installed adapter source and allowlisted options are arguments.
   // The image needs no new files or packages. Audio always travels on stdin.
-  const child = spawn('docker', ['exec', '-i', target.id, 'node', '--input-type=module', '--eval', adapter, action, target.lang, target.provider?.id ?? ''], {
-    stdio: ['pipe', 'pipe', 'ignore'], timeout: action === 'listen' ? 76000 : 42000,
+  const args = ['exec', '-i', target.id, 'node', '--input-type=module', '--eval', adapter, action, target.lang, target.provider?.id ?? ''];
+  if (target.call) args.push(target.call.model, target.call.voice);
+  const child = spawn('docker', args, {
+    stdio: ['pipe', 'pipe', 'ignore'], timeout: target.call ? 632000 : action === 'listen' ? 76000 : 42000,
   });
   running++;
   const stop = () => {
@@ -113,10 +121,14 @@ export async function voiceRequest(req, res, url, device, json) {
   }
   if (pcm && (size < 3200 || size % 2)) return error(400, 'Expected 16 kHz mono PCM.');
   const input = Buffer.concat(chunks, size);
+  let options;
   if (!pcm) {
     try {
-      const options = JSON.parse(input.toString());
+      options = JSON.parse(input.toString());
       if (!options || typeof options !== 'object' || Array.isArray(options)) return error(400, 'Expected a JSON object.');
+      if (action === 'live' && target.provider.live === 'gateway' && !validGatewayCall(options.model, options.voice)) {
+        return error(400, 'Invalid call model or voice.');
+      }
     } catch { return error(400, 'Invalid voice request.'); }
   }
   if (res.destroyed) return;
@@ -153,13 +165,13 @@ export async function voiceRequest(req, res, url, device, json) {
               return json(res, 200, { [id]: result[id] === true });
             }
             const providers = voiceProviders.filter(p => result[p.id] === true)
-              .map(({ id, name, stream, live }) => ({ id, name, stream, live }));
+              .map(({ id, name, stream, live, models }) => ({ id, name, stream, live, models }));
             return json(res, 200, { providers });
           }
           if (action === 'transcribe' && typeof result.text === 'string' && result.text.length <= 4000) return json(res, 200, { text: result.text });
           if (action === 'live' && target.provider.live === 'gateway') {
             if (typeof result.token === 'string' && /^vcst_[\w.-]{1,4096}$/.test(result.token)) {
-              return json(res, 200, { token: result.token });
+              return json(res, 200, { token: result.token, setup: gatewaySetup(options.voice, target.lang) });
             }
           } else if (action === 'live' && result.answer?.startsWith('v=0')) return json(res, 200, { answer: result.answer });
         } catch { /* Never forward raw process output. */ }
@@ -173,21 +185,30 @@ export async function voiceRequest(req, res, url, device, json) {
   child.stdin.end(input);
 }
 
-// One private caption socket per utterance. No voice traffic is broadcast on Pi RPC.
+// Private caption or call socket. The browser can send only paced PCM, never
+// provider events or commands. No voice traffic is broadcast on Pi RPC.
 export function listen(target, socket, decode, send) {
-  const child = launch(target, 'listen', socket);
+  const call = !!target.call;
+  const child = launch(target, call ? 'call' : 'listen', socket);
+  const maxLine = call ? 262144 : 65536;
   let readyAt = 0, received = 0, pending = '';
   child.stdout.setEncoding('utf8');
   child.stdout.on('data', chunk => {
     if (socket.writableEnded || target.signal.aborted) return;
     pending += chunk;
-    if (pending.length > 65536) return socket.destroy();
     let newline;
     while ((newline = pending.indexOf('\n')) >= 0) {
+      if (newline > maxLine || socket.writableLength > 524288) return socket.destroy();
       try {
         const msg = JSON.parse(pending.slice(0, newline));
         pending = pending.slice(newline + 1);
-        if (msg.ready === true && !readyAt) {
+        if (call) {
+          const event = callEvent(msg);
+          if (!event) return socket.destroy();
+          if (event.type === 'session-created' || event.type === 'session-updated') readyAt ||= Date.now();
+          if (!readyAt) return socket.destroy();
+          send(socket, JSON.stringify(event));
+        } else if (msg.ready === true && !readyAt) {
           readyAt = Date.now();
           send(socket, '{"ready":true}');
         } else if (readyAt && typeof msg.text === 'string' && msg.text.length <= 4000) {
@@ -196,14 +217,19 @@ export function listen(target, socket, decode, send) {
         } else return socket.destroy();
       } catch { return socket.destroy(); }
     }
+    if (pending.length > maxLine) socket.destroy();
   });
-  child.once('close', () => {
-    if (!socket.writableEnded) socket.end(Buffer.from([0x88, 2, 3, 243])); // Close 1011
+  child.once('close', code => {
+    if (socket.writableEnded || socket.destroyed) return;
+    if (call && !target.signal.aborted && failures.has(code)) {
+      send(socket, JSON.stringify({ type: 'relay-error', message: failures.get(code)[1] }));
+    }
+    socket.end(Buffer.from([0x88, 2, 3, 243])); // Close 1011
   });
   decode(socket, data => {
     if (socket.writableEnded) return;
     received += data.length;
-    if (!readyAt || data.length !== 1600 || received > Math.min(60 * 32000, (Date.now() - readyAt + 1500) * 32) ||
+    if (!readyAt || data.length !== 1600 || received > Math.min((call ? 600 : 60) * 32000, (Date.now() - readyAt + 1500) * 32) ||
         child.stdin.writableLength > 64000 || !child.stdin.writable) return socket.destroy();
     child.stdin.write(data.toString('base64') + '\n');
   }, () => child.stdin.end(), true);
