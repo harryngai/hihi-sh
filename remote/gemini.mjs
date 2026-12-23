@@ -1,7 +1,7 @@
 // ---
 // name: gemini.mjs
 // description: Trusted voice models, container-local Pi credential resolution and speech adapters.
-// version: 1.6.3
+// version: 1.7.0
 // updated: 2026.12.23
 // ---
 import { spawnSync } from 'node:child_process';
@@ -143,7 +143,7 @@ function callSettings(language) {
   const style = language === 'hk' ? 'Speak Hong Kong Cantonese with English technical terms.' :
     language === 'en' ? 'Speak English.' : "Match the user's language.";
   return {
-    instructions: `${style} Keep replies short. You cannot access the workspace. Use propose_task only to draft a request for on-screen review. Never claim it ran. Do not request or repeat secrets.`,
+    instructions: `${style} Keep replies short. Talk normally unless the user asks for a workspace task. For that task, use propose_task to draft one self-contained plain-language request for Pi, then ask the user to review it on screen. Continue the conversation. You cannot see the workspace, approval or Pi replies. Never claim a task was approved, executed or completed. Never request or repeat credentials.`,
     tools: [{ type: 'function', name: 'propose_task', description: 'Draft only. Never executes.',
       parameters: { type: 'object', properties: { task: { type: 'string' } }, required: ['task'] } }],
   };

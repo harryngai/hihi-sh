@@ -1,7 +1,7 @@
 <!--
 name: ui.html
 description: Mobile-first Pi Chat Web App for hihi --remote.
-version: 1.18.0
+version: 1.19.0
 updated: 2026.12.23
 -->
 <!doctype html>
@@ -382,6 +382,11 @@ updated: 2026.12.23
     #voice-subtitles, .voice-actions { grid-column: 1 / -1; margin-top: 4px; }
     #voice-subtitles { padding-block: 2px; }
   }
+  #voice-pi { grid-column: 1 / -1; margin: 7px 0 0; color: var(--inline-code-fg); max-height: 3em; overflow: auto; overflow-wrap: anywhere; }
+  #voice-panel:has(#voice-pi:not(:empty)) #voice-hint { display: none; }
+  #voice-read-row:not([hidden]) { display: flex; align-items: center; gap: 7px; font-size: 13px; min-height: 36px; cursor: pointer; }
+  #voice-read-result { flex: none; margin: 0; width: 16px; height: 16px; accent-color: var(--accent); }
+  #voice-warning { overflow-wrap: anywhere; margin: 6px 0; }
   #voice-review .voice-line { justify-content: flex-end; margin-top: 10px; flex-wrap: wrap; }
   #voice-draft {
     display: block; width: 100%; margin: 6px 0; resize: vertical; min-height: 54px;
@@ -481,8 +486,8 @@ updated: 2026.12.23
     <div class="voice-line">
       <strong id="voice-title">Voice Agent</strong>
       <div class="voice-modes" id="voice-choices" role="group" aria-label="Voice Agent activity">
-        <button type="button" data-mode="live" aria-pressed="true">Conversation</button>
-        <button type="button" data-mode="assistant" aria-pressed="false">Pi Assistant</button>
+        <button type="button" data-mode="live" aria-pressed="true" title="Live conversation with optional Pi tasks">Live + Pi</button>
+        <button type="button" data-mode="assistant" aria-pressed="false" title="Pi Assistant without a live call">Pi only</button>
       </div>
       <button id="voice-settings" class="btn icon" type="button" title="Voice settings" aria-label="Voice settings">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M3 7h4m4 0h10M3 17h10m4 0h4"/><circle cx="9" cy="7" r="2"/><circle cx="15" cy="17" r="2"/></svg>
@@ -499,11 +504,13 @@ updated: 2026.12.23
       <div><strong>You</strong><span id="voice-you" dir="auto" data-empty="…"></span></div>
       <div><strong>AI</strong><span id="voice-ai" dir="auto" data-empty="…"></span></div>
     </div>
+    <p id="voice-pi" role="status" dir="auto"></p>
     <div id="voice-captions" dir="auto"></div>
     <div id="voice-review" hidden>
       <label for="voice-draft">Review before sending to Pi</label>
-      <textarea id="voice-draft" rows="3" maxlength="4000" dir="auto"></textarea>
+      <textarea id="voice-draft" rows="3" maxlength="4000" dir="auto" placeholder="What should Pi do?"></textarea>
       <p class="muted" id="voice-warning"></p>
+      <label id="voice-read-row" hidden><input type="checkbox" id="voice-read-result"><span id="voice-read-label"></span></label>
       <div class="voice-line">
         <button type="button" class="btn" id="voice-discard">Discard</button>
         <button type="button" class="btn primary" id="voice-approve">Approve &amp; send</button>
@@ -514,7 +521,7 @@ updated: 2026.12.23
       <button type="button" class="btn primary" id="voice-start">Start conversation</button>
       <button type="button" class="btn" id="voice-mute" hidden>Mute mic</button>
       <button type="button" class="btn" id="voice-quiet" hidden>Stop speech</button>
-      <button type="button" class="btn" id="voice-task" hidden>Review task</button>
+      <button type="button" class="btn" id="voice-task" hidden title="Review a suggested task, your last words or a new request">Ask Pi</button>
     </div>
     <p class="error-text" role="alert" id="voice-error"></p>
   </section>
@@ -524,7 +531,7 @@ updated: 2026.12.23
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>
     </button>
     <div id="input" contenteditable="plaintext-only" role="textbox" aria-multiline="true" enterkeyhint="send" data-placeholder="Message pi… (prefix ! to run bash)"></div>
-    <button id="voice-agent" class="btn icon" type="button" aria-label="Voice Agent" title="Voice Agent · Conversation or Pi Assistant" aria-expanded="false" aria-controls="voice-panel" disabled>
+    <button id="voice-agent" class="btn icon" type="button" aria-label="Voice Agent" title="Voice Agent · Live + Pi or Pi only" aria-expanded="false" aria-controls="voice-panel" disabled>
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M3 10v4m4.5-9v14M12 2v20m4.5-16v12M21 9v6"/></svg>
     </button>
     <button id="voice-btn" class="btn icon" type="button" aria-label="Voice Input" title="Voice Input · Hold to dictate or tap to start and stop" aria-expanded="false" aria-controls="voice-panel" disabled>
@@ -562,16 +569,16 @@ updated: 2026.12.23
             </select>
           </label>
         </div>
-        <label id="voice-transcriber-row" hidden>Voice Input &amp; Pi Assistant transcription model
+        <label id="voice-transcriber-row" hidden>Transcription for Voice Input and Pi only
           <select id="voice-transcriber" disabled></select>
         </label>
-        <label>Pi Assistant listening mode
+        <label>Listening mode for Pi only
           <select id="voice-recognition">
             <option value="stream">Live captions</option>
             <option value="batch">Detect pauses on this device</option>
           </select>
         </label>
-        <label>Conversation model
+        <label>Live + Pi conversation model
           <select id="voice-live-model" disabled></select>
         </label>
         <div id="voice-route" hidden>
@@ -602,7 +609,7 @@ updated: 2026.12.23
           <input id="voice-speed" type="range" min="0.75" max="1.5" step="0.05" value="1" />
         </label>
         <label class="check-row"><input type="checkbox" id="voice-speak" /> Read short Pi results aloud using the selected voice</label>
-        <label class="check-row"><input type="checkbox" id="voice-continue" checked /> Reopen the mic after each Pi Assistant reply</label>
+        <label class="check-row"><input type="checkbox" id="voice-continue" checked /> Reopen the mic after each reply in Pi only</label>
         <div class="voice-line">
           <button type="button" class="btn" id="voice-test-mic">Test mic</button>
           <button type="button" class="btn" id="voice-test-sound">Test voice</button>
@@ -1745,7 +1752,7 @@ updated: 2026.12.23
   refreshBtn.addEventListener('click', () => { menuPop.classList.remove('open'); location.reload(); });
   steerBtn.addEventListener('click', () => sendPrompt('steer'));
   abortBtn.addEventListener('click', () => {
-    voice?.close();
+    voice?.abortPi();
     if (ws && ws.readyState === 1) ws.send(JSON.stringify({ id: `abort-${Date.now()}`, type: 'abort' }));
   });
   sendBtn.addEventListener('click', () => sendPrompt('auto'));

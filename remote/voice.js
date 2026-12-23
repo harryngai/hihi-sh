@@ -1,7 +1,7 @@
 // ---
 // name: voice.js
 // description: Workspace-scoped voice discovery, composer dictation and reviewed Pi tasks.
-// version: 1.7.0
+// version: 1.8.0
 // updated: 2026.12.23
 // ---
 import { call, captions, capture, microphone, play, post, transcribe, utterance } from "./voice-audio.js";
@@ -39,6 +39,34 @@ export function dictationSuffix(draft, transcript) {
   const words = taskText(transcript);
   if (!words || /^[!\/]/.test(draft.trimStart())) return null;
   return draft && !/\s$/.test(draft) ? " " + words : words;
+}
+
+// The Pi stream can also carry turns from other devices. A readout belongs
+// only to the approved user message and a final, non-tool assistant reply.
+export function trackPi(id, text, extractText, progress, done) {
+  let matched = false, reply = "", tools = 0;
+  function finish(result = "") {
+    const callback = done;
+    done = null;
+    callback(result);
+  }
+  return event => {
+    if (!done) return;
+    const { type, message } = event;
+    if (type === "hub_user_msg" || type === "hub_stderr" ||
+        (type === "response" && (event.command === "abort" || (event.id === id && !event.success)))) return finish();
+    if ((type === "message_start" || type === "message_end") && message?.role === "user") {
+      if (extractText(message.content).trim() !== text || (matched && type === "message_start")) return finish();
+      matched = true;
+    } else if (type === "agent_end" || type === "agent_settled") {
+      finish(reply);
+    } else if (matched && type === "tool_execution_start") {
+      reply = "";
+      progress(++tools);
+    } else if (matched && type === "message_end" && message?.role === "assistant") {
+      reply = message.stopReason === "stop" ? extractText(message.content) : "";
+    }
+  };
 }
 
 function preferences() {
@@ -89,12 +117,14 @@ export function setupVoice({ editor, submit, workspace, busy, extractText }) {
   const quiet = byId("quiet"), mute = byId("mute"), task = byId("task"), note = byId("test-note");
   const caption = byId("captions"), state = byId("state"), error = byId("error"), clock = byId("clock");
   const subtitles = byId("subtitles"), caller = byId("you"), reply = byId("ai");
+  const pi = byId("pi"), readResult = byId("read-result");
   const prefs = preferences();
   const testHint = note.textContent;
   const agent = byId("agent");
   let activity = "live", held;
   const modeButtons = panel.querySelectorAll("[data-mode]");
-  let mode = "input", phase = "idle", active, context, job, proposal, media, remoteAudio, frames;
+  let mode = "input", phase = "idle", active, context, job, proposal, media, remoteAudio, frames, pause;
+  const reviewing = () => phase === "review" || (!!pause && !pause.readout);
   const options = byId("options");
   const providerMenu = byId("provider"), info = byId("availability"), refreshButton = byId("refresh");
   let channel, check, selected, providers = [];
@@ -153,7 +183,7 @@ export function setupVoice({ editor, submit, workspace, busy, extractText }) {
     else if (!providers.length) info.textContent = "No voice keys detected. Sign in with a Pi API key and refresh, or create a new container after editing hihi.conf [env].";
     else if (!selected) info.textContent = "Your current provider is unavailable here. Choose another in Voice settings.";
     else if (selected.live === "gateway") info.textContent = "Check the team’s model policy without sending audio or running inference.";
-    else if (selected.live === "router") info.textContent = "Realtime is in alpha. Calls go through this workspace and may reserve US$0.50. Pi Assistant detects pauses locally. Check the model lists without sending audio.";
+    else if (selected.live === "router") info.textContent = "Realtime is in alpha. Calls go through this workspace and may reserve US$0.50. Pi only detects pauses locally. Check the model lists without sending audio.";
     else info.textContent = "Key detected. Model access and quota are not checked.";
     render();
   }
@@ -232,18 +262,20 @@ export function setupVoice({ editor, submit, workspace, busy, extractText }) {
   }
 
   function render() {
-    const idle = phase === "idle", live = mode === "live", review = phase === "review", input = mode === "input";
-    byId("title").textContent = input ? "Voice Input" : phase === "call" ? "Conversation" : "Voice Agent";
+    const idle = phase === "idle", live = mode === "live", review = reviewing(), input = mode === "input";
+    byId("title").textContent = input ? "Voice Input" : phase === "call" ? "Live + Pi" : "Voice Agent";
     byId("choices").hidden = input || phase === "call";
     for (const button of modeButtons) {
       button.setAttribute("aria-pressed", String(button.dataset.mode === mode));
       button.disabled = !idle || (button.dataset.mode === "live" && !selected?.live);
     }
     let hint = input ? "Dictation adds to your message. Nothing is sent to Pi." :
-      live ? "Interrupt by speaking. No workspace access." : "Pause to finish. Review each task before Pi runs it.";
+      live ? "Talk freely. Ask Pi to work on a task after you approve it." : "Pause to finish. Review each task before Pi runs it.";
     if (phase === "recording" && input) hint = "Release or tap the mic again to finish. Review in the composer. Charges may apply.";
     if (review || phase === "upload" || phase === "speaking") hint = "Mic off";
     if (phase === "working") hint = "Mic off. Closing voice will not stop Pi.";
+    if (pause) hint = pause.enabled ? "Mic and audio paused. The call resumes after review or readout." : "The call stays connected. Your mic stays muted.";
+    else if (phase === "call") hint = "Only approved requests go to Pi. The live model cannot see Pi replies.";
     if (idle) hint += " Provider charges may apply.";
     const { relay, recognition, transcriber: stt } = config();
     const route = live && selected?.live ? (relay ? " via workspace" : selected.live === "webrtc" ? " · WebRTC" : " direct") : "";
@@ -260,25 +292,29 @@ export function setupVoice({ editor, submit, workspace, busy, extractText }) {
       const speech = prefs.quality === "device" ? "browser" : result(prefs.quality);
       const details = selected.stream ? `Live captions: ${result(stt + ":stream")}. ZDR means Zero Data Retention.` :
         "Listed models may still be subject to credit, region or policy limits.";
-      report.textContent = `Conversation: ${result(modelMenu.value)}. Dictation and local pauses: ${result(stt + ":batch")}. ` +
+      report.textContent = `Live + Pi: ${result(modelMenu.value)}. Dictation and local pauses: ${result(stt + ":batch")}. ` +
         `Pi readout: ${speech}. ${details} This is not a live test.`;
     }
     if (idle && accessButton.disabled) hint = "Checking model access…";
     else if (idle && missing) hint = "Choose a model in Voice settings.";
     else if (idle && blocked(key)) hint = `Model ${verdicts[access[key]]}. Choose another in Voice settings.`;
-    byId("hint").textContent = selected ? `${selected.name}${route}${label ? " · " + label : ""} · ${hint}` : info.textContent;
+    byId("hint").textContent = pause ? hint : selected ? `${selected.name}${route}${label ? " · " + label : ""} · ${hint}` : info.textContent;
     byId("test-sound").disabled = prefs.quality !== "device" && (!selected || accessButton.disabled || blocked(prefs.quality));
     byId("review").hidden = !review;
+    byId("read-row").hidden = !review || !pause;
     start.hidden = review || ["speaking", "working", "testing"].includes(phase);
     start.disabled = idle && (!selected || accessButton.disabled || missing || blocked(key));
     start.textContent = idle ? (input ? "Start dictation" : live ? "Start conversation" : "Start listening") :
       live ? "End call" : phase === "recording" && input ? "Finish dictation" : "Cancel";
-    byId("cc-label").hidden = !live || review || !selected?.live;
-    subtitles.hidden = phase !== "call" || !prefs.cc;
-    mute.hidden = !live || phase !== "call";
-    quiet.hidden = phase !== "speaking" && (phase !== "call" || !remoteAudio);
-    task.hidden = phase !== "call" || !proposal;
-    if (phase === "call") {
+    byId("cc-label").hidden = !live || !!pause || !selected?.live;
+    subtitles.hidden = phase !== "call" || !!pause || !prefs.cc;
+    mute.hidden = phase !== "call" || !!pause;
+    quiet.hidden = phase !== "speaking" && (phase !== "call" || review || !remoteAudio);
+    task.hidden = phase !== "call" || !!pause || !!job || !remoteAudio;
+    task.textContent = proposal?.suggested ? "Review Pi task" : "Ask Pi";
+    task.classList.toggle("primary", !!proposal?.suggested);
+    if (pause?.readout) quiet.textContent = "Stop reading";
+    else if (phase === "call" && !pause) {
       const muted = !media?.getAudioTracks()[0].enabled;
       mute.textContent = muted ? "Unmute mic" : "Mute mic";
       if (muted) state.textContent = "Mic muted";
@@ -291,9 +327,10 @@ export function setupVoice({ editor, submit, workspace, busy, extractText }) {
   // Every capture, network request, call and readout belongs to one abortable operation.
   function reset(next = "idle") {
     active?.abort();
-    active = media = remoteAudio = frames = proposal = job = null;
+    pause?.readout?.abort();
+    active = media = remoteAudio = frames = proposal = job = pause = null;
     phase = next;
-    task.textContent = "Review task";
+    pi.textContent = "";
     panel.style.removeProperty("--level");
     clock.textContent = caption.textContent = error.textContent = draft.value = "";
     caller.textContent = reply.textContent = "";
@@ -356,15 +393,54 @@ export function setupVoice({ editor, submit, workspace, busy, extractText }) {
     signal.addEventListener("abort", () => clearInterval(timer), { once: true });
   }
 
+  // Hold the same billable call for private editing or a separate Pi readout.
+  // Send silence, never the spoken Pi reply. Preserve both user mute choices.
+  function pauseCall(readout) {
+    const track = media.getAudioTracks()[0];
+    pause = { enabled: track.enabled, muted: remoteAudio.muted, readout };
+    track.enabled = false;
+    remoteAudio.muted = true;
+    panel.style.removeProperty("--level");
+    state.textContent = readout ? "Reading Pi reply" : "Confirm task";
+    render();
+  }
+
+  function resumeCall(message = "") {
+    media.getAudioTracks()[0].enabled = pause.enabled;
+    remoteAudio.muted = pause.muted;
+    pause = null;
+    draft.value = "";
+    error.textContent = message;
+    state.textContent = "Listening";
+    render();
+    panel.scrollTop = 0;
+  }
+
   function review(text) {
-    if (!text?.trim()) return fail("No speech detected. Try again.");
-    if (text.length > 4000) return fail("Please dictate a shorter request.");
-    reset("review");
-    state.textContent = "Confirm task";
+    const target = workspace();
+    const quality = config().quality;
+    let speech = "";
+    if (phase === "call") {
+      if (pause || job || !remoteAudio) return;
+      proposal = null;
+      pi.textContent = error.textContent = "";
+      pauseCall();
+      const unavailable = quality !== "device" && blocked(quality);
+      readResult.disabled = pause.muted || unavailable;
+      readResult.checked = prefs.speak && !readResult.disabled;
+      byId("read-label").textContent = pause.muted ? "Call muted. Reply on screen only." :
+        unavailable ? "Readout unavailable. Check model access." :
+        quality === "device" ? "Read this reply with browser speech" : `Send a short reply to ${selected.name} for speech`;
+    } else {
+      if (!text?.trim()) return fail("No speech detected. Try again.");
+      if (text.length > 4000) return fail("Please dictate a shorter request.");
+      reset("review");
+      state.textContent = "Confirm task";
+      if (prefs.speak) speech = quality === "device" ? " Browser speech is on." :
+        ` ${selected.name} will receive a short Pi readout.`;
+    }
     draft.value = text;
-    const speech = !prefs.speak ? "" : prefs.quality === "device" ? " Browser speech is on." :
-      ` ${selected.name} will receive a short Pi readout.`;
-    byId("warning").textContent = `Pi can run tools and change files in “${workspace()}”.${speech}`;
+    byId("warning").textContent = `Pi can run tools and change files in “${target}”.${speech}`;
     panel.scrollTop = panel.scrollHeight;
   }
 
@@ -400,18 +476,17 @@ export function setupVoice({ editor, submit, workspace, busy, extractText }) {
       if (mode === "live") {
         options.name = selected.fixedVoices?.[options.liveModel] ?? options.name;
         reply.dataset.empty = options.live === "router" && options.liveModel.startsWith("gemini-") ? "Audio only via OpenRouter" : "…";
-        let suggested = false;
         const audio = await call(context, options, media, signal, {
           fail: lost, level,
           status(label) {
-            if (signal.aborted) return;
+            if (signal.aborted || pause) return;
             if (phase !== "call") countdown(signal, 600, () => lost("Ten-minute call limit reached."));
             phase = "call";
             state.textContent = label;
             render();
           },
           caption(user, text, final) {
-            if (signal.aborted) return;
+            if (signal.aborted || pause) return;
             if (prefs.cc) {
               // Scroll each speaker independently so long replies never hide the caller.
               const line = user ? caller : reply;
@@ -419,15 +494,11 @@ export function setupVoice({ editor, submit, workspace, busy, extractText }) {
               line.classList.toggle("interim", user && !final);
               line.scrollTop = line.scrollHeight;
             }
-            if (user && final && !suggested && text.trim()) {
-              proposal = text;
-              task.hidden = phase !== "call";
-            }
+            if (user && final && !proposal?.suggested && text.trim()) proposal = { text };
           },
           propose(text) {
-            suggested = true;
-            proposal = text;
-            task.textContent = "Review suggested task";
+            if (signal.aborted || pause) return;
+            proposal = { text, suggested: true };
             render();
           },
         });
@@ -491,37 +562,55 @@ export function setupVoice({ editor, submit, workspace, busy, extractText }) {
     });
   }
 
+  async function readInCall(summary) {
+    const controller = new AbortController();
+    let failure = "";
+    pauseCall(controller);
+    try {
+      await play(context, config(), summary, controller.signal);
+    } catch {
+      failure = "Could not read the Pi reply. See chat for details.";
+    } finally {
+      if (pause?.readout === controller) resumeCall(failure);
+    }
+  }
+
+  function finishTask(text, aloud) {
+    job = null;
+    if (phase !== "call") return text ? complete(text) : reset();
+    const summary = text && spokenSummary(text, prefs.lang);
+    pi.textContent = summary ? `Pi · ${summary}` : "Pi · Check chat for task status.";
+    if (summary && aloud && !remoteAudio.muted) void readInCall(summary);
+    else render();
+  }
+
   byId("approve").addEventListener("click", () => {
+    if (!reviewing() || job) return;
     const text = taskText(draft.value);
-    if (phase !== "review") return;
     if (!text) { error.textContent = "Use a plain request, not a shell or slash command."; return; }
     if (busy()) { error.textContent = "Wait for Pi to finish, then approve again."; return; }
     const id = submit(text, channel);
     if (!id) return fail("Workspace disconnected.");
-    reset("working");
-    job = { text, id, reply: "", matched: false, tools: 0 };
-    state.textContent = "Thinking…";
+    const live = phase === "call";
+    const aloud = live && readResult.checked && !readResult.disabled;
+    if (!live) reset("working");
+    const status = live ? pi : state;
+    status.textContent = live ? "Pi · Working…" : "Thinking…";
+    job = trackPi(id, text, extractText, count => {
+      status.textContent = `Pi · Tool ${count}`;
+    }, result => finishTask(result, aloud));
+    if (live) resumeCall();
   });
 
-  // This workspace may have other connected clients. Read only our own matched turn.
+  function abortPi() {
+    if (phase !== "call") return close();
+    if (job) finishTask("");
+  }
+
   function rpc(event) {
     if (event.type === "hub_exit") return connect(null);
     if (event.type === "response" && ["new_session", "switch_session"].includes(event.command)) return close();
-    if (!job) return;
-    if (event.type === "hub_user_msg" || event.type === "hub_stderr" ||
-        (event.type === "response" && event.id === job.id && !event.success)) return reset();
-    if ((event.type === "message_start" || event.type === "message_end") && event.message?.role === "user") {
-      job.matched = extractText(event.message.content).trim() === job.text;
-      if (!job.matched) reset();
-    } else if (event.type === "tool_execution_start") {
-      job.reply = "";
-      state.textContent = `Working · Tool ${++job.tools}`;
-    } else if (event.type === "message_end" && event.message?.role === "assistant") {
-      job.reply = event.message.stopReason === "stop" ? extractText(event.message.content) : "";
-    } else if (event.type === "agent_end" || event.type === "agent_settled") {
-      if (job.matched && job.reply) complete(job.reply);
-      else reset();
-    }
+    job?.(event);
   }
 
   for (const button of modeButtons) button.addEventListener("click", () => show(button.dataset.mode));
@@ -545,9 +634,16 @@ export function setupVoice({ editor, submit, workspace, busy, extractText }) {
     if (!prefs.cc) caller.textContent = reply.textContent = "";
     render();
   });
-  byId("discard").addEventListener("click", () => reset());
-  task.addEventListener("click", () => { if (proposal) review(proposal); });
+  byId("discard").addEventListener("click", () => {
+    if (!reviewing()) return;
+    if (pause) resumeCall();
+    else reset();
+  });
+  task.addEventListener("click", () => {
+    if (phase === "call") review(proposal?.text ?? "");
+  });
   mute.addEventListener("click", () => {
+    if (pause) return;
     const track = media?.getAudioTracks()[0];
     if (!track) return;
     track.enabled = !track.enabled;
@@ -555,8 +651,11 @@ export function setupVoice({ editor, submit, workspace, busy, extractText }) {
     render();
   });
   quiet.addEventListener("click", () => {
-    if (remoteAudio) { remoteAudio.muted = !remoteAudio.muted; render(); }
-    else reset();
+    if (pause?.readout) {
+      pause.readout.abort();
+      resumeCall();
+    } else if (remoteAudio && !pause) { remoteAudio.muted = !remoteAudio.muted; render(); }
+    else if (phase === "speaking") reset();
   });
   // A short tap toggles dictation. A hold finishes on release. Only keyboard
   // and accessibility clicks need handling after the pointer events.
@@ -642,5 +741,5 @@ export function setupVoice({ editor, submit, workspace, busy, extractText }) {
       syncProvider();
     }
   });
-  return { close, connect, rpc };
+  return { close, connect, rpc, abortPi };
 }

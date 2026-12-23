@@ -1,7 +1,7 @@
 // ---
 // name: remote-voice.test.mjs
 // description: Local paired Remote Hub integration tests with synthetic audio and no real credentials.
-// version: 1.7.0
+// version: 1.8.0
 // updated: 2026.12.23
 // ---
 import assert from 'node:assert/strict';
@@ -9,7 +9,7 @@ import { once } from 'node:events';
 import { test } from 'node:test';
 import { startHub } from './fixtures/remote-hub.mjs';
 import { call, post as voicePost } from '../remote/voice-audio.js';
-import { dictationSuffix, spokenSummary, taskText } from '../remote/voice.js';
+import { dictationSuffix, spokenSummary, taskText, trackPi } from '../remote/voice.js';
 
 async function session(t) {
   const { origin, pair, stop } = await startHub();
@@ -483,6 +483,44 @@ test('the Hub bounds burst requests and revocation invalidates existing channels
   assert.equal(revoked.status, 200);
   await closed;
   assert.equal((await post('status')).status, 401);
+});
+
+test('Live + Pi reports only the approved turn, once, without tool output', () => {
+  const tools = [], results = [];
+  const rpc = trackPi('v1', 'Check tests', String, n => tools.push(n), text => results.push(text));
+  const user = { role: 'user', content: 'Check tests' };
+  const answer = content => ({ type: 'message_end', message: { role: 'assistant', stopReason: 'stop', content } });
+  rpc(answer('Previous turn'));
+  rpc({ type: 'tool_execution_start' });
+  rpc({ type: 'message_start', message: user });
+  rpc({ type: 'message_end', message: user });
+  rpc(answer('Not final'));
+  rpc({ type: 'tool_execution_start', args: 'private' });
+  rpc({ type: 'tool_execution_end', result: 'private' });
+  rpc(answer('All tests passed.'));
+  assert.deepEqual(tools, [1]);
+  assert.deepEqual(results, []);
+  rpc({ type: 'agent_end' });
+  rpc({ type: 'agent_settled' });
+  assert.deepEqual(results, ['All tests passed.']);
+});
+
+test('Live + Pi drops failed, interrupted, unmatched and other-device replies', () => {
+  const user = { type: 'message_end', message: { role: 'user', content: 'Review' } };
+  const answer = { type: 'message_end', message: { role: 'assistant', stopReason: 'stop', content: 'Private' } };
+  for (const events of [
+    [answer], [user, answer, { type: 'hub_user_msg' }], [user, answer, { type: 'hub_stderr' }],
+    [user, { ...user, message: { role: 'user', content: 'Other' } }, answer],
+    [user, answer, { type: 'response', id: 'v1', success: false }],
+    [user, answer, { type: 'response', command: 'abort', success: true }],
+    [user, { ...answer, message: { ...answer.message, stopReason: 'aborted' } }],
+  ]) {
+    const results = [];
+    const rpc = trackPi('v1', 'Review', String, assert.fail, text => results.push(text));
+    for (const event of events) rpc(event);
+    rpc({ type: 'agent_end' });
+    assert.deepEqual(results, ['']);
+  }
 });
 
 test('Voice Input appends plain text to the current draft without forming shortcuts', () => {
