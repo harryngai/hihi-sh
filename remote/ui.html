@@ -1,8 +1,8 @@
 <!--
 name: ui.html
 description: Mobile-first Pi Chat Web App for hihi --remote.
-version: 1.15.0
-updated: 2026.12.23
+version: 1.15.1
+updated: 2026.12.24
 -->
 <!doctype html>
 <html lang="en">
@@ -154,9 +154,10 @@ updated: 2026.12.23
   .msg.user {
     align-self: flex-end; background: var(--user-bg); border: 1px solid rgba(88,166,255,0.25);
   }
-  .msg.assistant {
+  .msg.assistant, .msg.error {
     align-self: flex-start; background: var(--surface); border: 1px solid var(--border); width: 100%; max-width: 100%;
   }
+  .msg.error { border-inline-start: 3px solid var(--err); white-space: pre-wrap; }
   .msg.system {
     align-self: center; font-size: 12px; color: var(--muted); background: transparent; padding: 4px 8px;
   }
@@ -883,6 +884,13 @@ updated: 2026.12.23
       .join('\n');
   }
 
+  // Pi reports provider failures separately from any partial assistant text.
+  function showAssistantError(message) {
+    if (message.stopReason !== 'error') return;
+    const detail = typeof message.errorMessage === 'string' ? message.errorMessage.trim() : '';
+    addMessage('error', `<strong>Error:</strong> ${esc(detail || 'Pi could not complete the request.')}`);
+  }
+
   function renderFullHistory(messages) {
     chat.innerHTML = '';
     streamingEl = null;
@@ -906,6 +914,7 @@ updated: 2026.12.23
             }
           }
         }
+        showAssistantError(m);
       }
     }
     scrollBottom();
@@ -941,7 +950,7 @@ updated: 2026.12.23
   }
 
   function clearEmptyStreamEl() {
-    if (renderRaf) { cancelAnimationFrame(renderRaf); renderRaf = 0; }
+    if (renderRaf) { cancelAnimationFrame(renderRaf); flushStreamEl(); }
     if (streamingEl && !streamingText.trim() && !streamingThink.trim()) {
       streamingEl.remove();
     }
@@ -1147,6 +1156,7 @@ updated: 2026.12.23
         clearEmptyStreamEl();
       }
       streamingEl = null;
+      showAssistantError(ev.message);
       return;
     }
     if (ev.type === 'tool_execution_start') {

@@ -1,13 +1,17 @@
 ---
 name: hihi CLI changelog
 description: User-facing changes to hihi CLI.
-version: "1.0.13"
-updated: 2026.12.23
+version: "1.0.14"
+updated: 2026.12.24
 ---
 
 # hihi CLI changelog
 
 ## Unreleased
+
+### Fixed
+
+- Show Pi provider errors, including quota limits, in live and resumed Remote chats even when the model returns no text.
 
 ## 1.19.0 - 2026.12.23
 
