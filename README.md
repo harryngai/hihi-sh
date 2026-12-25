@@ -1,7 +1,7 @@
 ---
 name: README.md
 description: AI, within your boundaries. Run agents in isolated workspaces on your own machine.
-version: 1.21.0+docs.2
+version: 1.21.0+docs.3
 updated: 2026.12.25
 ---
 
@@ -190,6 +190,25 @@ User `hihi.conf` (`[hihi]`) transport & auth keys:
 - `HIHI_REMOTE_LOCAL = 1` — Enable `http://127.0.0.1:8765` (`1` by default)
 - `HIHI_REMOTE_LAN = 0` — Enable LAN HTTP + `<host>.local` mDNS (`0` by default; plain HTTP for trusted local networks only)
 - `HIHI_REMOTE_AUTH = auto` — Remote QR pairing requires TOTP unless set to `none`; Passkeys are supported on a fixed Cloudflare domain
+
+### Remote slash commands
+
+Type `/` at the start of the composer to see commands for this workspace. Keep typing to filter, for example `/co`. Tap a suggestion or use **↑**, **↓** and **Enter** to fill in the draft. Selecting a suggestion does not run it. Add any arguments, then press **Send** or desktop **Enter**. **Esc** closes the menu without clearing the draft.
+
+| Command | Action |
+|---|---|
+| `/compact [instructions]` | Compact the current chat while Pi is idle. |
+| `/model [search]` | Open the model picker, optionally filtered by provider or model. |
+| `/thinking [level]` | Open the effort picker or request a level such as `/thinking high`. |
+| `/session` | Show the current context, message counts, token totals and estimated cost. |
+| `/new` or `/resume` | Start a chat or open the saved chat list. |
+| `/name <name>` | Rename the current chat. |
+| `/copy` | Copy the last completed Pi reply as its original Markdown. |
+| `/bash <command>` or `!command` | Run a shell command in the connected workspace. |
+
+Remote also lists extensions, prompt templates and `/skill:…` commands reported by Pi. The list refreshes when you connect or switch chats. Use **Send**, not **Steer**, for commands. An extension can run immediately even if Pi is busy.
+
+Unknown commands stay in the composer. To discuss a command, choose **Send as text**. Remote quotes every line so Pi won't interpret it as a shortcut. Commands and **Send as text** leave pending file paths for the next ordinary message. When replying to a quote, the entire draft is treated as chat text.
 
 ### Reading and sending while Pi is busy
 

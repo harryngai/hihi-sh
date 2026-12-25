@@ -1,7 +1,7 @@
 ---
 name: hihi CLI changelog
 description: User-facing changes to hihi CLI.
-version: "1.0.33"
+version: "1.0.34"
 updated: 2026.12.25
 ---
 
@@ -11,6 +11,7 @@ updated: 2026.12.25
 
 ### Added
 
+- Type `/` in Remote to find chat controls, skills, prompt templates and extensions. Tap or use the arrow keys and Enter to fill in a command. Unsupported commands stay in the draft unless you choose **Send as text**.
 - **Live + Pi** combines conversation with reviewed Pi tasks in one call. Keep talking while Pi works, see progress and optionally hear a short reply. **Pi only** remains available without a live call.
 - Enable **Web search** for an individual Live + Pi call with Google Direct or OpenRouter. Search is off by default. See provider-specific privacy and fee notices before starting.
 - Follow both speakers with separate live captions during Conversation, including overlapping speech on Gemini Live Duplex 1. Turn captions on or off without ending the call.
