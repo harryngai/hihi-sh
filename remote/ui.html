@@ -1,7 +1,7 @@
 <!--
 name: ui.html
 description: Mobile-first Pi Chat Web App for hihi --remote.
-version: 1.26.0
+version: 1.26.1
 updated: 2026.12.25
 -->
 <!doctype html>
@@ -1115,7 +1115,7 @@ updated: 2026.12.25
     }
     running = !!state.isStreaming;
     // Standalone compaction has no active run to accept a follow-up.
-    compaction = state.isCompacting ? (running ? 'auto' : 'manual') : '';
+    compaction = (state.isCompacting || context?.compactId) ? (running ? 'auto' : 'manual') : '';
     retrying = false;
     queued = state.pendingMessageCount || 0;
     renderActivity();
@@ -1666,8 +1666,16 @@ updated: 2026.12.25
       addMessage('system', `Container exited (${ev.code ?? '?'})`);
       return;
     }
+    if (ev.type === 'response' && ev.command === 'compact') {
+      // Pi normally emits compaction_end first, even on failure. Only use a matching
+      // reply as a fallback if no terminal event arrived. Replies reach every tab.
+      if (!ev.id || ev.id !== context?.compactId) return;
+      ev = { type: 'compaction_end', reason: 'manual', result: ev.data,
+        errorMessage: ev.success ? undefined : ev.error || 'Compaction failed.' };
+    }
     if (ev.type === 'response') {
       if (ev.id && ev.id === ws.changingChat) ws.changingChat = null;
+      if (ev.command === 'prompt' && ev.id && ev.id === context?.promptId) context.promptId = null;
       if (ev.command === 'get_state' && ev.success && ev.data) {
         setNoteSession(ev.data.sessionId || ev.data.sessionFile);
         ws.sessionReady = true;
@@ -1763,6 +1771,7 @@ updated: 2026.12.25
       if (compaction === 'auto') running = true;
       requestContext();
     } else if (ev.type === 'compaction_end') {
+      if (ev.reason === 'manual' && context) context.compactId = null;
       compaction = '';
       retrying = !!ev.willRetry;
       if (ev.result && context) {
@@ -1773,6 +1782,7 @@ updated: 2026.12.25
       requestContext();
       if (ev.aborted) addMessage('system', 'Context compaction cancelled.');
       else if (ev.errorMessage) addMessage('error', '<strong>Error:</strong> ' + esc(ev.errorMessage));
+      else if (ev.reason === 'manual' && ev.result) addMessage('system', 'Context compacted.');
     } else if (ev.type === 'auto_retry_start' || ev.type === 'auto_retry_end') {
       retrying = ev.type === 'auto_retry_start';
     } else if (ev.type === 'queue_update') {
@@ -2043,6 +2053,13 @@ updated: 2026.12.25
     let val = (input.innerText || '').trim();
     if (!val || !ws || ws.readyState !== 1) return;
     if (compaction === 'manual') return notice('Wait for compaction to finish, then send your draft.');
+    const compact = !quoted && /^\/compact(?:\s+(.+))?$/s.exec(val);
+    if (compact) {
+      // Pi aborts an active turn before manual compaction. Don't interrupt a run,
+      // including the gap between sending a prompt and Pi accepting it.
+      if (!context || ws.changingChat) return notice('Wait for this chat to connect before compacting.');
+      if (isBusy() || context.promptId) return notice('Wait for Pi to finish, then send /compact again.');
+    }
     const includeFiles = imports.size && (quoted || !/^[!/]/.test(val));
     if (includeFiles && (!ws.sessionReady || ws.changingChat)) return notice('Wait for this chat to connect before sending file paths.');
     if (includeFiles && [...imports].some(item => !item.saved)) {
@@ -2058,6 +2075,14 @@ updated: 2026.12.25
     const empty = chat.querySelector('.empty');
     if (empty) empty.remove();
 
+    if (compact) {
+      const id = `compact-${Date.now()}`;
+      ws.send(JSON.stringify({ id, type: 'compact', customInstructions: compact[1] }));
+      context.compactId = id;
+      compaction = 'manual';
+      renderActivity();
+      return;
+    }
     if (val === '/new') return changeChat();
     if (val === '/resume') {
       openHistory();
@@ -2083,6 +2108,7 @@ updated: 2026.12.25
       ? { id, type: 'steer', message: val }
       : { id, type: 'prompt', message: val, streamingBehavior: 'followUp' };
     ws.send(JSON.stringify(payload));
+    if (context && payload.type === 'prompt') context.promptId = id;
     if (includeFiles) clearImports();
   }
 

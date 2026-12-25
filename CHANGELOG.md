@@ -1,13 +1,17 @@
 ---
 name: hihi CLI changelog
 description: User-facing changes to hihi CLI.
-version: "1.0.31"
+version: "1.0.32"
 updated: 2026.12.25
 ---
 
 # hihi CLI changelog
 
 ## Unreleased
+
+### Fixed
+
+- Run `/compact` with optional instructions as Pi's manual context compaction command in Remote instead of sending it as a chat message.
 
 ## 1.21.0 - 2026.12.25
 
