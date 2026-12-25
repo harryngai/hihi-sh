@@ -1,7 +1,7 @@
 ---
 name: README.md
 description: AI, within your boundaries. Run agents in isolated workspaces on your own machine.
-version: 1.20.0+docs.7
+version: 1.21.0+docs.1
 updated: 2026.12.25
 ---
 
@@ -193,7 +193,9 @@ User `hihi.conf` (`[hihi]`) transport & auth keys:
 
 ### Sending while Pi is busy
 
-**Send** starts a prompt when Pi is idle. While Pi is working, automatically compacting context or retrying, **Send** queues a follow-up and **Steer** requests a change of direction. Pi resumes automatically after compaction. During standalone manual compaction, Remote keeps your draft until you can send it.
+**Send** starts a prompt when Pi is idle. While Pi is working, automatically compacting context or retrying, **Send** queues a follow-up and **Steer** requests a change of direction. Pi resumes the task after automatic compaction.
+
+To compact the current chat manually, send `/compact` while Pi is idle. You can add instructions, for example `/compact Keep the decisions and open tasks`. If Pi is busy, Remote keeps the command in the composer so you can send it later without interrupting the current task. Wait for **Context compacted.** before sending your next message.
 
 The line above the composer shows Pi's activity, queue count and current context usage. For example, **Context 94.0% / 272k (auto)** means Pi estimates that 94% of a 272,000-token window is in use and auto-compaction is enabled. Tap the percentage for token counts. Like Pi CLI, Remote shows **?** after compaction until Pi reports fresh usage. This is not your cumulative token usage or billing quota.
 

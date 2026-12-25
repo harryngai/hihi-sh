@@ -1,7 +1,7 @@
 // ---
 // name: remote-ui.test.mjs
 // description: Remote chat, workspace uploads and simulated Pi WebSocket events.
-// version: 1.6.0
+// version: 1.7.0
 // updated: 2026.12.25
 // ---
 import assert from 'node:assert/strict';
@@ -206,6 +206,7 @@ test('only confirmed paths join the next chat prompt, never shell commands or a 
   uploads[3].finish({ ok: true, size: file.size, name, pathInContainer });
   await new Promise(setImmediate);
   send('/new');
+  send('/compact');
   send('too soon');
   assert.equal(sent.at(-1).type, 'new_session');
   rpc({ id: sent.at(-1).id, type: 'response', success: true, command: 'new_session' });
@@ -393,6 +394,11 @@ test('workspace Markdown is attached only on request, using the returned path ev
   assert.equal(el('noteAttach').hidden, false);
   el('noteAttach').onclick();
   assert.equal(sent.length, 0);
+  el('input').innerText = '/compact';
+  el('sendBtn').fire('click');
+  const command = sent.shift();
+  assert.deepEqual(command, { id: command.id, type: 'compact' });
+  rpc({ type: 'compaction_end', reason: 'manual', result: { summary: 'internal' } });
   el('input').innerText = 'Review';
   el('steerBtn').fire('click');
   assert.equal(sent[0].type, 'steer');
@@ -522,6 +528,79 @@ test('Remote stays busy through overflow recovery, reconnects and retries until 
   rpc({ type: 'agent_settled', aborted: false });
   assert.equal(el('statusText').textContent, '');
   assert.equal(sent.length, 2);
+});
+
+test('/compact sends one manual RPC, protects the next draft and reports completion without the summary', async () => {
+  const { el, rpc, rows, sent, tick } = await openChat();
+  rpc({ type: 'response', command: 'get_state', success: true, data: { sessionId: 'chat' } });
+  const send = text => { el('input').innerText = text; el('sendBtn').fire('click'); };
+  send('  /compact  ');
+  assert.ok(sent[0].id);
+  assert.deepEqual(sent, [{ id: sent[0].id, type: 'compact' }]);
+  assert.equal(rows.length, 0);
+  assert.equal(el('input').textContent, '');
+  assert.match(el('statusText').textContent, /^compacting/);
+  send('/compact');
+  send('next draft');
+  assert.equal(sent.length, 1);
+  rpc({ type: 'compaction_start', reason: 'manual' });
+  const result = { summary: 'internal summary' };
+  rpc({ type: 'compaction_end', reason: 'manual', result });
+  rpc({ type: 'response', id: sent[0].id, command: 'compact', success: true, data: result });
+  assert.equal(el('statusText').textContent, '');
+  assert.equal(rows.length, 1);
+  assert.match(rows[0].innerHTML, /Context compacted/);
+  assert.doesNotMatch(rows[0].innerHTML, /internal summary/);
+  tick();
+  assert.equal(sent[1].type, 'get_session_stats');
+  el('sendBtn').fire('click');
+  assert.equal(sent[2].message, 'next draft');
+  send('/compact'); // Pi has not acknowledged the new prompt yet.
+  assert.equal(sent.length, 3);
+  rpc({ type: 'response', id: sent[2].id, command: 'prompt', success: true, data: { disposition: 'handled' } });
+  el('sendBtn').fire('click');
+  assert.equal(sent[3].type, 'compact');
+});
+
+test('/compact keeps instructions while Pi is busy, then reports a failure only once', async () => {
+  const { el, rpc, rows, sent } = await openChat();
+  const draft = '/compact  Keep the decisions\n保留檔案路徑  ';
+  el('input').innerText = draft;
+  el('sendBtn').fire('click'); // No session state yet.
+  rpc({ type: 'response', command: 'get_state', success: true, data: { sessionId: 'chat', isStreaming: true } });
+  el('steerBtn').fire('click');
+  el('sendBtn').fire('click');
+  assert.equal(sent.length, 0);
+  assert.equal(el('input').innerText, draft);
+  rpc({ type: 'agent_settled' });
+  el('sendBtn').fire('click');
+  assert.deepEqual(sent, [{ id: sent[0].id, type: 'compact', customInstructions: 'Keep the decisions\n保留檔案路徑' }]);
+  rpc({ type: 'compaction_start', reason: 'manual' });
+  const error = 'Nothing to compact (session too small)';
+  rpc({ type: 'compaction_end', reason: 'manual', errorMessage: 'Compaction failed: ' + error });
+  rpc({ type: 'response', command: 'compact', id: sent[0].id, success: false, error });
+  assert.equal(rows.length, 1);
+  assert.ok(rows[0].innerHTML.includes(error));
+  el('input').innerText = '/compact';
+  el('sendBtn').fire('click');
+  rpc({ type: 'response', command: 'compact', id: 'another-tab', success: false, error: 'other' });
+  assert.match(el('statusText').textContent, /^compacting/);
+  rpc({ type: 'response', command: 'compact', id: sent[1].id, success: false, error: 'Rejected <request>' });
+  assert.equal(el('statusText').textContent, '');
+  assert.equal(rows.length, 2);
+  assert.match(rows[1].innerHTML, /Rejected &lt;request&gt;/);
+});
+
+test('quoted commands and lookalikes stay ordinary chat text', async () => {
+  const { el, rpc, pick, sent } = await openChat();
+  rpc({ type: 'response', command: 'get_state', success: true, data: { sessionId: 'chat' } });
+  rpc({ type: 'message_end', message: { role: 'assistant', content: 'Example' } });
+  pick('Example', 'pickReply');
+  el('input').innerText = '/compact';
+  el('sendBtn').fire('click');
+  el('input').innerText = '/compaction';
+  el('sendBtn').fire('click');
+  assert.deepEqual(sent.map(p => [p.type, p.message]), [['prompt', '> Example\n\n/compact'], ['prompt', '/compaction']]);
 });
 
 test('standalone compaction preserves the draft and reports cancellation or escaped failure details', async () => {
