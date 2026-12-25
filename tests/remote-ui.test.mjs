@@ -1,7 +1,7 @@
 // ---
 // name: remote-ui.test.mjs
 // description: Remote chat, workspace uploads and simulated Pi WebSocket events.
-// version: 1.4.0
+// version: 1.5.0
 // updated: 2026.12.25
 // ---
 import assert from 'node:assert/strict';
@@ -20,6 +20,12 @@ const script = html.match(/<script>([\s\S]*?)<\/script>/)[1];
 // Run the page's own message handler without a browser, network or Pi credentials.
 async function openChat() {
   const rows = [], sent = [], copied = [], uploads = [];
+  const timers = new Set();
+  function tick() {
+    const pending = [...timers];
+    timers.clear();
+    for (const fn of pending) fn();
+  }
   const saved = new Map([['hihi_last_container', 'test']]);
   const chat = {
     contains: node => rows.includes(node), querySelectorAll: () => [],
@@ -75,10 +81,11 @@ async function openChat() {
       finish(data) { this.status = 200; this.response = data; this.onload(); this.onloadend(); }
     },
     WebSocket: class { constructor() { socket = this; this.readyState = 1; } send(raw) { sent.push(JSON.parse(raw)); } },
-    clearTimeout, setTimeout() {}, requestAnimationFrame: () => 1, cancelAnimationFrame() {},
+    clearTimeout: fn => timers.delete(fn), setTimeout(fn) { timers.add(fn); return fn; },
+    requestAnimationFrame: () => 1, cancelAnimationFrame() {},
   });
   await new Promise(setImmediate);
-  return { document, rows, el, pick, sent, copied, uploads, rpc: event => socket.onmessage({ data: JSON.stringify(event) }) };
+  return { document, rows, el, pick, sent, copied, uploads, tick, rpc: event => socket.onmessage({ data: JSON.stringify(event) }) };
 }
 
 test('paired uploads stream exact bytes and return the final workspace path without overwriting', async t => {
@@ -321,6 +328,71 @@ test('workspace Markdown is attached only on request, using the returned path ev
   el('steerBtn').fire('click');
   assert.equal(sent[0].type, 'steer');
   assert.equal(sent[0].message, 'Review\n\nRemote workspace files (paths only):\n' + JSON.stringify([pathInContainer]));
+});
+
+test('context uses Pi’s current window, coalesces turn events and discards stale pre-compaction usage', async () => {
+  const { rpc, tick, sent, el } = await openChat();
+  const meter = el('contextUsage');
+  const state = { sessionId: 'one', autoCompactionEnabled: true, model: { id: 'demo', contextWindow: 272000 } };
+  const stats = (id, percent, tokens) => rpc({ type: 'response', command: 'get_session_stats', id, success: true,
+    data: { sessionId: 'one', tokens: { total: 95000000 }, contextUsage: { tokens, contextWindow: 272000, percent } } });
+  rpc({ type: 'response', command: 'get_state', success: true, data: state });
+  tick();
+  assert.equal(sent[0].type, 'get_session_stats');
+  stats(sent[0].id, 94, 255680);
+  assert.equal(meter.textContent, 'Context 94.0% / 272k (auto)');
+  assert.equal(meter.className, 'high');
+  meter.onclick();
+  assert.match(el('noteToast').textContent, /255,680 of 272,000/);
+  rpc({ type: 'message_update', usage: { totalTokens: 50 }, assistantMessageEvent: { type: 'start' } });
+  tick();
+  assert.equal(sent.length, 1);
+
+  rpc({ type: 'turn_end' });
+  rpc({ type: 'compaction_start', reason: 'threshold' });
+  tick();
+  assert.equal(sent.length, 2);
+  assert.match(el('statusText').textContent, /auto-compacting/);
+  assert.match(meter.textContent, /94\.0%/);
+  rpc({ type: 'compaction_end', reason: 'threshold', result: { tokensBefore: 255680 } });
+  stats(sent[1].id, 94, 255680);
+  assert.equal(meter.textContent, 'Context ? / 272k (auto)');
+  assert.equal(meter.className, '');
+  tick();
+  stats(sent[2].id, null, null);
+  assert.equal(meter.textContent, 'Context ? / 272k (auto)');
+  rpc({ type: 'turn_end' });
+  rpc({ type: 'agent_settled' });
+  tick();
+  stats(sent[3].id, 18.25, 49640);
+  assert.equal(meter.textContent, 'Context 18.3% / 272k (auto)');
+  assert.equal(sent.length, 4);
+  assert.ok(sent.every(item => item.type === 'get_session_stats'));
+});
+
+test('context refreshes on chat and model changes and hides when Pi has no estimate', async () => {
+  const { rpc, tick, sent, el } = await openChat();
+  const meter = el('contextUsage');
+  const state = (sessionId, id) => {
+    rpc({ type: 'response', command: 'get_state', success: true, data: { sessionId, model: { id } } });
+    tick();
+    return sent.at(-1).id;
+  };
+  const stats = (id, sessionId, contextUsage) => rpc({ type: 'response', id, command: 'get_session_stats',
+    success: true, data: { sessionId, contextUsage, tokens: { total: 300000 } } });
+  const usage = { percent: 75, tokens: 750000, contextWindow: 1000000 };
+  const first = state('old', 'large');
+  const second = state('new', 'large');
+  stats(first, 'old', usage);
+  assert.ok(meter.hidden);
+  stats(second, 'new', usage);
+  assert.equal(meter.textContent, 'Context 75.0% / 1.0M');
+  assert.equal(meter.className, 'warn');
+  const third = state('new', 'small');
+  assert.ok(meter.hidden);
+  stats(third, 'new', undefined);
+  assert.ok(meter.hidden);
+  assert.equal(meter.textContent, '');
 });
 
 test('Send lets Pi start or queue once, even when a resumed chat compacts before agent_start', async () => {
