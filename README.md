@@ -1,7 +1,7 @@
 ---
 name: README.md
 description: AI, within your boundaries. Run agents in isolated workspaces on your own machine.
-version: 1.20.0+docs.6
+version: 1.20.0+docs.7
 updated: 2026.12.25
 ---
 
@@ -207,6 +207,12 @@ You can export all highlights together as one Markdown file. Highlights are stor
 
 - **Save as…** opens the device picker where supported. Otherwise **Download** uses the browser's download settings. On supported phones, use **Share…** to choose an app or save to Files.
 - **Save to workspace** creates a new file under `.hihi/import/` in the connected workspace. Matching names get a numeric suffix. To tell Pi which file to read, choose **Attach path to next message** after saving. Saving alone does not prompt Pi.
+
+### Remote math
+
+Use `\(...\)` or `$...$` for inline math and `\[...\]` or `$$...$$` for display equations. Chat and Markdown previews render formulas locally with the browser's native MathML. Long equations scroll horizontally on a phone. Code stays literal, and **Copy**, **Reply** and **Save…** keep the original Markdown. Unsupported formulas remain readable as source.
+
+Remote loads [Temml](https://temml.org/) only when needed, from the paired Hub rather than a CDN. The bundled `remote/temml.min.js` is the unmodified `dist/temml.min.js` from `temml@0.14.1` ([MIT license](remote/temml.LICENSE)).
 
 ### Remote file uploads
 

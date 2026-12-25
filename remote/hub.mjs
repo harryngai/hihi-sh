@@ -1,7 +1,7 @@
 // ---
 // name: hub.mjs
 // description: Zero-dependency HTTP/WebSocket Remote Hub for hihi --remote containers.
-// version: 1.16.0
+// version: 1.17.0
 // updated: 2026.12.25
 // ---
 
@@ -1104,7 +1104,7 @@ async function handleRequest(req, res) {
     saveState(state);
   }
 
-  if (['/voice.js', '/voice-audio.js', '/pcm-worklet.js'].includes(url.pathname) && req.method === 'GET') {
+  if (['/temml.min.js', '/voice.js', '/voice-audio.js', '/pcm-worklet.js'].includes(url.pathname) && req.method === 'GET') {
     if (!authed) return jsonRes(res, 401, { error: 'unauthorized' });
     const source = await fs.promises.readFile(path.join(__dirname, url.pathname.slice(1)));
     res.writeHead(200, { 'Content-Type': 'text/javascript; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' });

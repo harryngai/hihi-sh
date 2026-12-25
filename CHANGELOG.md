@@ -1,7 +1,7 @@
 ---
 name: hihi CLI changelog
 description: User-facing changes to hihi CLI.
-version: "1.0.29"
+version: "1.0.30"
 updated: 2026.12.25
 ---
 
@@ -11,6 +11,7 @@ updated: 2026.12.25
 
 ### Added
 
+- Render inline and display LaTeX equations in Remote chat and Markdown previews without sending formulas to an external service.
 - See Pi's current context usage alongside the auto-compaction status above the Remote composer. Tap the percentage for token counts.
 - Tap **Reply** next to **Copy** and **Save…** to quote an entire Pi message without selecting text.
 - Jump from a Remote highlight to its original passage. Tap highlighted text to remove the highlight or open an underlying link.
