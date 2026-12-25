@@ -1,8 +1,8 @@
 ---
 name: README.md
 description: AI, within your boundaries. Run agents in isolated workspaces on your own machine.
-version: 1.18.0+docs.7
-updated: 2026.12.23
+version: 1.20.0+docs.1
+updated: 2026.12.25
 ---
 
 # hihi
@@ -190,6 +190,15 @@ User `hihi.conf` (`[hihi]`) transport & auth keys:
 - `HIHI_REMOTE_LOCAL = 1` — Enable `http://127.0.0.1:8765` (`1` by default)
 - `HIHI_REMOTE_LAN = 0` — Enable LAN HTTP + `<host>.local` mDNS (`0` by default; plain HTTP for trusted local networks only)
 - `HIHI_REMOTE_AUTH = auto` — Remote QR pairing requires TOTP unless set to `none`; Passkeys are supported on a fixed Cloudflare domain
+
+### Remote highlights and replies
+
+Select text within a chat message to **Highlight**, **Reply**, **Copy** or **Save…**. Reply keeps your draft and attaches a quote. Nothing is sent until you press Send or Steer. The buttons below a completed Pi reply copy or save its original Markdown, including code blocks.
+
+Open **Menu → Highlights** to review, reply to or remove excerpts and export them together as one Markdown file. Highlights are stored only in this browser for this site, workspace and Pi session. They do not sync across devices. Changing the Remote URL or clearing site data can make them unavailable. Do not highlight secrets on a shared device.
+
+- **Save as…** opens the device picker where supported. Otherwise **Download** uses the browser's download settings. On supported phones, use **Share…** to choose an app or save to Files.
+- **Save to workspace** creates a new file under `.hihi/import/` in the connected workspace. Matching names get a numeric suffix. This makes the file accessible to workspace tools, but does not prompt Pi.
 
 ### Gemini voice
 

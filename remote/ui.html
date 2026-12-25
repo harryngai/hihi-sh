@@ -1,8 +1,8 @@
 <!--
 name: ui.html
 description: Mobile-first Pi Chat Web App for hihi --remote.
-version: 1.15.1
-updated: 2026.12.24
+version: 1.16.0
+updated: 2026.12.25
 -->
 <!doctype html>
 <html lang="en">
@@ -43,6 +43,8 @@ updated: 2026.12.24
     --ok: #3fb950;
     --warn: #d29922;
     --err: #f85149;
+    --highlight: #ffe08a;
+    --on-highlight: #30220a;
     --font-size: 15px;
     --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
   }
@@ -160,6 +162,46 @@ updated: 2026.12.24
   .msg.error { border-inline-start: 3px solid var(--err); white-space: pre-wrap; }
   .msg.system {
     align-self: center; font-size: 12px; color: var(--muted); background: transparent; padding: 4px 8px;
+  }
+  .passage { user-select: text; -webkit-user-select: text; }
+  .passage mark { color: var(--on-highlight); background: var(--highlight); border-radius: 2px; }
+  .reply-tools {
+    display: flex; gap: 6px; margin: 6px 0 -5px; user-select: none; -webkit-user-select: none;
+  }
+  .reply-tools button {
+    background: transparent; border: 0; color: var(--muted); font: inherit; font-size: 13px;
+    padding: 0 9px; min-height: 34px; border-radius: 7px; cursor: pointer;
+  }
+  .reply-tools button:hover, .reply-tools button:focus-visible { background: var(--surface2); color: var(--text); }
+  #pickBar:not([hidden]), #quoteBar:not([hidden]) {
+    flex: none; display: flex; align-items: center; gap: 6px; margin: 0 12px 7px;
+  }
+  #pickBar { user-select: none; -webkit-user-select: none; }
+  #pickBar .btn { flex: 1; padding: 0 5px; }
+  #quoteBar { border-inline-start: 3px solid var(--accent); padding-inline-start: 9px; font-size: 13px; }
+  #quoteText { flex: 1; white-space: pre-wrap; max-height: 3em; overflow: auto; overflow-wrap: anywhere; }
+  #notesDialog [hidden] { display: none; }
+  #notesDialog {
+    width: min(540px, calc(100% - 24px)); max-height: 85dvh; color: var(--text);
+    padding: 0; background: var(--surface); border: 1px solid var(--border); border-radius: 14px;
+  }
+  #notesDialog[open] { display: flex; flex-direction: column; }
+  #notesDialog::backdrop { background: rgba(0,0,0,.6); }
+  #notesDialog .modal-list { padding: 12px; gap: 10px; }
+  #notesDialog p { margin: 0; color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
+  #notesDialog .note-item { display: flow-root; padding: 10px; border-inline-start: 3px solid var(--highlight); background: var(--surface2); }
+  .note-item + .note-item { margin-top: 8px; }
+  .note-item div { white-space: pre-wrap; overflow-wrap: anywhere; }
+  .note-item button { float: right; margin-left: 8px; }
+  #noteName { width: 100%; font-size: 16px; }
+  #noteActions { display: flex; flex-wrap: wrap; gap: 6px; }
+  #noteActions .btn { flex: auto; }
+  #notesDialog #noteStatus { color: var(--text); }
+  #noteStatus:empty, #noteToast:empty { display: none; }
+  #noteToast {
+    position: fixed; top: calc(20px + env(safe-area-inset-top)); left: 50%; transform: translateX(-50%);
+    z-index: 45; background: var(--text); color: var(--bg); padding: 8px 14px; border-radius: 12px;
+    font-size: 13px; width: max-content; max-width: 90%; pointer-events: none; overflow-wrap: anywhere;
   }
   .upload-card {
     align-self: center; width: 100%; max-width: 460px; background: var(--surface);
@@ -428,6 +470,7 @@ updated: 2026.12.24
       <button id="modelBtn" class="mini-select" title="Select model">pi ▾</button>
     </div>
     <div id="menuPop" class="menu-pop">
+      <button id="notesBtn" class="menu-item"><span>Highlights</span><span id="noteCount">0</span></button>
       <button id="widthToggleBtn" class="menu-item"><span>Width</span><span id="widthLabel" style="color:var(--accent)">Fixed</span></button>
       <button id="modeToggleBtn" class="menu-item"><span>Theme Mode</span><span id="modeLabel" style="color:var(--accent)">Dark</span></button>
       <div class="menu-row">
@@ -455,6 +498,17 @@ updated: 2026.12.24
     </div>
   </header>
   <main id="chat"></main>
+  <div id="pickBar" role="group" aria-label="Selected text" hidden>
+    <button class="btn primary" id="pickMark" title="Keep this highlight in this browser">Highlight</button>
+    <button class="btn" id="pickReply">Reply</button>
+    <button class="btn" id="pickCopy">Copy</button>
+    <button class="btn" id="pickSave">Save…</button>
+  </div>
+  <div id="quoteBar" hidden>
+    <span id="quoteText"></span>
+    <button class="btn icon" id="quoteCancel" aria-label="Remove quoted text">×</button>
+  </div>
+  <div id="noteToast" role="status"></div>
   <section id="voice-panel" class="voice-panel" aria-label="Voice" hidden>
     <div class="voice-line">
       <strong id="voice-title">Voice Agent</strong>
@@ -513,6 +567,27 @@ updated: 2026.12.24
     </button>
   </footer>
 </div>
+<dialog id="notesDialog" aria-labelledby="noteTitle">
+  <div class="modal-hdr">
+    <span id="noteTitle">Highlights</span>
+    <button type="button" class="btn" id="noteDone" autofocus>Done</button>
+  </div>
+  <div class="modal-list">
+    <p id="noteHint"></p>
+    <label id="noteFile">Markdown filename
+      <input class="modal-search" id="noteName" type="text" maxlength="96" autocomplete="off" spellcheck="false">
+    </label>
+    <div id="noteActions">
+      <button class="btn primary" id="noteDevice">Download</button>
+      <button class="btn" id="noteShare" hidden>Share…</button>
+      <button class="btn" id="noteCopy">Copy all</button>
+      <button class="btn" id="noteWorkspace">Save to workspace</button>
+    </div>
+    <p id="noteTarget"></p>
+    <p id="noteStatus" role="status"></p>
+    <div id="noteItems"></div>
+  </div>
+</dialog>
 <div class="modal-bg" id="voice-options" role="dialog" aria-modal="true" aria-label="Voice settings">
   <div class="modal">
     <div class="modal-hdr">
@@ -884,6 +959,296 @@ updated: 2026.12.24
       .join('\n');
   }
 
+  // Only completed chat messages are selectable. Never include tools, thinking or button labels.
+  const byId = id => document.getElementById(id);
+  const sources = new WeakMap();
+  const pickBar = byId('pickBar');
+  const notesDialog = byId('notesDialog');
+  let passageNumber = 0, noteKey = '', highlights = [], selection = null, quoted = '';
+  let exportText = '', toastTimer;
+
+  function textMessage(role, source, timestamp, row) {
+    const id = role === 'assistant' && Number.isSafeInteger(timestamp)
+      ? 'pi-' + timestamp : role + '-' + (++passageNumber);
+    let html = '<div class="passage" id="' + id + '">' + renderMd(source) + '</div>';
+    if (role === 'assistant') {
+      html += '<div class="reply-tools"><button data-copy title="Copy reply as Markdown">Copy</button><button data-save title="Save reply as Markdown">Save…</button></div>';
+    }
+    if (!row) row = addMessage(role, html);
+    else { row.innerHTML = html; scrollBottom(); }
+    sources.set(row, source);
+    if (highlights.some(h => h.id === id)) paint(row.firstElementChild);
+  }
+
+  function notice(text) {
+    if (notesDialog.open) { byId('noteStatus').textContent = text; return; }
+    const toast = byId('noteToast');
+    toast.textContent = text;
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => { toast.textContent = ''; }, 2800);
+  }
+
+  function quote(text) {
+    return text.replace(/\r\n?/g, '\n').split('\n').map(line => '> ' + line).join('\n');
+  }
+
+  function setQuote(text) {
+    quoted = text;
+    byId('quoteText').textContent = text;
+    byId('quoteBar').hidden = !text;
+  }
+
+  function clearPick() {
+    selection = null;
+    pickBar.hidden = true;
+  }
+
+  function setNoteSession(sessionId) {
+    const workspace = sessions.find(s => s.name === currentContainer)?.workspace || currentContainer;
+    const key = workspace && sessionId ? 'hihi_highlights:' + JSON.stringify([workspace, sessionId]) : '';
+    if (key === noteKey && key) return;
+    noteKey = key;
+    clearPick();
+    setQuote('');
+    if (notesDialog.open) notesDialog.close();
+    readHighlights();
+  }
+
+  function readHighlights() {
+    highlights = [];
+    try {
+      const data = noteKey && JSON.parse(localStorage.getItem(noteKey) || '[]');
+      if (Array.isArray(data)) highlights = data.filter(h => h && typeof h.text === 'string' &&
+        typeof h.id === 'string' && Number.isSafeInteger(h.start) && h.start >= 0 &&
+        Number.isSafeInteger(h.end) && h.end > h.start);
+    } catch { notice('Could not load highlights in this browser.'); }
+    byId('noteCount').textContent = highlights.length;
+    chat.querySelectorAll('.passage').forEach(body => {
+      if (body.querySelector('mark') || highlights.some(h => h.id === body.id)) paint(body);
+    });
+  }
+
+  window.addEventListener('storage', event => {
+    if (!noteKey || (event.key !== null && event.key !== noteKey)) return;
+    readHighlights();
+    if (notesDialog.open && !byId('noteItems').hidden) showHighlights();
+  });
+
+  function storeHighlights(next, id) {
+    try {
+      if (next.length) localStorage.setItem(noteKey, JSON.stringify(next));
+      else localStorage.removeItem(noteKey);
+    } catch {
+      notice('Browser storage unavailable or full. Use Save… to export instead.');
+      return false;
+    }
+    highlights = next;
+    byId('noteCount').textContent = next.length;
+    const body = byId(id);
+    if (body && chat.contains(body)) paint(body);
+    return true;
+  }
+
+  // Offsets use DOM text, not Markdown. Split only text nodes to preserve links, code and lists.
+  function paint(body) {
+    for (const mark of body.querySelectorAll('mark')) mark.replaceWith(mark.textContent);
+    body.normalize();
+    const text = body.textContent;
+    const spans = highlights.filter(h => h.id === body.id &&
+      text.slice(h.start, h.end).replace(/\s/g, '') === h.text.replace(/\s/g, ''))
+      .sort((a, b) => a.start - b.start);
+    if (!spans.length) return;
+    const walker = document.createTreeWalker(body, NodeFilter.SHOW_TEXT);
+    const nodes = [];
+    while (walker.nextNode()) nodes.push(walker.currentNode);
+    let offset = 0;
+    for (const node of nodes) {
+      const value = node.data;
+      const parts = [];
+      let used = 0;
+      for (const span of spans) {
+        const start = Math.max(used, span.start - offset);
+        const end = Math.min(value.length, span.end - offset);
+        if (start >= end) continue;
+        const mark = document.createElement('mark');
+        mark.textContent = value.slice(start, end);
+        parts.push(value.slice(used, start), mark);
+        used = end;
+      }
+      if (used) node.replaceWith(...parts, value.slice(used));
+      offset += value.length;
+    }
+  }
+
+  document.addEventListener('selectionchange', () => {
+    const sel = window.getSelection();
+    if (!sel || sel.isCollapsed || sel.rangeCount !== 1) return clearPick();
+    const range = sel.getRangeAt(0);
+    const root = range.commonAncestorContainer;
+    const body = (root.nodeType === 1 ? root : root.parentElement)?.closest('.passage');
+    if (!body || !chat.contains(body)) return clearPick();
+    const text = sel.toString().trim();
+    if (!text) return clearPick();
+    const prefix = document.createRange();
+    prefix.selectNodeContents(body);
+    prefix.setEnd(range.startContainer, range.startOffset);
+    const start = prefix.toString().length;
+    selection = { id: body.id, start, end: start + range.toString().length, text };
+    pickBar.hidden = false;
+  });
+
+  // Keep the native selection through a tap on the action bar, including mobile Safari.
+  pickBar.addEventListener('pointerdown', e => e.preventDefault());
+  pickBar.addEventListener('click', e => {
+    if (!selection) return;
+    const item = selection;
+    switch (e.target.id) {
+      case 'pickMark':
+        if (!noteKey) return notice('Wait for the chat session to connect.');
+        if (highlights.some(h => h.id === item.id && h.start === item.start && h.end === item.end)) {
+          notice('Already highlighted');
+        } else {
+          if (!storeHighlights([...highlights, item], item.id)) return;
+          notice('Saved in this browser · Menu → Highlights');
+        }
+        break;
+      case 'pickCopy': copyText(item.text); break;
+      case 'pickReply': setQuote(item.text); break;
+      case 'pickSave': openNotes(item.text, 'selection'); break;
+      default: return;
+    }
+    clearPick();
+    window.getSelection().removeAllRanges();
+    if (e.target.id === 'pickReply') input.focus();
+  });
+  byId('quoteCancel').onclick = () => setQuote('');
+
+  async function copyText(text) {
+    try {
+      if (navigator.clipboard?.writeText) await navigator.clipboard.writeText(text);
+      else {
+        const area = document.createElement('textarea');
+        area.value = text;
+        (notesDialog.open ? notesDialog : document.body).appendChild(area);
+        try {
+          area.select();
+          if (!document.execCommand('copy')) throw new Error();
+        } finally { area.remove(); }
+      }
+      notice('Copied');
+    } catch { notice('Copy unavailable. Select text and use your device’s Copy action.'); }
+  }
+
+  document.addEventListener('click', e => {
+    const button = e.target.closest('.reply-tools button');
+    if (!button || !chat.contains(button)) return;
+    const text = sources.get(button.closest('.msg'));
+    if (!text) return;
+    if (button.hasAttribute('data-copy')) copyText(text);
+    else openNotes(text, 'reply');
+  });
+
+  function showHighlights() {
+    const list = byId('noteItems');
+    list.replaceChildren();
+    const blocks = [];
+    for (const h of highlights) {
+      const author = h.id.startsWith('user-') ? 'You' : 'Pi';
+      blocks.push('**' + author + '**\n\n' + quote(h.text));
+      const card = document.createElement('section');
+      card.className = 'note-item';
+      const remove = document.createElement('button');
+      remove.className = 'btn';
+      remove.textContent = 'Remove';
+      remove.onclick = () => {
+        if (storeHighlights(highlights.filter(entry => entry !== h), h.id)) showHighlights();
+      };
+      const reply = document.createElement('button');
+      reply.className = 'btn';
+      reply.textContent = 'Reply';
+      reply.onclick = () => { notesDialog.close(); setQuote(h.text); input.focus(); };
+      const excerpt = document.createElement('div');
+      excerpt.textContent = h.text;
+      card.append(remove, reply, author, excerpt);
+      list.appendChild(card);
+    }
+    exportText = blocks.length ? '# Highlights\n\n' + blocks.join('\n\n---\n\n') + '\n' : '';
+    byId('noteTitle').textContent = 'Highlights (' + blocks.length + ')';
+    byId('noteHint').textContent = blocks.length
+      ? 'Saved for this chat in this browser only. Export all highlights together to keep a separate copy.'
+      : 'Select text in a message and tap Highlight. Highlights stay in this browser for this chat.';
+    byId('noteFile').hidden = byId('noteTarget').hidden = byId('noteActions').hidden = !blocks.length;
+  }
+
+  function openNotes(text, kind) {
+    menuPop.classList.remove('open');
+    exportText = text;
+    byId('noteStatus').textContent = '';
+    byId('noteName').value = 'hihi-' + kind + '-' + new Date().toISOString().slice(0, 10).replaceAll('-', '.') + '.md';
+    byId('noteDevice').textContent = window.showSaveFilePicker ? 'Save as…' : 'Download';
+    byId('noteShare').hidden = !navigator.canShare?.({ files: [new File(['x'], 'note.md', { type: 'text/markdown' })] });
+    byId('noteTarget').textContent = 'Workspace saves a new file in .hihi/import/. Existing files are never overwritten.' +
+      (byId('noteShare').hidden ? '' : ' On iPhone, choose Share → Save to Files.');
+    byId('noteFile').hidden = byId('noteTarget').hidden = byId('noteActions').hidden = false;
+    byId('noteItems').hidden = byId('noteCopy').hidden = !!text;
+    if (text) {
+      byId('noteTitle').textContent = kind === 'reply' ? 'Save reply' : 'Save selection';
+      byId('noteHint').textContent = kind === 'reply' ? 'Save the original Markdown, including code blocks.' : 'Save just the selected text.';
+    } else showHighlights();
+    notesDialog.showModal();
+  }
+
+  byId('notesBtn').onclick = () => openNotes('', 'highlights');
+  byId('noteDone').onclick = () => notesDialog.close();
+  byId('noteCopy').onclick = () => copyText(exportText);
+  notesDialog.addEventListener('close', () => {
+    if (notesDialog.open) return;
+    exportText = '';
+    byId('noteItems').replaceChildren();
+  });
+
+  byId('noteActions').addEventListener('click', async e => {
+    const action = e.target.id;
+    if (!exportText || !['noteDevice', 'noteShare', 'noteWorkspace'].includes(action)) return;
+    const stem = byId('noteName').value.trim().replace(/\.md$/i, '').trim();
+    if (!stem || /[\\/:*?"<>|\x00-\x1f]/.test(stem) || /^\./.test(stem)) return notice('Choose a filename without a path.');
+    const file = new File([exportText], stem + '.md', { type: 'text/markdown' });
+    const container = currentContainer;
+    e.target.disabled = true;
+    byId('noteStatus').textContent = '';
+    try {
+      if (action === 'noteWorkspace') {
+        if (!container || !ws || ws.readyState !== 1) return notice('Reconnect to the workspace first.');
+        const response = await fetch('/api/import-file', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ container, name: file.name, dataBase64: bufToB64(new TextEncoder().encode(exportText)) }),
+        });
+        const result = await response.json();
+        if (!response.ok || !result.ok) throw new Error();
+        if (container === currentContainer) notice('Saved .hihi/import/' + result.name);
+      } else if (action === 'noteShare') {
+        await navigator.share({ files: [file] });
+      } else if (window.showSaveFilePicker) {
+        const handle = await window.showSaveFilePicker({ suggestedName: file.name });
+        const stream = await handle.createWritable();
+        await stream.write(file);
+        await stream.close();
+        notice('Saved to device');
+      } else {
+        const link = document.createElement('a');
+        link.href = URL.createObjectURL(file);
+        link.download = file.name;
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+        setTimeout(() => URL.revokeObjectURL(link.href), 60000);
+        notice('Download requested');
+      }
+    } catch (err) {
+      if (err.name !== 'AbortError') notice('Could not save. Try another destination.');
+    } finally { e.target.disabled = false; }
+  });
+
   // Pi reports provider failures separately from any partial assistant text.
   function showAssistantError(message) {
     if (message.stopReason !== 'error') return;
@@ -892,6 +1257,8 @@ updated: 2026.12.24
   }
 
   function renderFullHistory(messages) {
+    clearPick();
+    passageNumber = 0;
     chat.innerHTML = '';
     streamingEl = null;
     toolCards.clear();
@@ -902,10 +1269,10 @@ updated: 2026.12.24
     for (const m of messages) {
       if (m.role === 'user') {
         const txt = extractText(m.content);
-        if (txt && txt.trim()) addMessage('user', renderMd(txt));
+        if (txt && txt.trim()) textMessage('user', txt);
       } else if (m.role === 'assistant') {
         const txt = extractText(m.content);
-        if (txt && txt.trim()) addMessage('assistant', renderMd(txt));
+        if (txt && txt.trim()) textMessage('assistant', txt, m.timestamp);
         if (Array.isArray(m.content)) {
           for (const p of m.content) {
             if (p && p.type === 'toolCall') {
@@ -1044,6 +1411,7 @@ updated: 2026.12.24
     }
     if (ev.type === 'response') {
       if (ev.command === 'get_state' && ev.success && ev.data) {
+        setNoteSession(ev.data.sessionId || ev.data.sessionFile);
         if (typeof ev.data.thinkingLevel === 'string') currentThinkingLevel = ev.data.thinkingLevel;
         renderModelSelect(ev.data.model || null);
         setBusy(Boolean(ev.data.isStreaming));
@@ -1069,11 +1437,15 @@ updated: 2026.12.24
         if (ev.data && ev.data.cancelled) {
           addMessage('system', 'Session switch cancelled');
         } else {
+          setNoteSession('');
+          renderFullHistory([]);
           ws.send(JSON.stringify({ id: `sw-st-${Date.now()}`, type: 'get_state' }));
           ws.send(JSON.stringify({ id: `sw-msg-${Date.now()}`, type: 'get_messages' }));
         }
-      } else if (ev.command === 'new_session' && ev.success) {
+      } else if (ev.command === 'new_session' && ev.success && !ev.data?.cancelled) {
+        setNoteSession('');
         renderFullHistory([]);
+        ws.send(JSON.stringify({ id: `new-st-${Date.now()}`, type: 'get_state' }));
         addMessage('system', 'Started new pi session');
       } else if (ev.command === 'bash') {
         const key = ev.id || 'bash-live';
@@ -1118,7 +1490,7 @@ updated: 2026.12.24
       if (ev.kind === 'bash') {
         addMessage('user', `<code>$ ${esc(ev.text)}</code>`);
       } else {
-        addMessage('user', renderMd(ev.text));
+        textMessage('user', ev.text);
       }
       return;
     }
@@ -1148,10 +1520,8 @@ updated: 2026.12.24
     if (ev.type === 'message_end' && ev.message && ev.message.role === 'assistant') {
       const txt = extractText(ev.message.content);
       if (txt && txt.trim()) {
-        ensureStreamEl();
-        streamingText = txt;
-        streamingThink = '';
-        flushStreamEl();
+        if (renderRaf) { cancelAnimationFrame(renderRaf); renderRaf = 0; }
+        textMessage('assistant', txt, ev.message.timestamp, ensureStreamEl());
       } else {
         clearEmptyStreamEl();
       }
@@ -1256,6 +1626,7 @@ updated: 2026.12.24
       ws = null;
     }
     if (!container) {
+      setNoteSession('');
       dot.className = 'dot err';
       chat.innerHTML = '<div class="empty">No running <code>hihi --remote pi</code> container found.<br><br>Start one on your MacBook with:<br><code>hihi --remote pi</code></div>';
       return;
@@ -1341,6 +1712,7 @@ updated: 2026.12.24
 
   function selectContainer(name) {
     if (name !== currentContainer) {
+      setNoteSession('');
       chat.replaceChildren();
       input.textContent = '';
       toolCards.clear();
@@ -1357,8 +1729,13 @@ updated: 2026.12.24
   }
 
   function sendPrompt(forceMode = 'auto') {
-    const val = (input.innerText || '').trim();
+    let val = (input.innerText || '').trim();
     if (!val || !ws || ws.readyState !== 1) return;
+    // Prefix every quoted line before interpreting shortcuts, never execute quoted commands.
+    if (quoted) {
+      val = quote(quoted) + '\n\n' + val;
+      setQuote('');
+    }
     voice?.close();
     input.textContent = '';
     const empty = chat.querySelector('.empty');
@@ -1381,7 +1758,7 @@ updated: 2026.12.24
       return;
     }
 
-    addMessage('user', renderMd(val));
+    textMessage('user', val);
     const id = `p-${Date.now()}`;
     let payload;
     if (forceMode === 'steer') {
@@ -1944,7 +2321,7 @@ updated: 2026.12.24
         // Do not hand dictated input to the composer's shell or slash shortcuts.
         ws.send(JSON.stringify({ id, type: 'prompt', message }));
         chat.querySelector('.empty')?.remove();
-        addMessage('user', renderMd(message));
+        textMessage('user', message);
         return id;
       },
       workspace: () => sessionSelect.selectedOptions[0]?.textContent || currentContainer,

@@ -1,13 +1,17 @@
 ---
 name: hihi CLI changelog
 description: User-facing changes to hihi CLI.
-version: "1.0.15"
-updated: 2026.12.24
+version: "1.0.16"
+updated: 2026.12.25
 ---
 
 # hihi CLI changelog
 
 ## Unreleased
+
+### Added
+
+- Highlight text in Remote chats, reply with a quote, and copy or save a reply, a selection or all highlights in a chat as Markdown.
 
 ## 1.19.1 - 2026.12.24
 
