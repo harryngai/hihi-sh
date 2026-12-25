@@ -1,7 +1,7 @@
 ---
 name: hihi CLI changelog
 description: User-facing changes to hihi CLI.
-version: "1.0.26"
+version: "1.0.27"
 updated: 2026.12.25
 ---
 
@@ -11,6 +11,7 @@ updated: 2026.12.25
 
 ### Added
 
+- Tap **Reply** next to **Copy** and **Save…** to quote an entire Pi message without selecting text.
 - Jump from a Remote highlight to its original passage. Tap highlighted text to remove the highlight or open an underlying link.
 - Paste images or drop files into Remote, retry failed uploads and optionally convert unsupported photos to JPEG. Attach the saved paths to your next chat message, including Markdown saved to the workspace.
 

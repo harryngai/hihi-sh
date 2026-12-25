@@ -1,7 +1,7 @@
 <!--
 name: ui.html
 description: Mobile-first Pi Chat Web App for hihi --remote.
-version: 1.22.0
+version: 1.23.0
 updated: 2026.12.25
 -->
 <!doctype html>
@@ -993,7 +993,10 @@ updated: 2026.12.25
       ? 'pi-' + timestamp : role + '-' + (++passageNumber);
     let html = '<div class="passage" id="' + id + '">' + renderMd(source) + '</div>';
     if (role === 'assistant') {
-      html += '<div class="reply-tools"><button data-copy title="Copy reply as Markdown">Copy</button><button data-save title="Save reply as Markdown">Save…</button></div>';
+      html += '<div class="reply-tools">' +
+        '<button data-reply title="Quote the entire reply">Reply</button>' +
+        '<button data-copy title="Copy reply as Markdown">Copy</button>' +
+        '<button data-save title="Save reply as Markdown">Save…</button></div>';
     }
     if (!row) row = addMessage(role, html);
     else { row.innerHTML = html; scrollBottom(); }
@@ -1194,8 +1197,11 @@ updated: 2026.12.25
     if (!button || !chat.contains(button)) return;
     const text = sources.get(button.closest('.msg'));
     if (!text) return;
-    if (button.hasAttribute('data-copy')) copyText(text);
-    else openNotes(text, 'reply');
+    if (button.hasAttribute('data-reply')) {
+      setQuote(text);
+      input.focus();
+    } else if (button.hasAttribute('data-copy')) copyText(text);
+    else if (button.hasAttribute('data-save')) openNotes(text, 'reply');
   });
 
   // Never offer the result of a slow save in a different dialog or a revised list.
