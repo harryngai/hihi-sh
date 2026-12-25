@@ -1,7 +1,7 @@
 ---
 name: hihi CLI changelog
 description: User-facing changes to hihi CLI.
-version: "1.0.30"
+version: "1.0.31"
 updated: 2026.12.25
 ---
 
@@ -11,11 +11,6 @@ updated: 2026.12.25
 
 ### Added
 
-- Render inline and display LaTeX equations in Remote chat and Markdown previews without sending formulas to an external service.
-- See Pi's current context usage alongside the auto-compaction status above the Remote composer. Tap the percentage for token counts.
-- Tap **Reply** next to **Copy** and **Save…** to quote an entire Pi message without selecting text.
-- Jump from a Remote highlight to its original passage. Tap highlighted text to remove the highlight or open an underlying link.
-- Paste images or drop files into Remote, retry failed uploads and optionally convert unsupported photos to JPEG. Attach the saved paths to your next chat message, including Markdown saved to the workspace.
 - **Live + Pi** combines conversation with reviewed Pi tasks in one call. Keep talking while Pi works, see progress and optionally hear a short reply. **Pi only** remains available without a live call.
 - Enable **Web search** for an individual Live + Pi call with Google Direct or OpenRouter. Search is off by default. See provider-specific privacy and fee notices before starting.
 - Follow both speakers with separate live captions during Conversation, including overlapping speech on Gemini Live Duplex 1. Turn captions on or off without ending the call.
@@ -26,11 +21,24 @@ updated: 2026.12.25
 
 ### Fixed
 
-- Queue Remote messages instead of rejecting them while Pi is auto-compacting or retrying. Show when Pi is compacting and how many messages are queued, including after reconnecting.
-- Stream Remote uploads directly up to 32 MiB per file, without Base64 overhead. Only complete files appear in the import folder, and duplicate names never overwrite earlier uploads.
 - Show live microphone levels during Conversation, including Gemini Live Duplex 1. Muting the mic or ending the call clears the meter.
 - Send Google’s scoped WebRTC credential in a header, distinguish call setup errors and allow brief network interruptions.
 - Start the Remote voice adapter explicitly in the selected workspace. Show separate errors for provider access, billing, network failures and Hub connectivity instead of a generic 502.
+
+## 1.21.0 - 2026.12.25
+
+### Added
+
+- Render inline and display LaTeX equations in Remote chat and Markdown previews without sending formulas to an external service.
+- See Pi's current context usage alongside the auto-compaction status above the Remote composer. Tap the percentage for token counts.
+- Tap **Reply** next to **Copy** and **Save…** to quote an entire Pi message without selecting text.
+- Jump from a Remote highlight to its original passage. Tap highlighted text to remove the highlight or open an underlying link.
+- Paste images or drop files into Remote, retry failed uploads and optionally convert unsupported photos to JPEG. Attach the saved paths to your next chat message, including Markdown saved to the workspace.
+
+### Fixed
+
+- Queue Remote messages instead of rejecting them while Pi is auto-compacting or retrying. Show when Pi is compacting and how many messages are queued, including after reconnecting.
+- Stream Remote uploads directly up to 32 MiB per file, without Base64 overhead. Only complete files appear in the import folder, and duplicate names never overwrite earlier uploads.
 
 ## 1.20.0 - 2026.12.25
 
