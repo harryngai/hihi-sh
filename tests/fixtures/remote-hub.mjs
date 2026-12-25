@@ -1,8 +1,8 @@
 // ---
 // name: remote-hub.mjs
 // description: Start a disposable loopback-only Hub using offline Docker and Pi stand-ins.
-// version: 1.0.1
-// updated: 2026.12.23
+// version: 1.1.0
+// updated: 2026.12.25
 // ---
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
@@ -41,7 +41,7 @@ export async function startHub() {
     return paired.headers.get('set-cookie').split(';')[0];
   }
   for (let i = 0; i < 80 && child.exitCode === null; i++) {
-    if (await fetch(origin + '/api/sessions').then(r => r.status === 401, () => false)) return { origin, pair, stop };
+    if (await fetch(origin + '/api/sessions').then(r => r.status === 401, () => false)) return { origin, pair, stop, workspace: join(temp, 'project-1') };
     await delay(30);
   }
   await stop();

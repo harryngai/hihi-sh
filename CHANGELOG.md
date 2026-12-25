@@ -1,13 +1,22 @@
 ---
 name: hihi CLI changelog
 description: User-facing changes to hihi CLI.
-version: "1.0.17"
+version: "1.0.26"
 updated: 2026.12.25
 ---
 
 # hihi CLI changelog
 
 ## Unreleased
+
+### Added
+
+- Jump from a Remote highlight to its original passage. Tap highlighted text to remove the highlight or open an underlying link.
+- Paste images or drop files into Remote, retry failed uploads and optionally convert unsupported photos to JPEG. Attach the saved paths to your next chat message, including Markdown saved to the workspace.
+
+### Fixed
+
+- Stream Remote uploads directly up to 32 MiB per file, without Base64 overhead. Only complete files appear in the import folder, and duplicate names never overwrite earlier uploads.
 
 ## 1.20.0 - 2026.12.25
 

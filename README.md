@@ -1,7 +1,7 @@
 ---
 name: README.md
 description: AI, within your boundaries. Run agents in isolated workspaces on your own machine.
-version: 1.20.0+docs.1
+version: 1.20.0+docs.3
 updated: 2026.12.25
 ---
 
@@ -195,10 +195,21 @@ User `hihi.conf` (`[hihi]`) transport & auth keys:
 
 Select text within a chat message to **Highlight**, **Reply**, **Copy** or **Save…**. Reply keeps your draft and attaches a quote. Nothing is sent until you press Send or Steer. The buttons below a completed Pi reply copy or save its original Markdown, including code blocks.
 
-Open **Menu → Highlights** to review, reply to or remove excerpts and export them together as one Markdown file. Highlights are stored only in this browser for this site, workspace and Pi session. They do not sync across devices. Changing the Remote URL or clearing site data can make them unavailable. Do not highlight secrets on a shared device.
+Open **Menu → Highlights** and tap an excerpt to jump back to the highlighted passage. Tap a yellow highlight in the chat to reply or choose **Remove highlight**. If the highlighted text is a link, you can also choose **Open link**. Removing a highlight leaves the message and any exported files intact.
+
+You can export all highlights together as one Markdown file. Highlights are stored only in this browser for this site, workspace and Pi session. They do not sync across devices. Changing the Remote URL or clearing site data can make them unavailable. Do not highlight secrets on a shared device.
 
 - **Save as…** opens the device picker where supported. Otherwise **Download** uses the browser's download settings. On supported phones, use **Share…** to choose an app or save to Files.
-- **Save to workspace** creates a new file under `.hihi/import/` in the connected workspace. Matching names get a numeric suffix. This makes the file accessible to workspace tools, but does not prompt Pi.
+- **Save to workspace** creates a new file under `.hihi/import/` in the connected workspace. Matching names get a numeric suffix. To tell Pi which file to read, choose **Attach path to next message** after saving. Saving alone does not prompt Pi.
+
+### Remote file uploads
+
+Choose files with the upload button, drop them into the chat or paste an image into the composer. Remote uploads one file at a time, up to **32 MiB per file**, and shows the final name under `.hihi/import/`. For HEIC, HEIF, AVIF or oversized photos up to 64 MiB, supported browsers can make a **JPEG copy** up to 2560 pixels on the longest side. This is optional and can discard transparency, animation and metadata.
+
+**Ready** means the file is saved in the selected workspace. Your next chat message includes the actual paths, not the file contents. Pi can then read the files with workspace tools. Shell and slash commands do not take pending paths. Switching workspaces or chats clears the pending list.
+
+- **×** cancels an upload or detaches a path. It never deletes a saved file. To delete one, use **Project Files → .hihi → import**.
+- If a connection drops before confirmation, check that folder before choosing **Retry**. A repeated upload gets a new name rather than replacing the existing file.
 
 ### Gemini voice
 

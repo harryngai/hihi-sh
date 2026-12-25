@@ -1,7 +1,7 @@
 <!--
 name: ui.html
 description: Mobile-first Pi Chat Web App for hihi --remote.
-version: 1.16.0
+version: 1.22.0
 updated: 2026.12.25
 -->
 <!doctype html>
@@ -164,7 +164,8 @@ updated: 2026.12.25
     align-self: center; font-size: 12px; color: var(--muted); background: transparent; padding: 4px 8px;
   }
   .passage { user-select: text; -webkit-user-select: text; }
-  .passage mark { color: var(--on-highlight); background: var(--highlight); border-radius: 2px; }
+  .passage mark { color: var(--on-highlight); background: var(--highlight); border-radius: 2px; cursor: pointer; }
+  .passage mark:focus { outline: 2px solid var(--accent); outline-offset: 3px; }
   .reply-tools {
     display: flex; gap: 6px; margin: 6px 0 -5px; user-select: none; -webkit-user-select: none;
   }
@@ -191,8 +192,14 @@ updated: 2026.12.25
   #notesDialog p { margin: 0; color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
   #notesDialog .note-item { display: flow-root; padding: 10px; border-inline-start: 3px solid var(--highlight); background: var(--surface2); }
   .note-item + .note-item { margin-top: 8px; }
-  .note-item div { white-space: pre-wrap; overflow-wrap: anywhere; }
-  .note-item button { float: right; margin-left: 8px; }
+  .note-item .btn { float: right; margin-left: 8px; }
+  .note-excerpt {
+    display: block; width: 100%; padding: 7px 0 0; background: none; border: 0; color: var(--text);
+    text-align: left; font: inherit; white-space: pre-wrap; overflow-wrap: anywhere;
+  }
+  button.note-excerpt { cursor: pointer; min-height: 36px; }
+  button.note-excerpt:hover { text-decoration: underline; }
+  #noteLink { overflow-wrap: anywhere; color: var(--text); }
   #noteName { width: 100%; font-size: 16px; }
   #noteActions { display: flex; flex-wrap: wrap; gap: 6px; }
   #noteActions .btn { flex: auto; }
@@ -203,14 +210,16 @@ updated: 2026.12.25
     z-index: 45; background: var(--text); color: var(--bg); padding: 8px 14px; border-radius: 12px;
     font-size: 13px; width: max-content; max-width: 90%; pointer-events: none; overflow-wrap: anywhere;
   }
+  #importTray { margin: 0 12px 6px; max-height: 22dvh; overflow-y: auto; flex: none; color: var(--muted); font-size: 12px; }
   .upload-card {
-    align-self: center; width: 100%; max-width: 460px; background: var(--surface);
+    margin-top: 4px; width: 100%; background: var(--surface);
     border: 1px solid var(--border); border-radius: 10px; padding: 7px 10px;
     display: flex; flex-direction: column; gap: 5px; font-size: 12.5px;
   }
   .upload-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-  .upload-lbl { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); flex: 1; min-width: 0; }
-  .upload-pct { color: var(--accent); font-family: var(--mono); font-size: 11.5px; flex-shrink: 0; }
+  .upload-lbl { overflow-wrap: anywhere; color: var(--text); flex: 1; min-width: 0; }
+  .upload-options:not(:empty) { display: flex; gap: 6px; }
+  .upload-card .upload-x { min-width: 32px; min-height: 32px; }
   .upload-x {
     background: transparent; border: none; color: var(--muted); cursor: pointer;
     padding: 2px 5px; font-size: 15px; line-height: 1; border-radius: 5px; flex-shrink: 0;
@@ -509,6 +518,10 @@ updated: 2026.12.25
     <button class="btn icon" id="quoteCancel" aria-label="Remove quoted text">×</button>
   </div>
   <div id="noteToast" role="status"></div>
+  <div id="importTray" hidden>
+    File paths for your next chat message · × cancels or detaches without deleting
+    <div id="importList"></div>
+  </div>
   <section id="voice-panel" class="voice-panel" aria-label="Voice" hidden>
     <div class="voice-line">
       <strong id="voice-title">Voice Agent</strong>
@@ -585,6 +598,8 @@ updated: 2026.12.25
     </div>
     <p id="noteTarget"></p>
     <p id="noteStatus" role="status"></p>
+    <button class="btn" id="noteAttach" hidden>Attach path to next message</button>
+    <a id="noteLink" target="_blank" rel="noopener noreferrer" hidden>Open link ↗</a>
     <div id="noteItems"></div>
   </div>
 </dialog>
@@ -786,6 +801,9 @@ updated: 2026.12.25
   const refreshFilesBtn = document.getElementById('refreshFilesBtn');
   const closeFilesBtn = document.getElementById('closeFilesBtn');
 
+  const imports = new Set();
+  let uploadTail = Promise.resolve();
+  let importMaxBytes = 0;
   let sessions = [];
   let currentContainer = localStorage.getItem('hihi_last_container') || '';
   let ws = null;
@@ -931,6 +949,8 @@ updated: 2026.12.25
   }
 
   function scrollBottom() {
+    // A viewport resize or a streaming reply must not undo a jump to a highlight.
+    if (document.activeElement?.matches('.passage mark')) return;
     chat.scrollTop = chat.scrollHeight;
   }
 
@@ -962,10 +982,11 @@ updated: 2026.12.25
   // Only completed chat messages are selectable. Never include tools, thinking or button labels.
   const byId = id => document.getElementById(id);
   const sources = new WeakMap();
+  const anchors = new WeakMap();
   const pickBar = byId('pickBar');
   const notesDialog = byId('notesDialog');
   let passageNumber = 0, noteKey = '', highlights = [], selection = null, quoted = '';
-  let exportText = '', toastTimer;
+  let exportText = '', noteRevision = 0, toastTimer;
 
   function textMessage(role, source, timestamp, row) {
     const id = role === 'assistant' && Number.isSafeInteger(timestamp)
@@ -1007,6 +1028,7 @@ updated: 2026.12.25
     const workspace = sessions.find(s => s.name === currentContainer)?.workspace || currentContainer;
     const key = workspace && sessionId ? 'hihi_highlights:' + JSON.stringify([workspace, sessionId]) : '';
     if (key === noteKey && key) return;
+    if (noteKey || !key) clearImports();
     noteKey = key;
     clearPick();
     setQuote('');
@@ -1058,6 +1080,15 @@ updated: 2026.12.25
       text.slice(h.start, h.end).replace(/\s/g, '') === h.text.replace(/\s/g, ''))
       .sort((a, b) => a.start - b.start);
     if (!spans.length) return;
+    // Split overlaps at their boundaries so each saved excerpt has its own exact target.
+    const edges = [...new Set(spans.flatMap(h => [h.start, h.end]))].sort((a, b) => a - b);
+    const segments = [];
+    for (let i = 1; i < edges.length; i++) {
+      const start = edges[i - 1], end = edges[i];
+      const notes = spans.filter(h => h.start <= start && h.end >= end);
+      if (notes.length) segments.push({ start, end, notes });
+    }
+    for (const h of spans) anchors.delete(h);
     const walker = document.createTreeWalker(body, NodeFilter.SHOW_TEXT);
     const nodes = [];
     while (walker.nextNode()) nodes.push(walker.currentNode);
@@ -1066,12 +1097,31 @@ updated: 2026.12.25
       const value = node.data;
       const parts = [];
       let used = 0;
-      for (const span of spans) {
+      for (const span of segments) {
         const start = Math.max(used, span.start - offset);
         const end = Math.min(value.length, span.end - offset);
         if (start >= end) continue;
         const mark = document.createElement('mark');
         mark.textContent = value.slice(start, end);
+        mark.tabIndex = 0;
+        mark.setAttribute('role', 'button');
+        mark.title = 'Highlight options';
+        if (mark.textContent.trim()) {
+          for (const h of span.notes) if (!anchors.has(h)) anchors.set(h, mark);
+        }
+        mark.onclick = e => {
+          e.preventDefault();
+          if (window.getSelection()?.isCollapsed === false) return;
+          openNotes('', 'highlights', span.notes);
+          const link = mark.closest('a[href]');
+          if (link && /^https?:$/.test(link.protocol)) {
+            byId('noteLink').href = link.href;
+            byId('noteLink').hidden = false;
+          }
+        };
+        mark.onkeydown = e => {
+          if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); mark.click(); }
+        };
         parts.push(value.slice(used, start), mark);
         used = end;
       }
@@ -1148,42 +1198,69 @@ updated: 2026.12.25
     else openNotes(text, 'reply');
   });
 
-  function showHighlights() {
+  // Never offer the result of a slow save in a different dialog or a revised list.
+  function setNoteExport(text) {
+    noteRevision++;
+    exportText = text;
+    byId('noteAttach').hidden = byId('noteLink').hidden = true;
+    byId('noteAttach').onclick = null;
+    byId('noteStatus').textContent = '';
+  }
+
+  function showHighlights(selected) {
     const list = byId('noteItems');
     list.replaceChildren();
     const blocks = [];
-    for (const h of highlights) {
+    for (const h of selected || highlights) {
       const author = h.id.startsWith('user-') ? 'You' : 'Pi';
       blocks.push('**' + author + '**\n\n' + quote(h.text));
       const card = document.createElement('section');
       card.className = 'note-item';
       const remove = document.createElement('button');
       remove.className = 'btn';
-      remove.textContent = 'Remove';
+      remove.textContent = selected ? 'Remove highlight' : 'Remove';
       remove.onclick = () => {
-        if (storeHighlights(highlights.filter(entry => entry !== h), h.id)) showHighlights();
+        if (!storeHighlights(highlights.filter(entry => entry !== h), h.id)) return;
+        if (selected) notesDialog.close();
+        else showHighlights();
       };
       const reply = document.createElement('button');
       reply.className = 'btn';
       reply.textContent = 'Reply';
       reply.onclick = () => { notesDialog.close(); setQuote(h.text); input.focus(); };
-      const excerpt = document.createElement('div');
+      const excerpt = document.createElement(selected ? 'div' : 'button');
+      excerpt.className = 'note-excerpt';
       excerpt.textContent = h.text;
+      if (!selected) {
+        excerpt.title = 'Go to highlight';
+        excerpt.onclick = () => {
+          const target = anchors.get(h);
+          if (!target || !chat.contains(target)) return notice('Original message is not in the loaded chat.');
+          notesDialog.close();
+          target.focus({ preventScroll: true });
+          target.scrollIntoView({ block: 'center', inline: 'nearest' });
+        };
+      }
       card.append(remove, reply, author, excerpt);
       list.appendChild(card);
     }
-    exportText = blocks.length ? '# Highlights\n\n' + blocks.join('\n\n---\n\n') + '\n' : '';
+    setNoteExport(blocks.length ? '# Highlights\n\n' + blocks.join('\n\n---\n\n') + '\n' : '');
+    if (selected) {
+      byId('noteTitle').textContent = 'Highlight options';
+      byId('noteHint').textContent = 'Removing a highlight keeps the message and any exported files.';
+      byId('noteFile').hidden = byId('noteTarget').hidden = byId('noteActions').hidden = true;
+      return;
+    }
     byId('noteTitle').textContent = 'Highlights (' + blocks.length + ')';
     byId('noteHint').textContent = blocks.length
-      ? 'Saved for this chat in this browser only. Export all highlights together to keep a separate copy.'
+      ? 'Tap an excerpt to find it in chat. Highlights are saved only in this browser unless exported.'
       : 'Select text in a message and tap Highlight. Highlights stay in this browser for this chat.';
     byId('noteFile').hidden = byId('noteTarget').hidden = byId('noteActions').hidden = !blocks.length;
   }
 
-  function openNotes(text, kind) {
+  function openNotes(text, kind, selected) {
     menuPop.classList.remove('open');
-    exportText = text;
-    byId('noteStatus').textContent = '';
+    if (text) setNoteExport(text);
     byId('noteName').value = 'hihi-' + kind + '-' + new Date().toISOString().slice(0, 10).replaceAll('-', '.') + '.md';
     byId('noteDevice').textContent = window.showSaveFilePicker ? 'Save as…' : 'Download';
     byId('noteShare').hidden = !navigator.canShare?.({ files: [new File(['x'], 'note.md', { type: 'text/markdown' })] });
@@ -1194,7 +1271,7 @@ updated: 2026.12.25
     if (text) {
       byId('noteTitle').textContent = kind === 'reply' ? 'Save reply' : 'Save selection';
       byId('noteHint').textContent = kind === 'reply' ? 'Save the original Markdown, including code blocks.' : 'Save just the selected text.';
-    } else showHighlights();
+    } else showHighlights(selected);
     notesDialog.showModal();
   }
 
@@ -1203,7 +1280,7 @@ updated: 2026.12.25
   byId('noteCopy').onclick = () => copyText(exportText);
   notesDialog.addEventListener('close', () => {
     if (notesDialog.open) return;
-    exportText = '';
+    setNoteExport('');
     byId('noteItems').replaceChildren();
   });
 
@@ -1213,19 +1290,28 @@ updated: 2026.12.25
     const stem = byId('noteName').value.trim().replace(/\.md$/i, '').trim();
     if (!stem || /[\\/:*?"<>|\x00-\x1f]/.test(stem) || /^\./.test(stem)) return notice('Choose a filename without a path.');
     const file = new File([exportText], stem + '.md', { type: 'text/markdown' });
+    const revision = noteRevision;
     const container = currentContainer;
     e.target.disabled = true;
     byId('noteStatus').textContent = '';
     try {
       if (action === 'noteWorkspace') {
         if (!container || !ws || ws.readyState !== 1) return notice('Reconnect to the workspace first.');
-        const response = await fetch('/api/import-file', {
-          method: 'POST', headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ container, name: file.name, dataBase64: bufToB64(new TextEncoder().encode(exportText)) }),
-        });
-        const result = await response.json();
-        if (!response.ok || !result.ok) throw new Error();
-        if (container === currentContainer) notice('Saved .hihi/import/' + result.name);
+        const key = noteKey;
+        const attach = byId('noteAttach');
+        attach.hidden = true;
+        const result = await uploadFile(file, container);
+        if (container !== currentContainer || key !== noteKey) return;
+        if (notesDialog.open && revision !== noteRevision) return;
+        notice('Saved .hihi/import/' + result.name);
+        if (!notesDialog.open) return;
+        attach.hidden = false;
+        attach.onclick = () => {
+          if (key !== noteKey || container !== currentContainer) return;
+          queueImport(null, result);
+          notesDialog.close();
+          input.focus();
+        };
       } else if (action === 'noteShare') {
         await navigator.share({ files: [file] });
       } else if (window.showSaveFilePicker) {
@@ -1245,7 +1331,9 @@ updated: 2026.12.25
         notice('Download requested');
       }
     } catch (err) {
-      if (err.name !== 'AbortError') notice('Could not save. Try another destination.');
+      if (err.name !== 'AbortError' && revision === noteRevision) {
+        notice(action === 'noteWorkspace' ? err.message : 'Could not save. Try another destination.');
+      }
     } finally { e.target.disabled = false; }
   });
 
@@ -1410,8 +1498,10 @@ updated: 2026.12.25
       return;
     }
     if (ev.type === 'response') {
+      if (ev.id && ev.id === ws.changingChat) ws.changingChat = null;
       if (ev.command === 'get_state' && ev.success && ev.data) {
         setNoteSession(ev.data.sessionId || ev.data.sessionFile);
+        ws.sessionReady = true;
         if (typeof ev.data.thinkingLevel === 'string') currentThinkingLevel = ev.data.thinkingLevel;
         renderModelSelect(ev.data.model || null);
         setBusy(Boolean(ev.data.isStreaming));
@@ -1671,6 +1761,7 @@ updated: 2026.12.25
       if (!res.ok) throw new Error('session list unavailable');
       const data = await res.json();
       sessions = data.sessions || [];
+      importMaxBytes = data.importMaxBytes || 0;
       sessionSelect.innerHTML = '';
       if (!sessions.length) {
         const opt = document.createElement('option');
@@ -1728,9 +1819,24 @@ updated: 2026.12.25
     connectWs(currentContainer);
   }
 
+  function changeChat(sessionPath) {
+    if (!ws || ws.readyState !== 1 || ws.changingChat) return;
+    const request = sessionPath
+      ? { id: 'sw-' + Date.now(), type: 'switch_session', sessionPath }
+      : { id: 'new-' + Date.now(), type: 'new_session' };
+    // A queued prompt must not carry paths into the next chat before Pi acknowledges the switch.
+    ws.changingChat = request.id;
+    ws.send(JSON.stringify(request));
+  }
+
   function sendPrompt(forceMode = 'auto') {
     let val = (input.innerText || '').trim();
     if (!val || !ws || ws.readyState !== 1) return;
+    const includeFiles = imports.size && (quoted || !/^[!/]/.test(val));
+    if (includeFiles && (!ws.sessionReady || ws.changingChat)) return notice('Wait for this chat to connect before sending file paths.');
+    if (includeFiles && [...imports].some(item => !item.saved)) {
+      return notice('Wait for uploads, retry failed files or detach them before sending.');
+    }
     // Prefix every quoted line before interpreting shortcuts, never execute quoted commands.
     if (quoted) {
       val = quote(quoted) + '\n\n' + val;
@@ -1741,10 +1847,7 @@ updated: 2026.12.25
     const empty = chat.querySelector('.empty');
     if (empty) empty.remove();
 
-    if (val === '/new') {
-      if (ws && ws.readyState === 1) ws.send(JSON.stringify({ id: `new-${Date.now()}`, type: 'new_session' }));
-      return;
-    }
+    if (val === '/new') return changeChat();
     if (val === '/resume') {
       openHistory();
       return;
@@ -1758,6 +1861,10 @@ updated: 2026.12.25
       return;
     }
 
+    if (includeFiles) {
+      const paths = [...imports].map(item => item.saved.pathInContainer);
+      val += '\n\nRemote workspace files (paths only):\n' + JSON.stringify(paths);
+    }
     textMessage('user', val);
     const id = `p-${Date.now()}`;
     let payload;
@@ -1769,6 +1876,7 @@ updated: 2026.12.25
       payload = { id, type: 'prompt', message: val };
     }
     ws.send(JSON.stringify(payload));
+    if (includeFiles) clearImports();
   }
 
   sessionSelect.addEventListener('change', () => selectContainer(sessionSelect.value));
@@ -1820,9 +1928,7 @@ updated: 2026.12.25
         btn.onclick = () => {
           if (held) { held = false; return; }
           historyModal.classList.remove('open');
-          if (ws && ws.readyState === 1) {
-            ws.send(JSON.stringify({ id: `sw-${Date.now()}`, type: 'switch_session', sessionPath: item.pathInContainer }));
-          }
+          if (item.pathInContainer) changeChat(item.pathInContainer);
         };
         historyList.appendChild(btn);
       }
@@ -1846,7 +1952,7 @@ updated: 2026.12.25
   historyModal.addEventListener('click', (e) => { if (e.target === historyModal) historyModal.classList.remove('open'); });
   newBtn.addEventListener('click', () => {
     voice?.close();
-    if (ws && ws.readyState === 1) ws.send(JSON.stringify({ id: `new-${Date.now()}`, type: 'new_session' }));
+    changeChat();
   });
   function applyAppearance() {
     const full = localStorage.getItem('hihi_full_width') === '1';
@@ -1880,7 +1986,8 @@ updated: 2026.12.25
 
   async function openFiles(relPath = curFilesPath) {
     voice?.close();
-    if (!currentContainer) return;
+    const container = currentContainer;
+    if (!container) return;
     curFilesPath = relPath;
     previewFilePath = '';
     filesTitle.textContent = 'Project Files';
@@ -1890,8 +1997,9 @@ updated: 2026.12.25
     filesList.innerHTML = '<div style="padding:12px;color:var(--muted)">Loading…</div>';
     filesModal.classList.add('open');
     try {
-      const r = await fetch(`/api/files?container=${encodeURIComponent(currentContainer)}&path=${encodeURIComponent(curFilesPath)}`);
+      const r = await fetch(`/api/files?container=${encodeURIComponent(container)}&path=${encodeURIComponent(curFilesPath)}`);
       const d = await r.json();
+      if (container !== currentContainer) return;
       if (!r.ok) throw new Error(d.error || 'Failed');
       filesCurPath.textContent = d.path ? `${d.root}/${d.path}` : d.root;
       filesList.innerHTML = '';
@@ -1927,14 +2035,17 @@ updated: 2026.12.25
             rm.title = `Remove ${ent.name}`;
             rm.setAttribute('aria-label', `Remove ${ent.name}`);
             rm.onclick = async () => {
+              if (container !== currentContainer) return;
               rm.disabled = true;
               try {
                 const rr = await fetch('/api/import-file/delete', {
                   method: 'POST',
                   headers: { 'Content-Type': 'application/json' },
-                  body: JSON.stringify({ container: currentContainer, name: ent.name }),
+                  body: JSON.stringify({ container, name: ent.name }),
                 });
                 if (!rr.ok) throw new Error('Remove failed');
+                if (container !== currentContainer) return;
+                for (const item of imports) if (item.saved?.name === ent.name) detachImport(item);
                 openFiles(curFilesPath);
               } catch {
                 rm.disabled = false;
@@ -2128,110 +2239,189 @@ updated: 2026.12.25
     return btoa(bin);
   };
 
+  // New Hubs accept the File itself. Only use JSON for a Hub still running the old protocol.
+  const uploadLimit = () => importMaxBytes || 24 * 1024 * 1024 - 1024;
+
+  async function uploadFile(file, container, progress, signal) {
+    if (!file.size) throw new Error('Empty file.');
+    if (file.size > uploadLimit()) throw new Error('Limit: ' + fmtSize(uploadLimit()) + ' per file.');
+    const binary = !!importMaxBytes;
+    const body = binary ? file : JSON.stringify({
+      container, name: file.name, dataBase64: bufToB64(await file.arrayBuffer()),
+    });
+    if (signal?.aborted) throw new DOMException('Cancelled', 'AbortError');
+    return new Promise((resolve, reject) => {
+      const xhr = new XMLHttpRequest();
+      xhr.open('POST', '/api/import-file');
+      xhr.timeout = 180000;
+      xhr.responseType = 'json';
+      xhr.setRequestHeader('Content-Type', binary ? 'application/octet-stream' : 'application/json');
+      if (binary) {
+        xhr.setRequestHeader('X-Hihi-Container', container);
+        xhr.setRequestHeader('X-Hihi-Filename', encodeURIComponent(file.name));
+      }
+      const cancel = () => xhr.abort();
+      signal?.addEventListener('abort', cancel, { once: true });
+      xhr.onloadend = () => signal?.removeEventListener('abort', cancel);
+      xhr.upload.onprogress = ev => {
+        if (ev.lengthComputable && ev.total) progress?.(Math.round(100 * ev.loaded / ev.total));
+      };
+      xhr.onload = () => {
+        const result = xhr.response;
+        if (xhr.status === 401) return reject(new Error('Pairing expired. Reconnect first.'));
+        if (xhr.status === 413) return reject(new Error('File too large. Choose a smaller file.'));
+        if (xhr.status !== 200 || !result?.ok) return reject(new Error(result?.error || 'Upload failed (HTTP ' + xhr.status + ').'));
+        if (typeof result.name !== 'string' || !result.name || /[\\/\x00-\x1f]/.test(result.name) || result.size !== file.size ||
+            result.pathInContainer !== '/home/hihi/.hihi/import/' + result.name) {
+          return reject(new Error('Upload not confirmed. Check Project Files.'));
+        }
+        resolve(result);
+      };
+      xhr.onerror = () => reject(new Error('Connection lost. Check Project Files before retrying.'));
+      xhr.ontimeout = () => reject(new Error('Upload timed out. Check Project Files before retrying.'));
+      xhr.onabort = () => reject(new DOMException('Cancelled', 'AbortError'));
+      xhr.send(body);
+    });
+  }
+
+  // Conversion is opt-in. Keep originals byte-for-byte by default, including GIFs and transparency.
+  async function jpegCopy(file) {
+    const img = new Image();
+    img.src = URL.createObjectURL(file);
+    try {
+      await img.decode();
+      const scale = Math.min(1, 2560 / Math.max(img.naturalWidth, img.naturalHeight));
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.max(1, Math.round(img.naturalWidth * scale));
+      canvas.height = Math.max(1, Math.round(img.naturalHeight * scale));
+      const ctx = canvas.getContext('2d');
+      ctx.fillStyle = 'white';
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+      const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/jpeg', 0.9));
+      if (!blob || blob.type !== 'image/jpeg') throw new Error();
+      return new File([blob], file.name.replace(/\.[^.]*$/, '') + '.jpg', { type: blob.type });
+    } catch {
+      throw new Error('Cannot convert here. Choose a JPEG or PNG from your device.');
+    } finally { URL.revokeObjectURL(img.src); }
+  }
+
+  function detachImport(item) {
+    imports.delete(item);
+    item.controller.abort();
+    item.card.remove();
+    byId('importTray').hidden = !imports.size;
+  }
+
+  function clearImports() {
+    for (const item of imports) detachImport(item);
+  }
+
+  function queueImport(file, saved) {
+    const container = currentContainer;
+    if (!sessions.some(s => s.name === container)) return notice('Select a workspace first.');
+    const card = document.createElement('div');
+    card.className = 'upload-card';
+    card.innerHTML = '<div class="upload-row"><span class="upload-lbl"></span><button class="upload-x" aria-label="Cancel upload">×</button></div>' +
+      '<div class="upload-bar"><div class="upload-fill"></div></div><div class="upload-options"></div>';
+    const label = card.querySelector('.upload-lbl');
+    const close = card.querySelector('.upload-x');
+    const bar = card.querySelector('.upload-bar');
+    const fill = card.querySelector('.upload-fill');
+    const options = card.querySelector('.upload-options');
+    const item = { card, controller: new AbortController(), saved: null };
+    imports.add(item);
+    byId('importTray').hidden = false;
+    byId('importList').appendChild(card);
+    close.onclick = () => detachImport(item);
+
+    function option(title, click) {
+      const btn = document.createElement('button');
+      btn.className = 'btn';
+      btn.textContent = title;
+      btn.onclick = click;
+      options.appendChild(btn);
+    }
+    function ready(result) {
+      item.saved = result;
+      label.textContent = 'Ready · .hihi/import/' + result.name;
+      label.title = result.pathInContainer;
+      close.title = 'Detach without deleting the file';
+      close.setAttribute('aria-label', close.title);
+      bar.hidden = true;
+      file = null;
+    }
+    function start(convert) {
+      options.replaceChildren();
+      bar.hidden = false;
+      fill.style.width = '0%';
+      label.style.color = '';
+      label.textContent = 'Queued · ' + file.name;
+      // Only one photo is decoded or transmitted at a time, including across picker invocations.
+      uploadTail = uploadTail.then(async () => {
+        if (!imports.has(item)) return;
+        const signal = item.controller.signal;
+        try {
+          if (convert) label.textContent = 'Preparing JPEG · ' + file.name;
+          const source = convert ? await jpegCopy(file) : file;
+          if (signal.aborted) return;
+          label.textContent = 'Uploading · ' + source.name;
+          const result = await uploadFile(source, container, percent => {
+            label.textContent = (percent < 100 ? percent + '% · ' : 'Saving · ') + source.name;
+            fill.style.width = percent + '%';
+          }, signal);
+          if (imports.has(item)) ready(result);
+        } catch (err) {
+          if (!imports.has(item)) return;
+          bar.hidden = true;
+          label.style.color = 'var(--err)';
+          label.textContent = file.name + ': ' + err.message;
+          option('Retry', () => start(convert));
+          if (convert && file.size <= uploadLimit()) option('Original', () => start(false));
+        }
+      });
+    }
+    if (saved) return ready(saved);
+    const large = file.size > uploadLimit();
+    const incompatible = /^(image\/(heic|heif|avif))$/i.test(file.type) || /\.(heic|heif|avif)$/i.test(file.name);
+    const photo = incompatible || /^image\/(jpeg|png|webp)$/i.test(file.type);
+    if (large || incompatible || !file.size) {
+      bar.hidden = true;
+      label.textContent = file.name + (!file.size ? ' · Empty file.' : large
+        ? ' · Over ' + fmtSize(uploadLimit()) + '.' : ' · Pi may not read the original format.');
+      if (file.size && photo && file.size <= 64 * 1024 * 1024) option('JPEG copy', () => start(true));
+      if (file.size && !large) option('Original', () => start(false));
+    } else start(false);
+  }
+
+  // The picker can stay open while the connection changes. Never redirect those files.
   importBtn.addEventListener('click', () => {
-    if (!currentContainer) return;
+    const container = currentContainer, key = noteKey;
+    if (!container) return notice('Select a workspace first.');
+    importInput.onchange = () => {
+      const files = Array.from(importInput.files || []);
+      importInput.value = '';
+      if (container !== currentContainer || (key && key !== noteKey)) {
+        return notice('The chat changed. Choose the files again.');
+      }
+      for (const file of files) queueImport(file);
+    };
     importInput.click();
   });
 
-  importInput.addEventListener('change', async () => {
-    const files = Array.from(importInput.files || []);
-    importInput.value = '';
-    if (!files.length || !currentContainer) return;
-    let abortedAll = false;
-    for (const file of files) {
-      if (abortedAll) break;
-      const card = document.createElement('div');
-      card.className = 'upload-card';
-      card.innerHTML = `<div class="upload-row"><span class="upload-lbl">Uploading ${esc(file.name)}…</span><span class="upload-pct">0%</span><button class="upload-x" title="Cancel" aria-label="Cancel">×</button></div><div class="upload-bar"><div class="upload-fill"></div></div>`;
-      chat.appendChild(card);
-      scrollBottom();
-      const lblEl = card.querySelector('.upload-lbl');
-      const pctEl = card.querySelector('.upload-pct');
-      const xBtn = card.querySelector('.upload-x');
-      const barEl = card.querySelector('.upload-bar');
-      const fillEl = card.querySelector('.upload-fill');
-
-      let xhr = null;
-      let cancelled = false;
-      const onCancel = () => {
-        cancelled = true;
-        abortedAll = true;
-        if (xhr) xhr.abort();
-      };
-      xBtn.onclick = onCancel;
-
-      try {
-        const ab = await file.arrayBuffer();
-        if (cancelled) {
-          barEl.remove(); pctEl.textContent = ''; xBtn.remove();
-          lblEl.textContent = `Cancelled ${file.name}`;
-          lblEl.style.color = 'var(--muted)';
-          continue;
-        }
-        const payload = JSON.stringify({
-          container: currentContainer,
-          name: file.name,
-          dataBase64: bufToB64(ab),
-        });
-        const res = await new Promise((resolve, reject) => {
-          xhr = new XMLHttpRequest();
-          xhr.open('POST', '/api/import-file');
-          xhr.setRequestHeader('Content-Type', 'application/json');
-          xhr.upload.onprogress = (ev) => {
-            if (ev.lengthComputable && ev.total > 0) {
-              const p = Math.min(100, Math.round((ev.loaded / ev.total) * 100));
-              pctEl.textContent = `${p}%`;
-              fillEl.style.width = `${p}%`;
-            }
-          };
-          xhr.onload = () => {
-            try {
-              const d = JSON.parse(xhr.responseText || '{}');
-              if (xhr.status >= 200 && xhr.status < 300) resolve(d);
-              else reject(new Error(d.error || `HTTP ${xhr.status}`));
-            } catch {
-              reject(new Error(`HTTP ${xhr.status}`));
-            }
-          };
-          xhr.onerror = () => reject(new Error('Network error'));
-          xhr.onabort = () => reject(new Error('__CANCELLED__'));
-          xhr.send(payload);
-        });
-        barEl.remove();
-        pctEl.remove();
-        lblEl.textContent = `Added .hihi/import/${res.name}`;
-        xBtn.title = 'Remove file';
-        xBtn.setAttribute('aria-label', 'Remove file');
-        xBtn.onclick = async () => {
-          xBtn.disabled = true;
-          try {
-            const r = await fetch('/api/import-file/delete', {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ container: currentContainer, name: res.name }),
-            });
-            if (!r.ok) throw new Error('Remove failed');
-            xBtn.remove();
-            lblEl.textContent = `Removed .hihi/import/${res.name}`;
-            lblEl.style.color = 'var(--muted)';
-          } catch (e) {
-            xBtn.disabled = false;
-            addMessage('system', `Remove failed (${esc(res.name)}): ${esc(e.message || e)}`);
-          }
-        };
-      } catch (e) {
-        barEl.remove();
-        pctEl.remove();
-        xBtn.remove();
-        if (e && e.message === '__CANCELLED__') {
-          lblEl.textContent = `Cancelled ${file.name}`;
-          lblEl.style.color = 'var(--muted)';
-        } else {
-          lblEl.textContent = `Import failed (${file.name}): ${e.message || e}`;
-          lblEl.style.color = 'var(--err)';
-        }
-      }
-    }
+  input.addEventListener('paste', e => {
+    const images = Array.from(e.clipboardData?.files || []).filter(f => f.type.startsWith('image/'));
+    if (!images.length || e.clipboardData.getData('text/plain')) return;
+    e.preventDefault();
+    for (const file of images) queueImport(file);
+  });
+  appEl.addEventListener('dragover', e => {
+    if (e.dataTransfer.types.includes('Files')) e.preventDefault();
+  });
+  appEl.addEventListener('drop', e => {
+    if (!e.dataTransfer.files.length) return;
+    e.preventDefault();
+    for (const file of e.dataTransfer.files) queueImport(file);
   });
 
   async function initPasskeyUi() {

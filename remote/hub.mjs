@@ -1,8 +1,8 @@
 // ---
 // name: hub.mjs
 // description: Zero-dependency HTTP/WebSocket Remote Hub for hihi --remote containers.
-// version: 1.15.0
-// updated: 2026.12.23
+// version: 1.16.0
+// updated: 2026.12.25
 // ---
 
 import http from 'node:http';
@@ -381,6 +381,95 @@ async function findContainer(container) {
 function sanitizeImportName(name) {
   const clean = path.basename(String(name || '')).replace(/[\r\n\0/\\]/g, '_').trim();
   return !clean || clean === '.' || clean === '..' ? '' : clean;
+}
+
+// Stream to a private staging file. The agent must never see a half-uploaded image.
+const MAX_IMPORT_BYTES = 32 * 1024 * 1024;
+
+async function* uploadBytes(req) {
+  let size = 0;
+  for await (const chunk of req.iterator({ destroyOnReturn: false })) {
+    size += chunk.length;
+    if (size > MAX_IMPORT_BYTES) {
+      req.resume();
+      throw new RangeError('upload too large');
+    }
+    yield chunk;
+  }
+}
+
+async function importFile(req, res) {
+  const fail = (status, error) => jsonRes(res, status, { error });
+  const mime = req.headers['content-type']?.split(';')[0];
+  if (Number(req.headers['content-length']) > MAX_IMPORT_BYTES) return fail(413, 'File exceeds 32 MiB.');
+  let container, name, data;
+  if (mime === 'application/octet-stream') {
+    container = req.headers['x-hihi-container'];
+    try { name = decodeURIComponent(req.headers['x-hihi-filename'] || ''); }
+    catch { return fail(400, 'Invalid filename.'); }
+    data = uploadBytes(req);
+  } else if (mime === 'application/json') {
+    // Existing browser tabs may still submit the original JSON payload.
+    let body;
+    try { body = await readJsonBody(req, MAX_IMPORT_BYTES); }
+    catch { return fail(400, 'Invalid or oversized upload.'); }
+    const b64 = body?.dataBase64;
+    if (typeof b64 !== 'string' || !b64 || b64.length % 4 || /[^A-Za-z0-9+/=]|=[^=]|===/.test(b64)) {
+      return fail(400, 'Invalid file data.');
+    }
+    container = body.container;
+    name = body.name;
+    data = Buffer.from(b64, 'base64');
+  } else return fail(415, 'Unsupported upload format.');
+
+  if (typeof name !== 'string' || !name || name !== sanitizeImportName(name) ||
+      /[\x00-\x1f\x7f\u2028-\u202e\u2066-\u2069]/.test(name) || Buffer.byteLength(name) > 255) {
+    return fail(400, 'Invalid or too long filename.');
+  }
+  const match = await findContainer(container);
+  if (!match) return fail(404, 'Workspace unavailable. Reconnect and try again.');
+  let staged;
+  try {
+    const parent = workspaceDir(match.workspace, '.hihi');
+    const temp = path.join(parent, '.upload-' + crypto.randomUUID());
+    const file = await fs.promises.open(temp, 'wx', 0o600);
+    staged = temp;
+    let size;
+    try {
+      await file.writeFile(data);
+      size = (await file.stat()).size;
+    } finally { await file.close(); }
+    if (!size) return fail(400, 'File is empty.');
+    if (!req.complete || res.destroyed) return;
+    if (!verifyTokenCookie(req.headers.cookie)) return fail(401, 'Pairing expired.');
+    const base = workspaceDir(match.workspace, '.hihi');
+    if (base !== parent) return fail(409, 'Workspace changed.');
+    await fs.promises.mkdir(path.join(base, 'import'), { recursive: true, mode: 0o700 });
+    const dir = workspaceDir(base, 'import');
+    const ext = path.extname(name);
+    const stem = path.basename(name, ext);
+    for (let i = 1; i <= 999; i++) {
+      const finalName = i === 1 ? name : stem + '-' + i + ext;
+      const dest = path.join(dir, finalName);
+      try {
+        await fs.promises.link(temp, dest);
+      } catch (err) {
+        if (err.code === 'EEXIST') continue;
+        throw err;
+      }
+      logEvent('import (' + size + 'B)', container);
+      return jsonRes(res, 200, { ok: true, name: finalName, size, pathInContainer: '/home/hihi/.hihi/import/' + finalName });
+    }
+    return fail(409, 'Too many files with this name. Rename the file and try again.');
+  } catch (err) {
+    if (res.destroyed) return;
+    if (err instanceof RangeError) return fail(413, 'File exceeds 32 MiB.');
+    if (err.code === 'ENOSPC') return fail(507, 'No space left in the workspace.');
+    if (err.code === 'ENAMETOOLONG') return fail(400, 'Shorten the filename and try again.');
+    return fail(500, 'Cannot save to the workspace import folder.');
+  } finally {
+    if (staged) await fs.promises.unlink(staged).catch(() => {});
+  }
 }
 
 function renderTotpPage(t, isErr = false) {
@@ -1031,7 +1120,7 @@ async function handleRequest(req, res) {
   if (url.pathname === '/api/sessions') {
     if (!authed) return jsonRes(res, 401, { error: 'unauthorized' });
     const list = await listRemoteContainers();
-    return jsonRes(res, 200, { sessions: list.map(({ id, ...item }) => item) });
+    return jsonRes(res, 200, { sessions: list.map(({ id, ...item }) => item), importMaxBytes: MAX_IMPORT_BYTES });
   }
 
   if (url.pathname === '/api/chat-sessions') {
@@ -1133,44 +1222,7 @@ async function handleRequest(req, res) {
 
   if (url.pathname === '/api/import-file' && req.method === 'POST') {
     if (!authed) return jsonRes(res, 401, { error: 'unauthorized' });
-    let body;
-    try { body = await readJsonBody(req, 32 * 1024 * 1024); } catch { return jsonRes(res, 400, { error: 'bad json or file too large' }); }
-    const container = String(body.container || '');
-    const rawName = sanitizeImportName(body.name);
-    if (!rawName) return jsonRes(res, 400, { error: 'invalid filename' });
-    const b64 = String(body.dataBase64 || '');
-    if (!b64) return jsonRes(res, 400, { error: 'empty file data' });
-    const match = await findContainer(container);
-    if (!match) return jsonRes(res, 404, { error: 'container not found' });
-    try {
-      const parent = workspaceDir(match.workspace, '.hihi');
-      await fs.promises.mkdir(path.join(parent, 'import'), { recursive: true, mode: 0o700 });
-      const importDir = workspaceDir(parent, 'import');
-      const buf = Buffer.from(b64, 'base64');
-      const ext = path.extname(rawName);
-      const stem = ext ? rawName.slice(0, -ext.length) : rawName;
-      let finalName = '';
-      for (let n = 1; n <= 999; n++) {
-        const candidate = n === 1 ? rawName : `${stem}-${n}${ext}`;
-        try {
-          await fs.promises.writeFile(path.join(importDir, candidate), buf, { flag: 'wx', mode: 0o600 });
-          finalName = candidate;
-          break;
-        } catch (err) {
-          if (err.code !== 'EEXIST') throw err;
-        }
-      }
-      if (!finalName) return jsonRes(res, 409, { error: 'file already exists' });
-      logEvent(`import: ${finalName} (${buf.length}B)`, container);
-      return jsonRes(res, 200, {
-        ok: true,
-        name: finalName,
-        size: buf.length,
-        pathInContainer: `/home/hihi/.hihi/import/${finalName}`,
-      });
-    } catch {
-      return jsonRes(res, 500, { error: 'failed to save file' });
-    }
+    return importFile(req, res);
   }
 
   if (url.pathname === '/api/import-file/delete' && req.method === 'POST') {
@@ -1185,7 +1237,7 @@ async function handleRequest(req, res) {
     try {
       const target = path.join(workspaceDir(match.workspace, '.hihi', 'import'), rawName);
       if (fs.existsSync(target)) fs.unlinkSync(target);
-      logEvent(`import delete: ${rawName}`, container);
+      logEvent('import delete', container);
       return jsonRes(res, 200, { ok: true, name: rawName });
     } catch {
       return jsonRes(res, 500, { error: 'failed to remove file' });

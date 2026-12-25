@@ -1,20 +1,25 @@
 // ---
 // name: remote-ui.test.mjs
-// description: Exercise Remote chat rendering with simulated Pi WebSocket events.
-// version: 1.1.0
-// updated: 2026.12.24
+// description: Remote chat, workspace uploads and simulated Pi WebSocket events.
+// version: 1.2.0
+// updated: 2026.12.25
 // ---
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { mkdir, readFile, readdir, stat, symlink, unlink } from 'node:fs/promises';
+import { request } from 'node:http';
+import { join } from 'node:path';
 import { test } from 'node:test';
+import { setTimeout as delay } from 'node:timers/promises';
 import { runInNewContext } from 'node:vm';
+import { startHub } from './fixtures/remote-hub.mjs';
 
 const html = readFileSync(new URL('../remote/ui.html', import.meta.url), 'utf8');
 const script = html.match(/<script>([\s\S]*?)<\/script>/)[1];
 
 // Run the page's own message handler without a browser, network or Pi credentials.
 async function openChat() {
-  const rows = [], sent = [], copied = [];
+  const rows = [], sent = [], copied = [], uploads = [];
   const saved = new Map([['hihi_last_container', 'test']]);
   const chat = {
     contains: node => rows.includes(node), querySelectorAll: () => [],
@@ -27,7 +32,9 @@ async function openChat() {
     return {
       addEventListener(name, fn) { (events[name] ||= []).push(fn); },
       fire(name, target) { for (const fn of events[name]) fn({ target }); },
-      setAttribute() {}, appendChild() {}, append() {}, replaceChildren() {}, focus() {},
+      children: [], appendChild(el) { this.children.push(el); }, append(...nodes) { this.children.push(...nodes); },
+      replaceChildren(...nodes) { this.children = nodes; },
+      setAttribute() {}, focus() {}, click() {}, remove() {}, querySelector: control,
       querySelectorAll: () => [], style: { setProperty() {} }, classList: { toggle() {}, remove() {}, contains: () => false },
       showModal() { this.open = true; }, close() { this.open = false; this.fire('close'); },
     };
@@ -45,8 +52,10 @@ async function openChat() {
   function pick(text, action) {
     const root = { nodeType: 1, closest: () => rows[0] };
     rows[0].id = 'pi-123';
-    window.getSelection = () => ({ rangeCount: 1, toString: () => text, removeAllRanges() {},
-      getRangeAt: () => ({ commonAncestorContainer: root, toString: () => text }) });
+    const selection = { rangeCount: 1, isCollapsed: false, toString: () => text,
+      removeAllRanges() { this.isCollapsed = true; this.rangeCount = 0; },
+      getRangeAt: () => ({ commonAncestorContainer: root, toString: () => text }) };
+    window.getSelection = () => selection;
     document.fire('selectionchange');
     el('pickBar').fire('click', { id: action });
   }
@@ -55,13 +64,148 @@ async function openChat() {
     document, window, navigator: { clipboard: { writeText: text => copied.push(text) } },
     location: { protocol: 'http:', host: 'localhost' },
     localStorage: { getItem: key => saved.get(key), setItem: (key, value) => saved.set(key, value), removeItem: key => saved.delete(key) },
-    fetch: async () => ({ ok: true, json: async () => ({ sessions: [{ name: 'test' }] }) }),
+    fetch: async () => ({ ok: true, json: async () => ({ sessions: [{ name: 'test' }], importMaxBytes: 32 * 1024 * 1024 }) }),
+    AbortController, DOMException, File, NodeFilter: { SHOW_TEXT: 4 },
+    XMLHttpRequest: class {
+      upload = {}; headers = {};
+      open() {}
+      setRequestHeader(name, value) { this.headers[name] = value; }
+      send(body) { this.body = body; uploads.push(this); }
+      abort() { this.aborted = true; this.onabort(); this.onloadend(); }
+      finish(data) { this.status = 200; this.response = data; this.onload(); this.onloadend(); }
+    },
     WebSocket: class { constructor() { socket = this; this.readyState = 1; } send(raw) { sent.push(JSON.parse(raw)); } },
     clearTimeout, setTimeout() {}, requestAnimationFrame: () => 1, cancelAnimationFrame() {},
   });
   await new Promise(setImmediate);
-  return { rows, el, pick, sent, copied, rpc: event => socket.onmessage({ data: JSON.stringify(event) }) };
+  return { document, rows, el, pick, sent, copied, uploads, rpc: event => socket.onmessage({ data: JSON.stringify(event) }) };
 }
+
+test('paired uploads stream exact bytes and return the final workspace path without overwriting', async t => {
+  const { origin, pair, stop, workspace } = await startHub();
+  t.after(stop);
+  const cookie = await pair();
+  const root = join(workspace, '.hihi');
+  const dir = join(root, 'import');
+  await mkdir(root, { recursive: true });
+  const url = origin + '/api/import-file';
+  const container = 'hihi-cli-00001';
+  const headers = name => ({ cookie, origin, 'content-type': 'application/octet-stream',
+    'x-hihi-container': container, 'x-hihi-filename': encodeURIComponent(name) });
+  const post = (name, body, extra) => fetch(url, {
+    method: 'POST', body, duplex: 'half', headers: { ...headers(name), ...extra },
+  });
+  const sessions = await fetch(origin + '/api/sessions', { headers: { cookie } });
+  assert.equal((await sessions.json()).importMaxBytes, 32 * 1024 * 1024);
+  const name = '相片 1.png';
+  const bytes = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10, 0, 255]);
+  assert.equal((await post(name, bytes, { cookie: '' })).status, 401);
+  assert.equal((await post(name, bytes, { 'x-hihi-container': 'hihi-cli-99999' })).status, 404);
+  assert.equal((await post('../bad', bytes)).status, 400);
+  assert.equal((await post(name, Buffer.alloc(0))).status, 400);
+  await symlink(workspace, dir);
+  assert.equal((await post(name, bytes)).status, 500);
+  await unlink(dir);
+  const upload = await post(name, bytes);
+  assert.deepEqual(await upload.json(), { ok: true, name, size: bytes.length, pathInContainer: '/home/hihi/.hihi/import/' + name });
+  const copy = await post(name, Buffer.from('second'));
+  assert.equal((await copy.json()).pathInContainer, '/home/hihi/.hihi/import/相片 1-2.png');
+  assert.deepEqual(await readFile(join(dir, name)), bytes);
+  assert.equal((await stat(join(dir, name))).mode & 0o777, 0o600);
+  const legacy = await post(name, JSON.stringify({ name: 'notes.md', container, dataBase64: 'YWJj' }),
+    { 'content-type': 'application/json' });
+  assert.equal(legacy.status, 200);
+  assert.equal(await readFile(join(dir, 'notes.md'), 'utf8'), 'abc');
+  // Chunked bodies have no Content-Length. Check the limit during the stream.
+  async function* chunks(count) {
+    const chunk = Buffer.alloc(1024 * 1024);
+    for (let n = 0; n < count; n++) yield chunk;
+  }
+  assert.equal((await post('limit.jpg', chunks(32))).status, 200);
+  assert.equal((await stat(join(dir, 'limit.jpg'))).size, 32 * 1024 * 1024);
+  assert.equal((await post('too-big.jpg', chunks(33))).status, 413);
+  const files = ['notes.md', '相片 1-2.png', name, 'limit.jpg'].sort();
+  assert.deepEqual((await readdir(dir)).sort(), files);
+
+  // Stop the client only once staging has actually begun. No partial file can be imported.
+  async function waitForStaging(present) {
+    for (let n = 0; n < 150; n++) {
+      if ((await readdir(root)).some(s => s.startsWith('.upload-')) === present) return;
+      await delay(20);
+    }
+    assert.fail(present ? 'staging never began' : 'staging file left behind');
+  }
+  await waitForStaging(false);
+  const interrupted = request(url, { method: 'POST', headers: headers('partial.jpg') });
+  interrupted.on('error', () => {}); // Expected socket hang-up on destroy().
+  interrupted.write(bytes);
+  try {
+    await waitForStaging(true);
+    assert.deepEqual((await readdir(dir)).sort(), files);
+  } finally { interrupted.destroy(); }
+  await waitForStaging(false);
+  assert.deepEqual((await readdir(dir)).sort(), files);
+});
+
+test('only confirmed paths join the next chat prompt, never shell commands or a different session', async () => {
+  const { el, rpc, sent, uploads } = await openChat();
+  const session = sessionId => rpc({ type: 'response', success: true, command: 'get_state', data: { sessionId } });
+  session('one');
+  const file = new File(['abc'], '圖.png', { type: 'image/png' });
+  const pickFile = () => {
+    el('importBtn').fire('click');
+    el('importInput').files = [file];
+    el('importInput').onchange();
+  };
+  const send = text => { el('input').innerText = text; el('sendBtn').fire('click'); };
+  pickFile();
+  await new Promise(setImmediate);
+  send('look');
+  assert.equal(sent.length, 0);
+  assert.equal(uploads[0].body, file);
+  assert.equal(uploads[0].headers['X-Hihi-Filename'], encodeURIComponent(file.name));
+  const name = '圖-2.png';
+  const pathInContainer = '/home/hihi/.hihi/import/' + name;
+  uploads[0].finish({ ok: true, size: file.size, name, pathInContainer });
+  await new Promise(setImmediate);
+  send('!pwd');
+  assert.equal(sent[0].command, 'pwd');
+  send('look');
+  assert.ok(sent[1].message.endsWith(JSON.stringify([pathInContainer])));
+  send('again');
+  assert.equal(sent[2].message, 'again');
+  pickFile();
+  await new Promise(setImmediate);
+  session('two');
+  assert.equal(uploads[1].aborted, true);
+  send('new chat');
+  assert.equal(sent[3].message, 'new chat');
+
+  pickFile();
+  await new Promise(setImmediate);
+  uploads[2].finish({ ok: true, name, size: 1, pathInContainer });
+  await new Promise(setImmediate);
+  send('do not send a truncated upload');
+  assert.equal(sent.length, 4);
+  session('three');
+  el('importBtn').fire('click');
+  session('four');
+  el('importInput').onchange();
+  await new Promise(setImmediate);
+  assert.equal(uploads.length, 3);
+
+  pickFile();
+  await new Promise(setImmediate);
+  uploads[3].finish({ ok: true, size: file.size, name, pathInContainer });
+  await new Promise(setImmediate);
+  send('/new');
+  send('too soon');
+  assert.equal(sent.at(-1).type, 'new_session');
+  rpc({ id: sent.at(-1).id, type: 'response', success: true, command: 'new_session' });
+  session('five');
+  send('after switch');
+  assert.equal(sent.at(-1).message, 'after switch');
+});
 
 test('reply keeps the draft and sends command-like text only as an explicitly submitted quote', async () => {
   const { rpc, el, pick, sent } = await openChat();
@@ -96,6 +240,66 @@ test('highlights are explicit, deduplicated, scoped to the chat and copied toget
   el('noteCopy').onclick();
   assert.equal(copied.pop(), '# Highlights\n\n**Pi**\n\n> 筆記\n\n---\n\n**Pi**\n\n> Second\n> line\n');
   assert.equal(sent.length, 0);
+});
+
+test('a saved excerpt jumps to its mark and a highlighted link offers removal without navigating', async () => {
+  const { document, rpc, el, pick, rows, sent } = await openChat();
+  rpc({ type: 'response', success: true, command: 'get_state', data: { sessionId: 'links' } });
+  // Model the one text node inside a link. The page creates the actual mark and its actions.
+  const body = el('pi-123');
+  body.textContent = 'Read this';
+  body.normalize = () => {};
+  rows.push(body);
+  let mark, jumped, prevented = false;
+  document.createTreeWalker = () => {
+    let visited = false;
+    const node = { data: body.textContent, replaceWith(_, target) { mark = target; } };
+    return { currentNode: node, nextNode() { if (visited) return false; visited = true; return true; } };
+  };
+  pick(body.textContent, 'pickMark');
+  const link = { protocol: 'https:', href: 'https://example.org/original' };
+  mark.closest = () => link;
+  mark.scrollIntoView = opts => { jumped = opts.block; };
+  el('chat').contains = node => node === body || node === mark;
+  el('notesBtn').onclick();
+  el('noteItems').children[0].children.at(-1).onclick();
+  assert.equal(jumped, 'center');
+  assert.equal(el('notesDialog').open, false);
+  mark.onclick({ preventDefault() { prevented = true; } });
+  assert.ok(prevented);
+  assert.equal(el('noteLink').hidden, false);
+  assert.equal(el('noteLink').href, link.href);
+  assert.equal(el('noteCount').textContent, 1);
+  const remove = el('noteItems').children[0].children[0];
+  assert.equal(remove.textContent, 'Remove highlight');
+  remove.onclick();
+  assert.equal(el('noteCount').textContent, 0);
+  assert.equal(el('notesDialog').open, false);
+  assert.equal(sent.length, 0);
+});
+
+test('workspace Markdown is attached only on request, using the returned path even after a name collision', async () => {
+  const { el, rpc, pick, sent, uploads } = await openChat();
+  rpc({ type: 'response', success: true, command: 'get_state', data: { sessionId: 'notes' } });
+  rpc({ type: 'message_end', message: { role: 'assistant', timestamp: 123, content: '筆記' } });
+  pick('筆記', 'pickMark');
+  el('notesBtn').onclick();
+  el('noteName').value = '筆記';
+  el('noteActions').fire('click', { id: 'noteWorkspace' });
+  const file = uploads[0].body;
+  assert.equal(file.name, '筆記.md');
+  assert.equal(await file.text(), '# Highlights\n\n**Pi**\n\n> 筆記\n');
+  const name = '筆記-2.md', pathInContainer = '/home/hihi/.hihi/import/' + name;
+  uploads[0].finish({ ok: true, name, size: file.size, pathInContainer });
+  await new Promise(setImmediate);
+  assert.equal(el('importList').children.length, 0);
+  assert.equal(el('noteAttach').hidden, false);
+  el('noteAttach').onclick();
+  assert.equal(sent.length, 0);
+  el('input').innerText = 'Review';
+  el('steerBtn').fire('click');
+  assert.equal(sent[0].type, 'steer');
+  assert.equal(sent[0].message, 'Review\n\nRemote workspace files (paths only):\n' + JSON.stringify([pathInContainer]));
 });
 
 test('an empty 429 reply is visible once, live and after loading history', async () => {

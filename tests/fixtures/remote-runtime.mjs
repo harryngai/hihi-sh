@@ -2,8 +2,8 @@
 // ---
 // name: remote-runtime.mjs
 // description: Isolated Docker, Pi and speech-provider stand-ins for Remote Hub integration tests.
-// version: 1.2.0
-// updated: 2026.12.23
+// version: 1.7.1
+// updated: 2026.12.25
 // ---
 import assert from 'node:assert/strict';
 import { basename } from 'node:path';
@@ -27,7 +27,7 @@ if (basename(process.argv[1]) === 'pi') {
   }
 } else if (args[0] === 'ps') {
   assert.ok(args.includes('label=hihi.remote=1') && args.includes('label=hihi.owner=fixture'));
-  for (const n of ['1', '2', '3']) console.log(`hihi-cli-0000${n}\tUp\t/fixture/project-${n}\t${n.repeat(64)}`);
+  for (const n of ['1', '2', '3']) console.log(`hihi-cli-0000${n}\tUp\t${process.env.HOME}/project-${n}\t${n.repeat(64)}`);
 } else if (args[3] === 'pi') {
   const lines = createInterface({ input: process.stdin });
   for await (const line of lines) {
