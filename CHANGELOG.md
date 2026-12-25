@@ -1,13 +1,17 @@
 ---
 name: hihi CLI changelog
 description: User-facing changes to hihi CLI.
-version: "1.0.33"
+version: "1.0.34"
 updated: 2026.12.25
 ---
 
 # hihi CLI changelog
 
 ## Unreleased
+
+### Added
+
+- Type `/` in Remote to find chat controls, skills, prompt templates and extensions. Tap or use the arrow keys and Enter to fill in a command. Unsupported commands stay in the draft unless you choose **Send as text**.
 
 ### Fixed
 

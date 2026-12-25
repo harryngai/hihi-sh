@@ -1,7 +1,7 @@
 <!--
 name: ui.html
 description: Mobile-first Pi Chat Web App for hihi --remote.
-version: 1.27.0
+version: 1.28.0
 updated: 2026.12.25
 -->
 <!doctype html>
@@ -200,12 +200,13 @@ updated: 2026.12.25
   #quoteBar { border-inline-start: 3px solid var(--accent); padding-inline-start: 9px; font-size: 13px; }
   #quoteText { flex: 1; white-space: pre-wrap; max-height: 3em; overflow: auto; overflow-wrap: anywhere; }
   #notesDialog [hidden] { display: none; }
-  #notesDialog {
+  #notesDialog, #sessionDialog {
     width: min(540px, calc(100% - 24px)); max-height: 85dvh; color: var(--text);
     padding: 0; background: var(--surface); border: 1px solid var(--border); border-radius: 14px;
   }
   #notesDialog[open] { display: flex; flex-direction: column; }
-  #notesDialog::backdrop { background: rgba(0,0,0,.6); }
+  #notesDialog::backdrop, #sessionDialog::backdrop { background: rgba(0,0,0,.6); }
+  #sessionStats { padding: 14px; white-space: pre-wrap; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
   #notesDialog .modal-list { padding: 12px; gap: 10px; }
   #notesDialog p { margin: 0; color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
   #notesDialog .note-item { display: flow-root; padding: 10px; border-inline-start: 3px solid var(--highlight); background: var(--surface2); }
@@ -322,6 +323,24 @@ updated: 2026.12.25
     box-shadow: 0 1px 4px rgba(0,0,0,0.06);
   }
   .app.kb-open footer { margin-bottom: 8px; }
+  .command-anchor { position: relative; flex: none; margin-inline: 12px; }
+  #commandMenu {
+    position: absolute; z-index: 30; bottom: 6px; width: 100%; overflow: hidden;
+    background: var(--surface); border: 1px solid var(--border); border-radius: 12px;
+    box-shadow: 0 4px 18px rgba(0,0,0,.24);
+  }
+  #commandOptions { overflow-y: auto; overscroll-behavior: contain; max-height: min(300px, calc(var(--view-height, 100dvh) * .44)); }
+  #commandOptions:not(:empty) { border-bottom: 1px solid var(--border); }
+  #commandOptions button {
+    display: flex; align-items: center; gap: 12px; width: 100%; min-height: 42px; padding: 7px 12px;
+    border: 0; background: transparent; font-size: 13px; color: var(--text); text-align: left; cursor: pointer;
+  }
+  #commandOptions strong { min-width: 34%; max-width: 60%; font-family: var(--mono); overflow-wrap: anywhere; }
+  #commandOptions span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
+  #commandOptions button:is(:hover, [aria-selected="true"]) { background: var(--surface2); }
+  #commandOptions [aria-selected="true"] { box-shadow: inset 3px 0 var(--accent); }
+  .command-actions { display: flex; align-items: center; gap: 8px; padding: 5px 7px 5px 12px; }
+  #commandHint { flex: 1; color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
   footer .btn { height: 40px; }
   footer .btn.icon { width: 40px; }
   #input {
@@ -591,12 +610,21 @@ updated: 2026.12.25
     </div>
     <p class="error-text" role="alert" id="voice-error"></p>
   </section>
+  <div class="command-anchor">
+    <div id="commandMenu" hidden>
+      <div id="commandOptions" role="listbox" aria-label="Slash commands"></div>
+      <div class="command-actions">
+        <span id="commandHint" role="status"></span>
+        <button type="button" class="btn" id="sendAsText">Send as text</button>
+      </div>
+    </div>
+  </div>
   <footer>
     <input id="importInput" type="file" multiple style="display:none">
     <button id="importBtn" class="btn icon" title="Add files to .hihi/import" aria-label="Add files to .hihi/import">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>
     </button>
-    <div id="input" contenteditable="plaintext-only" role="textbox" aria-multiline="true" enterkeyhint="send" data-placeholder="Message pi… (prefix ! to run bash)"></div>
+    <div id="input" contenteditable="plaintext-only" role="textbox" aria-label="Message Pi" aria-multiline="true" aria-autocomplete="list" aria-controls="commandOptions" enterkeyhint="send" data-placeholder="Message Pi… / commands · ! shell"></div>
     <button id="voice-agent" class="btn icon" type="button" aria-label="Voice Agent" title="Voice Agent · Conversation or Pi Assistant" aria-expanded="false" aria-controls="voice-panel" disabled>
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M3 10v4m4.5-9v14M12 2v20m4.5-16v12M21 9v6"/></svg>
     </button>
@@ -614,6 +642,10 @@ updated: 2026.12.25
     </button>
   </footer>
 </div>
+<dialog id="sessionDialog" aria-label="Session statistics">
+  <div class="modal-hdr">Session statistics<button type="button" class="btn" id="sessionDone" autofocus>Done</button></div>
+  <div id="sessionStats" role="status"></div>
+</dialog>
 <dialog id="notesDialog" aria-labelledby="noteTitle">
   <div class="modal-hdr">
     <span id="noteTitle">Highlights</span>
@@ -1128,6 +1160,7 @@ updated: 2026.12.25
 
   function syncSessionStatus(state = {}) {
     const session = state.sessionId || state.sessionFile;
+    if (sessionDialog.open && session !== context?.session) sessionDialog.close();
     const model = JSON.stringify([state.model?.provider, state.model?.id, state.model?.contextWindow]);
     if (!session || session !== context?.session || model !== context.model) {
       clearTimeout(context?.timer);
@@ -1135,6 +1168,7 @@ updated: 2026.12.25
       renderContext();
     }
     if (context) {
+      context.name = state.sessionName || '';
       context.auto = state.autoCompactionEnabled === true;
       requestContext();
     }
@@ -1203,6 +1237,7 @@ updated: 2026.12.25
 
   function setQuote(text) {
     quoted = text;
+    if (quoted) closeCommands();
     byId('quoteText').textContent = text;
     byId('quoteBar').hidden = !text;
   }
@@ -1620,6 +1655,14 @@ updated: 2026.12.25
     if (modelModal.classList.contains('open')) renderModelModal();
   }
 
+  const thinkingLevels = ['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'];
+  function setThinking(level) {
+    if (ws?.readyState !== 1) return;
+    currentThinkingLevel = level;
+    renderModelSelect(null);
+    ws.send(JSON.stringify({ id: 'thk-' + Date.now(), type: 'set_thinking_level', level }));
+  }
+
   function renderModelModal() {
     const q = (modelSearch.value || '').trim().toLowerCase();
     const providers = Array.from(new Set(availableModels.map(m => m.provider).filter(Boolean))).sort();
@@ -1633,24 +1676,18 @@ updated: 2026.12.25
     }
 
     effortPills.innerHTML = '';
-    for (const lvl of ['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max']) {
+    for (const lvl of thinkingLevels) {
       const pill = document.createElement('button');
       pill.className = 'pill' + (currentThinkingLevel === lvl ? ' active' : '');
       pill.textContent = lvl;
-      pill.onclick = () => {
-        if (ws && ws.readyState === 1) {
-          currentThinkingLevel = lvl;
-          renderModelSelect(null);
-          ws.send(JSON.stringify({ id: `thk-${Date.now()}`, type: 'set_thinking_level', level: lvl }));
-        }
-      };
+      pill.onclick = () => setThinking(lvl);
       effortPills.appendChild(pill);
     }
 
     const filtered = availableModels.filter(m => {
       if (selectedProviderFilter !== 'all' && m.provider !== selectedProviderFilter) return false;
       if (!q) return true;
-      const hay = `${m.provider || ''} ${m.id || ''} ${m.name || ''}`.toLowerCase();
+      const hay = `${m.provider || ''} ${m.id || ''} ${m.provider || ''}/${m.id || ''} ${m.name || ''}`.toLowerCase();
       return hay.includes(q);
     });
 
@@ -1678,6 +1715,7 @@ updated: 2026.12.25
     if (!ev || !ev.type) return;
 
     if (ev.type === 'hub_ready') {
+      loadCommands();
       ws.voiceChannel = ev.voiceChannel;
       voice?.connect(ev.voiceChannel);
       dot.className = 'dot ok';
@@ -1702,6 +1740,15 @@ updated: 2026.12.25
         errorMessage: ev.success ? undefined : ev.error || 'Compaction failed.' };
     }
     if (ev.type === 'response') {
+      if (ev.command === 'get_commands') return receiveCommands(ev);
+      if (ev.command === 'set_session_name') {
+        if (!ev.id || ev.id !== context?.renameId) return;
+        context.renameId = null;
+        if (!ev.success) return notice(ev.error || 'Could not rename chat.');
+        notice('Chat renamed.');
+        ws.send(JSON.stringify({ id: 'name-st-' + Date.now(), type: 'get_state' }));
+        return;
+      }
       if (ev.id && ev.id === ws.changingChat) ws.changingChat = null;
       if (ev.command === 'prompt' && ev.id && ev.id === context?.promptId) context.promptId = null;
       if (ev.command === 'get_state' && ev.success && ev.data) {
@@ -1716,6 +1763,7 @@ updated: 2026.12.25
         context.request = null;
         if (ev.success && (ev.data?.sessionId || ev.data?.sessionFile) !== context.session) return;
         renderContext(ev.data?.contextUsage);
+        showStats(ev.success && ev.data);
       } else if (ev.command === 'get_available_models' && ev.success && ev.data) {
         availableModels = ev.data.models || [];
         renderModelSelect(null);
@@ -1741,6 +1789,7 @@ updated: 2026.12.25
           setNoteSession('');
           syncSessionStatus();
           renderFullHistory([]);
+          loadCommands();
           ws.send(JSON.stringify({ id: `sw-st-${Date.now()}`, type: 'get_state' }));
           ws.send(JSON.stringify({ id: `sw-msg-${Date.now()}`, type: 'get_messages' }));
         }
@@ -1748,6 +1797,7 @@ updated: 2026.12.25
         setNoteSession('');
         syncSessionStatus();
         renderFullHistory([]);
+        loadCommands();
         ws.send(JSON.stringify({ id: `new-st-${Date.now()}`, type: 'get_state' }));
         addMessage('system', 'Started new pi session');
       } else if (ev.command === 'bash') {
@@ -1950,6 +2000,7 @@ updated: 2026.12.25
   }
 
   function connectWs(container) {
+    closeCommands();
     voice?.connect(null);
     syncSessionStatus();
     if (reconnectTimer) { clearTimeout(reconnectTimer); reconnectTimer = null; }
@@ -1987,6 +2038,7 @@ updated: 2026.12.25
     socket.onclose = () => {
       if (ws !== socket) return;
       voice?.connect(null);
+      closeCommands();
       syncSessionStatus();
       ws = null;
       dot.className = 'dot err';
@@ -2075,54 +2127,225 @@ updated: 2026.12.25
     ws.send(JSON.stringify(request));
   }
 
+  const commandMenu = byId('commandMenu');
+  const commandOptions = byId('commandOptions');
+  const sessionDialog = byId('sessionDialog');
+  byId('sessionDone').onclick = () => sessionDialog.close();
+
+  function showStats(data) {
+    if (!sessionDialog.open) return;
+    const count = n => Number.isFinite(n) ? n.toLocaleString('en-US') : '?';
+    byId('sessionStats').textContent = !data ? 'Session statistics unavailable.' : [
+      context.name || 'Untitled chat',
+      modelBtn.textContent.replace(/ ▾$/, ''),
+      contextBtn.textContent,
+      '',
+      'Messages: ' + count(data.totalMessages) + ' (' + count(data.userMessages) + ' you, ' + count(data.assistantMessages) + ' Pi)',
+      'Tool calls: ' + count(data.toolCalls),
+      'Session tokens: ' + count(data.tokens?.total),
+      'Input: ' + count(data.tokens?.input) + ' · Output: ' + count(data.tokens?.output),
+      'Cache read: ' + count(data.tokens?.cacheRead) + ' · Write: ' + count(data.tokens?.cacheWrite),
+      Number.isFinite(data.cost) ? 'Estimated cost: $' + data.cost.toFixed(4) : '',
+    ].join('\n');
+  }
+
+  // Only locally defined actions can dispatch RPCs or shell commands. Pi's
+  // extensions, skills and prompt templates are invoked through prompt.
+  const builtins = new Map([
+    ['compact', { label: 'Compact context', args: '[instructions]', run(args) {
+      // Pi aborts an active turn before compacting, including during prompt preflight.
+      if (isBusy() || context.promptId) return 'Wait for Pi to finish, then send /compact again.';
+      const id = 'compact-' + Date.now();
+      ws.send(JSON.stringify({ id, type: 'compact', customInstructions: args || undefined }));
+      context.compactId = id;
+      compaction = 'manual';
+      renderActivity();
+    } }],
+    ['model', { label: 'Select model', args: '[search]', run(args) { openModels(args); } }],
+    ['thinking', { label: 'Thinking level', args: '[level]', run(level) {
+      if (!level) openModels('', true);
+      else if (thinkingLevels.includes(level)) setThinking(level);
+      else return 'Level: ' + thinkingLevels.join(', ');
+    } }],
+    ['session', { label: 'Session statistics', run() {
+      byId('sessionStats').textContent = 'Loading…';
+      sessionDialog.showModal();
+      requestContext();
+    } }],
+    ['new', { label: 'Start a new chat', run() { changeChat(); } }],
+    ['resume', { label: 'Resume a saved chat', run() { openHistory(); } }],
+    ['name', { label: 'Rename this chat', args: '<name>', run(name) {
+      if (!name || name.length > 120 || /[\u0000-\u001f]/.test(name)) return 'Enter a name on one line (1–120 characters).';
+      context.renameId = 'name-' + Date.now();
+      ws.send(JSON.stringify({ id: context.renameId, type: 'set_session_name', name }));
+    } }],
+    ['copy', { label: 'Copy last reply as Markdown', run() {
+      // Copy from the current chat inside the user gesture, as required on iOS.
+      const replies = chat.querySelectorAll('.reply-tools');
+      const text = sources.get(replies[replies.length - 1]?.closest('.msg'));
+      if (!text) return 'No completed Pi reply to copy.';
+      copyText(text);
+    } }],
+    ['bash', { label: 'Run in the workspace shell', args: '<command>', run(command) {
+      if (!command) return 'Enter a command after /bash or !';
+      addMessage('user', '<code>$ ' + esc(command) + '</code>');
+      ws.send(JSON.stringify({ id: 'bash-' + Date.now(), type: 'bash', command }));
+    } }],
+  ]);
+
+  function loadCommands() {
+    ws.commands = new Map(builtins);
+    ws.commandRequest = 'commands-' + crypto.getRandomValues(new Uint32Array(2)).join('-');
+    ws.commandError = false;
+    ws.send(JSON.stringify({ id: ws.commandRequest, type: 'get_commands' }));
+    if (!commandMenu.hidden) renderCommands();
+  }
+
+  function receiveCommands(ev) {
+    // The Hub broadcasts replies, including requests from other tabs.
+    if (!ev.id || ev.id !== ws.commandRequest) return;
+    ws.commandRequest = null;
+    ws.commandError = !ev.success || !Array.isArray(ev.data?.commands);
+    if (!ws.commandError) {
+      for (const item of ev.data.commands) {
+        const { name, description, source } = item || {};
+        if (!['extension', 'prompt', 'skill'].includes(source) || typeof name !== 'string' ||
+            !/^[\p{L}\p{M}\p{N}_.:@+-]{1,128}$/u.test(name) || ws.commands.has(name)) continue;
+        const label = typeof description === 'string' ? description.slice(0, 240) : '';
+        ws.commands.set(name, { label: source + (label ? ' · ' + label : ''), args: '[arguments]' });
+      }
+    }
+    if (!commandMenu.hidden) renderCommands();
+  }
+
+  function parseCommand(text) {
+    const shell = text.startsWith('!');
+    const name = shell ? 'bash' : text.slice(1).split(/\s/, 1)[0];
+    const rest = text.slice(shell ? 1 : name.length + 1);
+    const commands = ws?.commands || builtins;
+    return { name, rest, commands, command: commands.get(name) };
+  }
+
+  let activeCommand = -1;
+  function closeCommands() {
+    if (commandMenu.hidden) return;
+    commandMenu.hidden = true;
+    commandOptions.replaceChildren();
+    input.removeAttribute('aria-activedescendant');
+    activeCommand = -1;
+  }
+
+  function completeCommand(name) {
+    // Selecting a suggestion edits the draft only. Even /new and /bash need Send.
+    input.textContent = '/' + name + ' ';
+    input.focus({ preventScroll: true });
+    window.getSelection()?.collapse(input.firstChild, input.textContent.length);
+    renderCommands();
+  }
+
+  function renderCommands(error = '') {
+    if (quoted || !input.textContent.trimStart().startsWith('/')) return closeCommands();
+    const { name, rest, commands, command } = parseCommand(input.innerText.trimStart());
+    const filter = name.toLowerCase();
+    closeCommands();
+    commandMenu.hidden = false;
+    if (!rest) {
+      for (const [key, spec] of commands) {
+        if (!key.toLowerCase().startsWith(filter)) continue;
+        const option = document.createElement('button');
+        option.type = 'button';
+        option.tabIndex = -1;
+        option.id = 'slash-' + commandOptions.children.length;
+        option.setAttribute('role', 'option');
+        option.setAttribute('aria-selected', 'false');
+        option.innerHTML = '<strong>/' + esc(key) + '</strong><span>' + esc(spec.label) + '</span>';
+        option.title = '/' + key + ' · ' + spec.label;
+        option.onclick = () => completeCommand(key);
+        commandOptions.appendChild(option);
+        if (commandOptions.children.length === 60) break;
+      }
+    }
+    commandOptions.scrollTop = 0;
+    byId('commandHint').textContent = error || (command ? '/' + name + ' ' + (command.args || command.label)
+      : ws?.commandRequest ? 'Loading workspace commands…'
+      : ws?.commandError ? 'Workspace commands unavailable.'
+      : commandOptions.children.length ? 'Select to fill in · Send to run' : 'Unsupported command. Draft kept.');
+  }
+
+  function commandKey(e) {
+    if (commandMenu.hidden) return false;
+    if (e.key === 'Escape') { closeCommands(); return true; }
+    const options = commandOptions.children;
+    if (!options.length || e.shiftKey || e.altKey || e.metaKey || e.ctrlKey) return false;
+    if (e.key === 'Enter') {
+      if (activeCommand < 0 && parseCommand(input.innerText.trim()).command) return false;
+      options[Math.max(0, activeCommand)].click();
+      return true;
+    }
+    if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return false;
+    options[activeCommand]?.setAttribute('aria-selected', 'false');
+    if (e.key === 'ArrowDown') activeCommand = (activeCommand + 1) % options.length;
+    else activeCommand = activeCommand <= 0 ? options.length - 1 : activeCommand - 1;
+    const option = options[activeCommand];
+    option.setAttribute('aria-selected', 'true');
+    input.setAttribute('aria-activedescendant', option.id);
+    option.scrollIntoView({ block: 'nearest' });
+    return true;
+  }
+
+  commandMenu.addEventListener('mousedown', e => e.preventDefault());
+  function dismissCommands(e) {
+    if (!commandMenu.hidden && !commandMenu.contains(e.target) && !input.contains(e.target)) closeCommands();
+  }
+  document.addEventListener('pointerdown', dismissCommands);
+  document.addEventListener('focusin', dismissCommands);
+  byId('sendAsText').onclick = () => sendPrompt('text');
+
+  function clearDraft() {
+    voice?.close();
+    input.textContent = '';
+    closeCommands();
+  }
+
   function sendPrompt(forceMode = 'auto') {
     let val = (input.innerText || '').trim();
     if (!val || !ws || ws.readyState !== 1) return;
     if (compaction === 'manual') return notice('Wait for compaction to finish, then send your draft.');
-    const compact = !quoted && /^\/compact(?:\s+(.+))?$/s.exec(val);
-    if (compact) {
-      // Pi aborts an active turn before manual compaction. Don't interrupt a run,
-      // including the gap between sending a prompt and Pi accepting it.
-      if (!context || ws.changingChat) return notice('Wait for this chat to connect before compacting.');
-      if (isBusy() || context.promptId) return notice('Wait for Pi to finish, then send /compact again.');
+    const shortcut = !quoted && /^[!/]/.test(val);
+    if (shortcut && (!context || ws.changingChat)) return notice('Wait for this chat to connect.');
+    if (forceMode === 'text') {
+      if (!shortcut || !val.startsWith('/')) return;
+      // Even a plain prompt starting with / can execute a Pi extension or skill.
+      val = quote(val);
+    } else if (shortcut) {
+      const { name, rest, command } = parseCommand(val);
+      const args = rest.trim();
+      const reject = reason => val.startsWith('!') ? notice(reason) : renderCommands(reason);
+      if (!command) return reject(ws.commandRequest ? 'Wait for workspace commands, then try again.'
+        : ws.commandError ? 'Workspace commands unavailable. Draft kept.' : 'Unsupported command. Draft kept.');
+      if (forceMode === 'steer') return reject('Use Send for commands, not Steer.');
+      if (args && !command.args) return reject('/' + name + ' takes no arguments.');
+      if (command.run) {
+        const error = command.run(args);
+        if (error) return reject(error);
+        clearDraft();
+        return;
+      }
+      // Pi separates extension and skill names from arguments with a literal space.
+      val = '/' + name + (args ? ' ' + args : '');
     }
-    const includeFiles = imports.size && (quoted || !/^[!/]/.test(val));
+
+    const includeFiles = imports.size && !shortcut;
     if (includeFiles && (!ws.sessionReady || ws.changingChat)) return notice('Wait for this chat to connect before sending file paths.');
     if (includeFiles && [...imports].some(item => !item.saved)) {
       return notice('Wait for uploads, retry failed files or detach them before sending.');
     }
-    // Prefix every quoted line before interpreting shortcuts, never execute quoted commands.
     if (quoted) {
       val = quote(quoted) + '\n\n' + val;
       setQuote('');
     }
-    voice?.close();
-    input.textContent = '';
-    const empty = chat.querySelector('.empty');
-    if (empty) empty.remove();
-
-    if (compact) {
-      const id = `compact-${Date.now()}`;
-      ws.send(JSON.stringify({ id, type: 'compact', customInstructions: compact[1] }));
-      context.compactId = id;
-      compaction = 'manual';
-      renderActivity();
-      return;
-    }
-    if (val === '/new') return changeChat();
-    if (val === '/resume') {
-      openHistory();
-      return;
-    }
-    if (val.startsWith('!') || val.startsWith('/bash ')) {
-      const cmd = val.startsWith('!') ? val.slice(1).trim() : val.slice(6).trim();
-      if (!cmd) return;
-      addMessage('user', `<code>$ ${esc(cmd)}</code>`);
-      const id = `bash-${Date.now()}`;
-      ws.send(JSON.stringify({ id, type: 'bash', command: cmd }));
-      return;
-    }
-
+    clearDraft();
+    chat.querySelector('.empty')?.remove();
     if (includeFiles) {
       const paths = [...imports].map(item => item.saved.pathInContainer);
       val += '\n\nRemote workspace files (paths only):\n' + JSON.stringify(paths);
@@ -2196,12 +2419,20 @@ updated: 2026.12.25
     }
   }
 
-  modelBtn.addEventListener('click', () => {
+  function openModels(search, effort = false) {
     voice?.close();
+    if (search !== undefined) {
+      modelSearch.value = search;
+      selectedProviderFilter = 'all';
+    }
     modelModal.classList.add('open');
     renderModelModal();
-    setTimeout(() => modelSearch.focus(), 50);
-  });
+    setTimeout(() => {
+      if (effort) (effortPills.querySelector('.active') || effortPills.firstElementChild)?.focus();
+      else modelSearch.focus();
+    }, 50);
+  }
+  modelBtn.addEventListener('click', () => openModels());
   closeModelBtn.addEventListener('click', () => modelModal.classList.remove('open'));
   modelModal.addEventListener('click', (e) => { if (e.target === modelModal) modelModal.classList.remove('open'); });
   modelSearch.addEventListener('input', renderModelModal);
@@ -2474,8 +2705,12 @@ updated: 2026.12.25
   sendBtn.addEventListener('click', () => sendPrompt('auto'));
   input.addEventListener('input', () => {
     if (input.innerHTML === '<br>') input.textContent = '';
+    renderCommands();
   });
+  input.addEventListener('focus', () => renderCommands());
   input.addEventListener('keydown', (e) => {
+    if (e.isComposing || e.keyCode === 229) return;
+    if (commandKey(e)) { e.preventDefault(); return; }
     if (e.key === 'Enter' && !e.shiftKey && window.innerWidth > 768) {
       e.preventDefault();
       sendPrompt('auto');
@@ -2750,6 +2985,7 @@ updated: 2026.12.25
       if (vh > maxVh) maxVh = vh;
       const kbOpen = vh < maxVh - 100 || document.activeElement === input;
       appEl.style.height = `${vh}px`;
+      appEl.style.setProperty('--view-height', `${vh}px`);
       appEl.classList.toggle('kb-open', kbOpen);
       if (window.scrollY !== 0) window.scrollTo(0, 0);
     };

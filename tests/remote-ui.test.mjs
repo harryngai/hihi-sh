@@ -1,7 +1,7 @@
 // ---
 // name: remote-ui.test.mjs
 // description: Remote chat, workspace uploads and simulated Pi WebSocket events.
-// version: 1.8.0
+// version: 1.9.0
 // updated: 2026.12.25
 // ---
 import assert from 'node:assert/strict';
@@ -33,17 +33,19 @@ async function openChat() {
   };
   const chatRows = {
     set innerHTML(_) { rows.length = 0; chat.scrollTop = 0; },
-    appendChild: el => rows.push(el),
+    appendChild: el => rows.push(el), replaceChildren() { this.innerHTML = ''; },
   };
   function control() {
-    const events = {};
+    const events = {}, classes = new Set();
     return {
       addEventListener(name, fn) { (events[name] ||= []).push(fn); },
-      fire(name, target) { for (const fn of events[name]) fn({ target }); },
+      fire(name, target, detail) { for (const fn of events[name]) fn({ target, ...detail }); },
       children: [], appendChild(el) { this.children.push(el); }, append(...nodes) { this.children.push(...nodes); },
       replaceChildren(...nodes) { this.children = nodes; },
-      setAttribute() {}, focus() {}, click() {}, remove() {}, querySelector: control,
-      querySelectorAll: () => [], style: { setProperty() {} }, classList: { toggle() {}, remove() {}, contains: () => false },
+      setAttribute(key, val) { this[key] = val; }, removeAttribute(key) { delete this[key]; },
+      focus() {}, click() { this.onclick?.(); }, scrollIntoView() {}, remove() {}, querySelector: control,
+      querySelectorAll: () => [], style: { setProperty() {} },
+      classList: { add: key => classes.add(key), remove: key => classes.delete(key), contains: key => classes.has(key), toggle() {} },
       showModal() { this.open = true; }, close() { this.open = false; this.fire('close'); },
     };
   }
@@ -52,8 +54,12 @@ async function openChat() {
     if (!elements.has(id)) elements.set(id, control());
     return elements.get(id);
   }
-  el('jumpLatest').hidden = true;
-  const window = { ...control(), innerHeight: 760, scrollY: 0, visualViewport: { ...control(), height: 760 } };
+  el('jumpLatest').hidden = el('commandMenu').hidden = true;
+  const editor = el('input');
+  Object.defineProperty(editor, 'innerText', { get() { return this.textContent || ''; }, set(s) { this.textContent = s; } });
+  function type(text) { editor.innerText = text; editor.fire('input'); }
+  function submit(text) { type(text); el('sendBtn').fire('click'); }
+  const window = { ...control(), getSelection: () => null, innerHeight: 760, scrollY: 0, visualViewport: { ...control(), height: 760 } };
   const document = {
     ...control(), documentElement: control(), createElement: control, getElementById: el,
     createRange: () => ({ selectNodeContents() {}, setEnd() {}, toString: () => '' }),
@@ -74,7 +80,7 @@ async function openChat() {
     location: { protocol: 'http:', host: 'localhost' },
     localStorage: { getItem: key => saved.get(key), setItem: (key, value) => saved.set(key, value), removeItem: key => saved.delete(key) },
     fetch: async () => ({ ok: true, json: async () => ({ sessions: [{ name: 'test' }], importMaxBytes: 32 * 1024 * 1024 }) }),
-    AbortController, DOMException, File, NodeFilter: { SHOW_TEXT: 4 },
+    AbortController, DOMException, File, crypto, NodeFilter: { SHOW_TEXT: 4 },
     XMLHttpRequest: class {
       upload = {}; headers = {};
       open() {}
@@ -83,7 +89,7 @@ async function openChat() {
       abort() { this.aborted = true; this.onabort(); this.onloadend(); }
       finish(data) { this.status = 200; this.response = data; this.onload(); this.onloadend(); }
     },
-    WebSocket: class { constructor() { socket = this; this.readyState = 1; } send(raw) { sent.push(JSON.parse(raw)); } },
+    WebSocket: class { constructor() { socket = this; this.readyState = 1; } send(raw) { sent.push(JSON.parse(raw)); } close() {} },
     clearTimeout: fn => timers.delete(fn), setTimeout(fn) { timers.add(fn); return fn; },
     requestAnimationFrame(fn) { timers.add(fn); return fn; }, cancelAnimationFrame: fn => timers.delete(fn),
     ResizeObserver: class {
@@ -92,7 +98,7 @@ async function openChat() {
     },
   });
   await new Promise(setImmediate);
-  return { document, window, rows, el, pick, sent, copied, uploads, tick, rpc: event => socket.onmessage({ data: JSON.stringify(event) }) };
+  return { document, window, rows, el, type, submit, pick, sent, copied, uploads, tick, rpc: event => socket.onmessage({ data: JSON.stringify(event) }) };
 }
 
 test('paired uploads stream exact bytes and return the final workspace path without overwriting', async t => {
@@ -214,6 +220,7 @@ test('only confirmed paths join the next chat prompt, never shell commands or a 
   await new Promise(setImmediate);
   send('/new');
   send('/compact');
+  el('sendAsText').click();
   send('too soon');
   assert.equal(sent.at(-1).type, 'new_session');
   rpc({ id: sent.at(-1).id, type: 'response', success: true, command: 'new_session' });
@@ -613,6 +620,151 @@ test('Remote stays busy through overflow recovery, reconnects and retries until 
   assert.equal(sent.length, 2);
 });
 
+test('slash picker filters, handles keyboard and touch, and never runs a completion on selection', async () => {
+  const { el, window, type, rpc, sent } = await openChat();
+  rpc({ type: 'response', command: 'get_state', success: true, data: { sessionId: 'chat' } });
+  const editor = el('input'), menu = el('commandMenu'), list = el('commandOptions');
+  const key = (key, extra) => editor.fire('keydown', editor, { key, preventDefault() {}, ...extra });
+  window.innerWidth = 1100;
+  type('/');
+  assert.equal(menu.hidden, false);
+  assert.equal(list.children.length, 9);
+  type('/co');
+  assert.deepEqual(list.children.map(b => b.title.split(' ')[0]), ['/compact', '/copy']);
+  key('ArrowUp');
+  assert.equal(editor['aria-activedescendant'], list.children[1].id);
+  key('ArrowDown');
+  assert.equal(list.children[0]['aria-selected'], 'true');
+  key('Enter', { isComposing: true });
+  key('Enter', { shiftKey: true });
+  assert.equal(editor.innerText, '/co');
+  key('Enter');
+  assert.equal(editor.innerText, '/compact ');
+  key('Escape');
+  assert.ok(menu.hidden);
+  assert.equal(sent.length, 0);
+  key('Enter');
+  assert.equal(sent[0].type, 'compact');
+  rpc({ type: 'compaction_end', reason: 'manual', aborted: true });
+  window.innerWidth = 380;
+  type('/ba');
+  list.children[0].click();
+  assert.equal(editor.innerText, '/bash ');
+  el('sendBtn').fire('click');
+  assert.equal(sent.length, 1);
+  type('/bash pwd');
+  el('sendBtn').fire('click');
+  assert.deepEqual(sent.slice(1), [{ id: sent[1].id, type: 'bash', command: 'pwd' }]);
+});
+
+test('Pi commands belong to the current connection, never override builtins and require explicit dispatch', async () => {
+  const { el, type, submit, sent, rpc } = await openChat();
+  const ready = sessionId => {
+    rpc({ type: 'hub_ready' });
+    rpc({ type: 'response', command: 'get_state', success: true, data: { sessionId } });
+    const request = sent.pop();
+    assert.equal(request.type, 'get_commands');
+    return request.id;
+  };
+  const list = (id, commands) => rpc({ type: 'response', command: 'get_commands', success: true, id, data: { commands } });
+  const first = ready('one');
+  const commands = [
+    { name: 'skill:demo', source: 'skill', description: '<img onerror=bad>', sourceInfo: { path: '/private' } },
+    { name: 'review', source: 'prompt' }, { name: 'test:2', source: 'extension' },
+    { name: 'new', source: 'extension' }, { name: 'bash', source: 'prompt' },
+    { name: 'bad name', source: 'extension' }, { name: 'unsupported', source: 'other' }, null,
+  ];
+  submit('/review');
+  list('another-tab', commands);
+  submit('/review');
+  assert.equal(sent.length, 0);
+  list(first, commands);
+  type('/');
+  assert.equal(el('commandOptions').children.length, 12);
+  type('/skill:');
+  const option = el('commandOptions').children[0];
+  assert.match(option.innerHTML, /&lt;img/);
+  assert.doesNotMatch(option.innerHTML, /<img|private/);
+  option.click();
+  type('/test:2 task');
+  el('sendAsText').click();
+  submit('/skill:demo\nfirst\nsecond');
+  submit('/review patch');
+  submit('/test:2 task');
+  assert.deepEqual(sent.map(p => p.message), ['> /test:2 task', '/skill:demo first\nsecond', '/review patch', '/test:2 task']);
+  assert.ok(sent.every(p => p.type === 'prompt' && p.streamingBehavior === 'followUp'));
+  submit('/bash pwd');
+  assert.equal(sent.pop().type, 'bash');
+  type('/test:2 task');
+  el('steerBtn').fire('click');
+  assert.match(el('commandHint').textContent, /Use Send/);
+  submit('/new not-an-argument');
+  assert.equal(sent.length, 4);
+  el('sessionSelect').value = 'other';
+  el('sessionSelect').fire('change');
+  assert.equal(el('input').innerText, '');
+  assert.ok(el('commandMenu').hidden);
+  const second = ready('two');
+  list(first, commands);
+  submit('/review');
+  list(second, [{ name: 'fresh', source: 'extension' }]);
+  submit('/review');
+  assert.equal(sent.length, 4);
+  submit('/fresh');
+  assert.equal(sent.pop().message, '/fresh');
+  rpc({ type: 'response', command: 'switch_session', success: true, data: {} });
+  const reload = sent.findLast(p => p.type === 'get_commands');
+  assert.ok(reload);
+  rpc({ type: 'response', id: reload.id, command: 'get_commands', success: false, error: 'not available' });
+  rpc({ type: 'response', command: 'get_state', success: true, data: { sessionId: 'three' } });
+  const count = sent.length;
+  submit('/fresh');
+  assert.equal(sent.length, count);
+  assert.equal(el('input').innerText, '/fresh');
+  assert.match(el('commandHint').textContent, /unavailable/);
+});
+
+test('local commands reuse the model and history panels, copy original Markdown and request session data from Pi', async () => {
+  const { el, rpc, submit, sent, rows, copied, tick } = await openChat();
+  const state = { sessionId: 'active', sessionName: 'Example', model: { id: 'demo' } };
+  rpc({ type: 'response', command: 'get_state', success: true, data: state });
+  submit('/model demo');
+  assert.ok(el('modelModal').classList.contains('open'));
+  assert.equal(el('modelSearch').value, 'demo');
+  el('closeModelBtn').fire('click');
+  submit('/thinking');
+  assert.ok(el('modelModal').classList.contains('open'));
+  el('closeModelBtn').fire('click');
+  submit('/resume');
+  assert.ok(el('historyModal').classList.contains('open'));
+  el('closeHistoryBtn').fire('click');
+  const content = '**Original** $x$';
+  rpc({ type: 'message_end', message: { role: 'assistant', content } });
+  el('chat').querySelectorAll = selector => selector === '.reply-tools' ? [{ closest: () => rows[0] }] : [];
+  submit('/copy');
+  assert.deepEqual(copied, [content]);
+  submit('/thinking invalid');
+  submit('/name');
+  assert.equal(sent.length, 0);
+  submit('/thinking high');
+  assert.deepEqual(sent[0], { id: sent[0].id, type: 'set_thinking_level', level: 'high' });
+  submit('/name My chat');
+  assert.deepEqual(sent[1], { id: sent[1].id, type: 'set_session_name', name: 'My chat' });
+  rpc({ type: 'response', command: 'set_session_name', success: true, id: sent[1].id });
+  assert.equal(sent[2].type, 'get_state');
+  rpc({ type: 'response', command: 'get_state', success: true, data: { ...state, sessionName: 'My chat' } });
+  submit('/session');
+  tick();
+  assert.ok(el('sessionDialog').open);
+  assert.equal(sent[3].type, 'get_session_stats');
+  rpc({ type: 'response', command: 'get_session_stats', success: true, id: sent[3].id,
+    data: { sessionId: 'active', totalMessages: 18, toolCalls: 5, tokens: { total: 12500 }, cost: 0.045 } });
+  assert.match(el('sessionStats').textContent, /My chat[\s\S]+Messages: 18[\s\S]+12,500[\s\S]+0\.045/);
+  assert.equal(rows.length, 1);
+  rpc({ type: 'response', command: 'new_session', success: true });
+  assert.equal(el('sessionDialog').open, false);
+});
+
 test('/compact sends one manual RPC, protects the next draft and reports completion without the summary', async () => {
   const { el, rpc, rows, sent, tick } = await openChat();
   rpc({ type: 'response', command: 'get_state', success: true, data: { sessionId: 'chat' } });
@@ -674,16 +826,20 @@ test('/compact keeps instructions while Pi is busy, then reports a failure only 
   assert.match(rows[1].innerHTML, /Rejected &lt;request&gt;/);
 });
 
-test('quoted commands and lookalikes stay ordinary chat text', async () => {
-  const { el, rpc, pick, sent } = await openChat();
+test('quoted commands stay ordinary text and unsupported shortcuts need explicit Send as text', async () => {
+  const { el, rpc, pick, sent, submit } = await openChat();
   rpc({ type: 'response', command: 'get_state', success: true, data: { sessionId: 'chat' } });
   rpc({ type: 'message_end', message: { role: 'assistant', content: 'Example' } });
   pick('Example', 'pickReply');
   el('input').innerText = '/compact';
   el('sendBtn').fire('click');
-  el('input').innerText = '/compaction';
-  el('sendBtn').fire('click');
-  assert.deepEqual(sent.map(p => [p.type, p.message]), [['prompt', '> Example\n\n/compact'], ['prompt', '/compaction']]);
+  submit('/compaction\n/bash pwd');
+  assert.equal(sent.length, 1);
+  assert.match(el('commandHint').textContent, /Unsupported/);
+  assert.equal(el('input').innerText, '/compaction\n/bash pwd');
+  el('sendAsText').click();
+  assert.deepEqual(sent.map(p => [p.type, p.message]), [['prompt', '> Example\n\n/compact'], ['prompt', '> /compaction\n> /bash pwd']]);
+  assert.ok(el('commandMenu').hidden);
 });
 
 test('standalone compaction preserves the draft and reports cancellation or escaped failure details', async () => {
