@@ -1,7 +1,7 @@
 ---
 name: hihi CLI changelog
 description: User-facing changes to hihi CLI.
-version: "1.0.34"
+version: "1.0.35"
 updated: 2026.12.25
 ---
 
@@ -11,7 +11,6 @@ updated: 2026.12.25
 
 ### Added
 
-- Type `/` in Remote to find chat controls, skills, prompt templates and extensions. Tap or use the arrow keys and Enter to fill in a command. Unsupported commands stay in the draft unless you choose **Send as text**.
 - **Live + Pi** combines conversation with reviewed Pi tasks in one call. Keep talking while Pi works, see progress and optionally hear a short reply. **Pi only** remains available without a live call.
 - Enable **Web search** for an individual Live + Pi call with Google Direct or OpenRouter. Search is off by default. See provider-specific privacy and fee notices before starting.
 - Follow both speakers with separate live captions during Conversation, including overlapping speech on Gemini Live Duplex 1. Turn captions on or off without ending the call.
@@ -22,11 +21,20 @@ updated: 2026.12.25
 
 ### Fixed
 
-- Keep your place when you scroll up in Remote chat, even as replies and tool results arrive. Tap **↓ Latest** to resume following the conversation.
-- Run `/compact` with optional instructions as Pi's manual context compaction command in Remote instead of sending it as a chat message.
 - Show live microphone levels during Conversation, including Gemini Live Duplex 1. Muting the mic or ending the call clears the meter.
 - Send Google’s scoped WebRTC credential in a header, distinguish call setup errors and allow brief network interruptions.
 - Start the Remote voice adapter explicitly in the selected workspace. Show separate errors for provider access, billing, network failures and Hub connectivity instead of a generic 502.
+
+## 1.22.0 - 2026.12.25
+
+### Added
+
+- Type `/` in Remote to find chat controls, skills, prompt templates and extensions. Tap or use the arrow keys and Enter to fill in a command. Unsupported commands stay in the draft unless you choose **Send as text**.
+
+### Fixed
+
+- Keep your place when you scroll up in Remote chat, even as replies and tool results arrive. Tap **↓ Latest** to resume following the conversation.
+- Run `/compact` with optional instructions as Pi's manual context compaction command in Remote instead of sending it as a chat message.
 
 ## 1.21.0 - 2026.12.25
 
