@@ -1,8 +1,8 @@
 ---
 name: README.md
 description: AI, within your boundaries. Run agents in isolated workspaces on your own machine.
-version: 1.19.1+docs.9
-updated: 2026.12.24
+version: 1.20.0+docs.2
+updated: 2026.12.25
 ---
 
 # hihi

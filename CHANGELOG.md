@@ -1,8 +1,8 @@
 ---
 name: hihi CLI changelog
 description: User-facing changes to hihi CLI.
-version: "1.0.24"
-updated: 2026.12.24
+version: "1.0.25"
+updated: 2026.12.25
 ---
 
 # hihi CLI changelog
@@ -11,7 +11,6 @@ updated: 2026.12.24
 
 ### Added
 
-- Highlight text in Remote chats, reply with a quote, and copy or save a reply, a selection or all highlights in a chat as Markdown.
 - **Live + Pi** combines conversation with reviewed Pi tasks in one call. Keep talking while Pi works, see progress and optionally hear a short reply. **Pi only** remains available without a live call.
 - Enable **Web search** for an individual Live + Pi call with Google Direct or OpenRouter. Search is off by default. See provider-specific privacy and fee notices before starting.
 - Follow both speakers with separate live captions during Conversation, including overlapping speech on Gemini Live Duplex 1. Turn captions on or off without ending the call.
@@ -25,6 +24,12 @@ updated: 2026.12.24
 - Show live microphone levels during Conversation, including Gemini Live Duplex 1. Muting the mic or ending the call clears the meter.
 - Send Google’s scoped WebRTC credential in a header, distinguish call setup errors and allow brief network interruptions.
 - Start the Remote voice adapter explicitly in the selected workspace. Show separate errors for provider access, billing, network failures and Hub connectivity instead of a generic 502.
+
+## 1.20.0 - 2026.12.25
+
+### Added
+
+- Highlight text in Remote chats, reply with a quote, and copy or save a reply, a selection or all highlights in a chat as Markdown.
 
 ## 1.19.1 - 2026.12.24
 
