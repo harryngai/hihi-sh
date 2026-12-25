@@ -1,7 +1,7 @@
 ---
 name: hihi CLI changelog
 description: User-facing changes to hihi CLI.
-version: "1.0.32"
+version: "1.0.33"
 updated: 2026.12.25
 ---
 
@@ -21,6 +21,7 @@ updated: 2026.12.25
 
 ### Fixed
 
+- Keep your place when you scroll up in Remote chat, even as replies and tool results arrive. Tap **↓ Latest** to resume following the conversation.
 - Run `/compact` with optional instructions as Pi's manual context compaction command in Remote instead of sending it as a chat message.
 - Show live microphone levels during Conversation, including Gemini Live Duplex 1. Muting the mic or ending the call clears the meter.
 - Send Google’s scoped WebRTC credential in a header, distinguish call setup errors and allow brief network interruptions.
