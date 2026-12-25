@@ -1,7 +1,7 @@
 ---
 name: hihi CLI changelog
 description: User-facing changes to hihi CLI.
-version: "1.0.27"
+version: "1.0.28"
 updated: 2026.12.25
 ---
 
@@ -24,6 +24,7 @@ updated: 2026.12.25
 
 ### Fixed
 
+- Queue Remote messages instead of rejecting them while Pi is auto-compacting or retrying. Show when Pi is compacting and how many messages are queued, including after reconnecting.
 - Stream Remote uploads directly up to 32 MiB per file, without Base64 overhead. Only complete files appear in the import folder, and duplicate names never overwrite earlier uploads.
 - Show live microphone levels during Conversation, including Gemini Live Duplex 1. Muting the mic or ending the call clears the meter.
 - Send Google’s scoped WebRTC credential in a header, distinguish call setup errors and allow brief network interruptions.

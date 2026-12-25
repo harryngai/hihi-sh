@@ -1,7 +1,7 @@
 // ---
 // name: remote-ui.test.mjs
 // description: Remote chat, workspace uploads and simulated Pi WebSocket events.
-// version: 1.3.0
+// version: 1.4.0
 // updated: 2026.12.25
 // ---
 import assert from 'node:assert/strict';
@@ -321,6 +321,89 @@ test('workspace Markdown is attached only on request, using the returned path ev
   el('steerBtn').fire('click');
   assert.equal(sent[0].type, 'steer');
   assert.equal(sent[0].message, 'Review\n\nRemote workspace files (paths only):\n' + JSON.stringify([pathInContainer]));
+});
+
+test('Send lets Pi start or queue once, even when a resumed chat compacts before agent_start', async () => {
+  const { el, rpc, pick, sent, rows } = await openChat();
+  const send = text => { el('input').innerText = text; el('sendBtn').fire('click'); };
+  rpc({ type: 'message_end', message: { role: 'assistant', content: 'Previous answer' } });
+  send('continue');
+  // The browser still appears idle before Pi announces preflight compaction.
+  assert.equal(sent[0].type, 'prompt');
+  assert.equal(sent[0].streamingBehavior, 'followUp');
+  rpc({ type: 'compaction_start', reason: 'threshold' });
+  assert.match(el('statusText').textContent, /auto-compacting/);
+  assert.equal(el('abortBtn').style.display, 'inline-flex');
+  pick('Previous answer', 'pickReply');
+  send('Consider other locations too');
+  assert.equal(sent[1].message, '> Previous answer\n\nConsider other locations too');
+  assert.equal(sent[1].streamingBehavior, 'followUp');
+  rpc({ type: 'queue_update', steering: [], followUp: [sent[1].message] });
+  rpc({ type: 'response', id: sent[1].id, command: 'prompt', success: true, data: { disposition: 'queued' } });
+  assert.match(el('statusText').textContent, /auto-compacting.*1 queued/);
+  rpc({ type: 'compaction_end', reason: 'threshold', result: { summary: 'internal summary' }, willRetry: false });
+  assert.equal(el('abortBtn').style.display, 'inline-flex');
+  rpc({ type: 'agent_start' });
+  assert.match(el('statusText').textContent, /thinking.*1 queued/);
+  rpc({ type: 'queue_update', steering: [], followUp: [] });
+  rpc({ type: 'agent_end', willRetry: false });
+  assert.equal(el('abortBtn').style.display, 'inline-flex');
+  rpc({ type: 'agent_settled', aborted: false });
+  assert.equal(el('statusText').textContent, '');
+  assert.equal(el('abortBtn').style.display, 'none');
+  assert.equal(sent.length, 2);
+  assert.equal(rows.length, 3);
+});
+
+test('Remote stays busy through overflow recovery, reconnects and retries until Pi settles', async () => {
+  const { el, rpc, sent } = await openChat();
+  rpc({ type: 'agent_start' });
+  rpc({ type: 'agent_end', willRetry: true });
+  rpc({ type: 'compaction_start', reason: 'overflow' });
+  rpc({ type: 'response', command: 'get_state', success: true,
+    data: { sessionId: 'resumed', isStreaming: true, isCompacting: true, pendingMessageCount: 1 } });
+  assert.match(el('statusText').textContent, /auto-compacting.*1 queued/);
+  el('input').innerText = 'change direction';
+  el('steerBtn').fire('click');
+  assert.equal(sent[0].type, 'steer');
+  rpc({ type: 'queue_update', steering: ['change direction'], followUp: ['queued earlier'] });
+  rpc({ type: 'compaction_end', reason: 'overflow', willRetry: true });
+  assert.match(el('statusText').textContent, /retrying.*2 queued/);
+  rpc({ type: 'agent_start' });
+  rpc({ type: 'queue_update', steering: [], followUp: [] });
+  rpc({ type: 'agent_end', willRetry: true });
+  rpc({ type: 'auto_retry_start', attempt: 1, maxAttempts: 3 });
+  assert.match(el('statusText').textContent, /retrying/);
+  el('input').innerText = 'continue';
+  el('sendBtn').fire('click');
+  assert.equal(sent[1].streamingBehavior, 'followUp');
+  rpc({ type: 'auto_retry_end', success: true });
+  rpc({ type: 'agent_settled', aborted: false });
+  assert.equal(el('statusText').textContent, '');
+  assert.equal(sent.length, 2);
+});
+
+test('standalone compaction preserves the draft and reports cancellation or escaped failure details', async () => {
+  const { el, rpc, sent, rows } = await openChat();
+  rpc({ type: 'response', command: 'get_state', success: true,
+    data: { sessionId: 'manual', isStreaming: false, isCompacting: true } });
+  assert.match(el('statusText').textContent, /compacting/);
+  assert.equal(el('steerBtn').style.display, 'none');
+  el('input').innerText = 'keep this draft';
+  el('sendBtn').fire('click');
+  assert.equal(sent.length, 0);
+  assert.equal(el('input').innerText, 'keep this draft');
+  el('abortBtn').fire('click');
+  assert.equal(sent[0].type, 'abort');
+  rpc({ type: 'compaction_end', reason: 'manual', aborted: true });
+  assert.equal(el('statusText').textContent, '');
+  assert.match(rows[0].innerHTML, /cancelled/);
+  rpc({ type: 'compaction_start', reason: 'manual' });
+  rpc({ type: 'compaction_end', reason: 'manual', aborted: false, errorMessage: 'Compaction failed: <detail>' });
+  assert.match(rows[1].innerHTML, /Compaction failed: &lt;detail&gt;/);
+  assert.equal(sent.length, 1);
+  el('sendBtn').fire('click');
+  assert.equal(sent[1].message, 'keep this draft');
 });
 
 test('an empty 429 reply is visible once, live and after loading history', async () => {
