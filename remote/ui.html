@@ -1,7 +1,7 @@
 <!--
 name: ui.html
 description: Mobile-first Pi Chat Web App for hihi --remote.
-version: 1.26.1
+version: 1.27.0
 updated: 2026.12.25
 -->
 <!doctype html>
@@ -156,11 +156,15 @@ updated: 2026.12.25
   html[data-mode="light"] #statusText { color: var(--inline-code-fg); }
   html[data-mode="light"] #contextUsage.warn { color: #935500; }
   html[data-mode="light"] #contextUsage.high { color: #b42318; }
-  main {
-    flex: 1; width: 100%; min-width: 0; overflow-y: auto; padding: 10px 12px; display: flex; flex-direction: column; gap: 10px;
-    -webkit-overflow-scrolling: touch; scrollbar-width: none;
+  .chat-pane { position: relative; flex: 1; min-height: 0; }
+  #chat { height: 100%; overflow-y: auto; -webkit-overflow-scrolling: touch; scrollbar-width: none; }
+  #chat::-webkit-scrollbar { display: none; }
+  #chatRows { min-height: 100%; padding: 10px 12px; display: flex; flex-direction: column; gap: 10px; }
+  #jumpLatest {
+    position: absolute; bottom: 10px; left: 50%; transform: translateX(-50%);
+    border-radius: 20px; box-shadow: 0 2px 8px rgba(0,0,0,.2);
   }
-  main::-webkit-scrollbar { display: none; }
+  #jumpLatest[hidden] { display: none; }
   .empty {
     margin: auto; text-align: center; color: var(--muted); padding: 24px; max-width: 320px;
   }
@@ -529,7 +533,10 @@ updated: 2026.12.25
       <button id="refreshBtn" class="menu-item"><span>Refresh</span><span>↻</span></button>
     </div>
   </header>
-  <main id="chat"></main>
+  <div class="chat-pane">
+    <main id="chat"><div id="chatRows"></div></main>
+    <button type="button" id="jumpLatest" class="btn" aria-controls="chat" aria-label="Jump to latest message" hidden>↓ Latest</button>
+  </div>
   <div id="pickBar" role="group" aria-label="Selected text" hidden>
     <button class="btn primary" id="pickMark" title="Keep this highlight in this browser">Highlight</button>
     <button class="btn" id="pickReply">Reply</button>
@@ -805,6 +812,8 @@ updated: 2026.12.25
   const contextBtn = document.getElementById('contextUsage');
   const modelBtn = document.getElementById('modelBtn');
   const chat = document.getElementById('chat');
+  const chatRows = document.getElementById('chatRows');
+  const jumpLatest = document.getElementById('jumpLatest');
   const input = document.getElementById('input');
   const importBtn = document.getElementById('importBtn');
   const importInput = document.getElementById('importInput');
@@ -881,13 +890,11 @@ updated: 2026.12.25
       const script = document.createElement('script');
       script.src = '/temml.min.js';
       script.onload = () => {
-        const atBottom = chat.scrollHeight - chat.scrollTop - chat.clientHeight < 24;
         typeset(document);
         // Offsets after a formula now refer to the rendered text, not the TeX source.
         for (const body of chat.querySelectorAll('.passage')) {
           if (highlights.some(h => h.id === body.id)) paint(body);
         }
-        if (atBottom) scrollBottom();
       };
       document.head.appendChild(script);
       return;
@@ -1042,11 +1049,29 @@ updated: 2026.12.25
     return out.join('').replace(/\x00IN(\d+)\x00/g, (_, index) => inline[index]);
   }
 
-  function scrollBottom() {
-    // A viewport resize or a streaming reply must not undo a jump to a highlight.
-    if (document.activeElement?.matches('.passage mark')) return;
-    chat.scrollTop = chat.scrollHeight;
+  // Follow the tail only until the reader moves up. A delayed scroll event from
+  // our own write can arrive after the next chunk has already grown the chat.
+  let lastChatTop = 0;
+  function syncChatScroll() {
+    const top = chat.scrollTop;
+    const bottom = chat.scrollHeight - chat.clientHeight;
+    if (bottom <= 0 || bottom - top <= 2) jumpLatest.hidden = true;
+    else if (top < lastChatTop || selection) jumpLatest.hidden = false;
+    else if (jumpLatest.hidden) chat.scrollTop = bottom;
+    lastChatTop = chat.scrollTop;
   }
+
+  function showLatest() {
+    jumpLatest.hidden = true;
+    chat.scrollTop = chat.scrollHeight - chat.clientHeight;
+    lastChatTop = chat.scrollTop;
+  }
+  jumpLatest.onclick = showLatest;
+  chat.addEventListener('scroll', syncChatScroll, { passive: true });
+  // Observe content and viewport separately, including tools, math and the mobile keyboard.
+  const chatLayout = new ResizeObserver(syncChatScroll);
+  chatLayout.observe(chatRows);
+  chatLayout.observe(chat);
 
   function isBusy() {
     return running || !!compaction || retrying;
@@ -1125,8 +1150,7 @@ updated: 2026.12.25
     const div = document.createElement('div');
     div.className = `msg ${role}`;
     div.innerHTML = html;
-    chat.appendChild(div);
-    scrollBottom();
+    chatRows.appendChild(div);
     return div;
   }
 
@@ -1159,7 +1183,7 @@ updated: 2026.12.25
         '<button data-save title="Save reply as Markdown">Save…</button></div>';
     }
     if (!row) row = addMessage(role, html);
-    else { row.innerHTML = html; scrollBottom(); }
+    else row.innerHTML = html;
     sources.set(row, source);
     typeset(row);
     if (highlights.some(h => h.id === id)) paint(row.firstElementChild);
@@ -1406,6 +1430,7 @@ updated: 2026.12.25
           notesDialog.close();
           target.focus({ preventScroll: true });
           target.scrollIntoView({ block: 'center', inline: 'nearest' });
+          syncChatScroll();
         };
       }
       card.append(remove, reply, author, excerpt);
@@ -1512,13 +1537,16 @@ updated: 2026.12.25
   }
 
   function renderFullHistory(messages) {
+    // Reconnecting (even from another tab) can replay the current chat.
+    const readingTop = jumpLatest.hidden ? null : chat.scrollTop;
     clearPick();
     passageNumber = 0;
-    chat.innerHTML = '';
+    chatRows.innerHTML = '';
     streamingEl = null;
     toolCards.clear();
     if (!messages || !messages.length) {
-      chat.innerHTML = '<div class="empty">Connected to <b>pi</b>.<br>Send a message or <code>!command</code> to start.</div>';
+      chatRows.innerHTML = '<div class="empty">Connected to <b>pi</b>.<br>Send a message or <code>!command</code> to start.</div>';
+      showLatest();
       return;
     }
     for (const m of messages) {
@@ -1539,7 +1567,8 @@ updated: 2026.12.25
         showAssistantError(m);
       }
     }
-    scrollBottom();
+    if (readingTop === null) showLatest();
+    else chat.scrollTop = readingTop;
   }
 
   function ensureStreamEl() {
@@ -1564,7 +1593,6 @@ updated: 2026.12.25
     }
     streamingEl.innerHTML = html;
     typeset(streamingEl);
-    scrollBottom();
   }
 
   function scheduleStreamRender() {
@@ -1746,7 +1774,6 @@ updated: 2026.12.25
           if (outEl && ev.error) outEl.textContent = ev.error;
         }
         toolCards.delete(key);
-        scrollBottom();
       } else if (!ev.success && ev.error) {
         addMessage('system', `Error: ${esc(ev.error)}`);
       }
@@ -1870,7 +1897,6 @@ updated: 2026.12.25
       const outEl = card.querySelector('.tool-out');
       const chunk = ev.delta ?? ev.output;
       if (outEl && chunk) outEl.textContent += chunk;
-      scrollBottom();
       return;
     }
     if (ev.type === 'extension_ui_request') {
@@ -1920,8 +1946,7 @@ updated: 2026.12.25
       actions.append(inp, ok);
     }
     box.appendChild(actions);
-    chat.appendChild(box);
-    scrollBottom();
+    chatRows.appendChild(box);
   }
 
   function connectWs(container) {
@@ -1937,7 +1962,7 @@ updated: 2026.12.25
     if (!container) {
       setNoteSession('');
       dot.className = 'dot err';
-      chat.innerHTML = '<div class="empty">No running <code>hihi --remote pi</code> container found.<br><br>Start one on your MacBook with:<br><code>hihi --remote pi</code></div>';
+      chatRows.innerHTML = '<div class="empty">No running <code>hihi --remote pi</code> container found.<br><br>Start one on your MacBook with:<br><code>hihi --remote pi</code></div>';
       return;
     }
 
@@ -2007,7 +2032,7 @@ updated: 2026.12.25
         sessionSelect.value = '';
         workspacePath.textContent = 'Select a workspace';
         connectWs('');
-        chat.innerHTML = '<div class="empty">Select a workspace to start Pi.</div>';
+        chatRows.innerHTML = '<div class="empty">Select a workspace to start Pi.</div>';
         return;
       }
       if (!ws || ws.readyState > WebSocket.OPEN) selectContainer(currentContainer);
@@ -2024,7 +2049,8 @@ updated: 2026.12.25
   function selectContainer(name) {
     if (name !== currentContainer) {
       setNoteSession('');
-      chat.replaceChildren();
+      chatRows.replaceChildren();
+      showLatest();
       input.textContent = '';
       toolCards.clear();
       streamingEl = null;
@@ -2726,7 +2752,6 @@ updated: 2026.12.25
       appEl.style.height = `${vh}px`;
       appEl.classList.toggle('kb-open', kbOpen);
       if (window.scrollY !== 0) window.scrollTo(0, 0);
-      scrollBottom();
     };
     window.visualViewport.addEventListener('resize', syncViewport);
     window.visualViewport.addEventListener('scroll', syncViewport);

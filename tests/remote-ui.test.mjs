@@ -1,7 +1,7 @@
 // ---
 // name: remote-ui.test.mjs
 // description: Remote chat, workspace uploads and simulated Pi WebSocket events.
-// version: 1.7.0
+// version: 1.8.0
 // updated: 2026.12.25
 // ---
 import assert from 'node:assert/strict';
@@ -28,9 +28,11 @@ async function openChat() {
   }
   const saved = new Map([['hihi_last_container', 'test']]);
   const chat = {
-    contains: node => rows.includes(node), querySelectorAll: () => [],
-    set innerHTML(_) { rows.length = 0; },
-    querySelector: () => null,
+    ...control(), scrollTop: 0, scrollHeight: 300, clientHeight: 300,
+    contains: node => rows.includes(node), querySelector: () => null,
+  };
+  const chatRows = {
+    set innerHTML(_) { rows.length = 0; chat.scrollTop = 0; },
     appendChild: el => rows.push(el),
   };
   function control() {
@@ -45,12 +47,13 @@ async function openChat() {
       showModal() { this.open = true; }, close() { this.open = false; this.fire('close'); },
     };
   }
-  const elements = new Map([['chat', chat]]);
+  const elements = new Map([['chat', chat], ['chatRows', chatRows]]);
   function el(id) {
     if (!elements.has(id)) elements.set(id, control());
     return elements.get(id);
   }
-  const window = control();
+  el('jumpLatest').hidden = true;
+  const window = { ...control(), innerHeight: 760, scrollY: 0, visualViewport: { ...control(), height: 760 } };
   const document = {
     ...control(), documentElement: control(), createElement: control, getElementById: el,
     createRange: () => ({ selectNodeContents() {}, setEnd() {}, toString: () => '' }),
@@ -82,7 +85,11 @@ async function openChat() {
     },
     WebSocket: class { constructor() { socket = this; this.readyState = 1; } send(raw) { sent.push(JSON.parse(raw)); } },
     clearTimeout: fn => timers.delete(fn), setTimeout(fn) { timers.add(fn); return fn; },
-    requestAnimationFrame: () => 1, cancelAnimationFrame() {},
+    requestAnimationFrame(fn) { timers.add(fn); return fn; }, cancelAnimationFrame: fn => timers.delete(fn),
+    ResizeObserver: class {
+      constructor(fn) { this.notify = fn; }
+      observe(node) { node.resize = this.notify; }
+    },
   });
   await new Promise(setImmediate);
   return { document, window, rows, el, pick, sent, copied, uploads, tick, rpc: event => socket.onmessage({ data: JSON.stringify(event) }) };
@@ -340,6 +347,77 @@ test('highlights are explicit, deduplicated, scoped to the chat and copied toget
   assert.equal(sent.length, 0);
 });
 
+test('scrolling up pauses live output and keyboard resizing until the reader taps Latest', async () => {
+  const { el, rpc, rows, tick, window } = await openChat();
+  const chat = el('chat'), latest = el('jumpLatest');
+  const grow = height => { chat.scrollHeight = height; el('chatRows').resize(); };
+  grow(1300);
+  assert.equal(chat.scrollTop, 1000);
+  rpc({ type: 'agent_start' });
+  rpc({ type: 'message_start', message: { role: 'assistant' } });
+  const delta = text => rpc({ type: 'message_update', assistantMessageEvent: { type: 'text_delta', delta: text } });
+  delta('First');
+  tick();
+  chat.scrollHeight = 1400;
+  chat.fire('scroll'); // Delayed notification of the previous automatic scroll.
+  el('chatRows').resize();
+  assert.equal(chat.scrollTop, 1100);
+  assert.ok(latest.hidden);
+
+  chat.scrollTop = 350;
+  chat.fire('scroll');
+  assert.equal(latest.hidden, false);
+  delta(' and second');
+  tick();
+  grow(1500);
+  assert.match(rows.at(-1).innerHTML, /First and second/);
+  assert.equal(chat.scrollTop, 350);
+  rpc({ type: 'message_end', message: { role: 'assistant', content: 'Complete' } });
+  rpc({ type: 'tool_execution_start', toolCallId: 't', toolName: 'read' });
+  grow(1900);
+  rpc({ type: 'tool_execution_end', toolCallId: 't', result: { content: 'Done' } });
+  rpc({ type: 'bash_execution_update', delta: 'output' });
+  rpc({ type: 'extension_ui_request', method: 'confirm', title: 'Continue?' });
+  rpc({ type: 'hub_user_msg', text: 'from another device' });
+  grow(2200);
+  window.visualViewport.height = 480;
+  window.visualViewport.fire('resize');
+  chat.clientHeight = 180;
+  chat.resize();
+  assert.equal(chat.scrollTop, 350);
+  latest.onclick();
+  assert.equal(chat.scrollTop, 2020);
+  assert.ok(latest.hidden);
+  grow(2400);
+  assert.equal(chat.scrollTop, 2220);
+});
+
+test('history replay preserves a reading position, and scrolling back or switching chats resumes following', async () => {
+  const { el, rpc } = await openChat();
+  const chat = el('chat');
+  const history = () => rpc({ type: 'response', command: 'get_messages', success: true,
+    data: { messages: [{ role: 'assistant', content: 'History' }] } });
+  chat.scrollHeight = 1500;
+  history();
+  assert.equal(chat.scrollTop, 1200);
+  chat.scrollTop = 125;
+  chat.fire('scroll');
+  history();
+  assert.equal(chat.scrollTop, 125);
+  chat.scrollTop = 1199.5;
+  chat.fire('scroll');
+  chat.clientHeight = 200;
+  chat.resize();
+  assert.equal(chat.scrollTop, 1300);
+  chat.scrollTop = 0;
+  chat.fire('scroll');
+  rpc({ type: 'response', command: 'switch_session', success: true, data: {} });
+  chat.scrollHeight = 950;
+  history();
+  assert.equal(chat.scrollTop, 750);
+  assert.ok(el('jumpLatest').hidden);
+});
+
 test('a saved excerpt jumps to its mark and a highlighted link offers removal without navigating', async () => {
   const { document, rpc, el, pick, rows, sent } = await openChat();
   rpc({ type: 'response', success: true, command: 'get_state', data: { sessionId: 'links' } });
@@ -357,11 +435,16 @@ test('a saved excerpt jumps to its mark and a highlighted link offers removal wi
   pick(body.textContent, 'pickMark');
   const link = { protocol: 'https:', href: 'https://example.org/original' };
   mark.closest = () => link;
-  mark.scrollIntoView = opts => { jumped = opts.block; };
+  el('chat').scrollHeight = 1000;
+  el('chatRows').resize();
+  mark.scrollIntoView = opts => { jumped = opts.block; el('chat').scrollTop = 125; };
   el('chat').contains = node => node === body || node === mark;
   el('notesBtn').onclick();
   el('noteItems').children[0].children.at(-1).onclick();
   assert.equal(jumped, 'center');
+  el('chat').scrollHeight += 100;
+  el('chatRows').resize();
+  assert.equal(el('chat').scrollTop, 125);
   assert.equal(el('notesDialog').open, false);
   mark.onclick({ preventDefault() { prevented = true; } });
   assert.ok(prevented);
