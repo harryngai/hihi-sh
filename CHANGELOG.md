@@ -1,7 +1,7 @@
 ---
 name: hihi CLI changelog
 description: User-facing changes to hihi CLI.
-version: "1.0.25"
+version: "1.0.26"
 updated: 2026.12.25
 ---
 
@@ -11,6 +11,8 @@ updated: 2026.12.25
 
 ### Added
 
+- Jump from a Remote highlight to its original passage. Tap highlighted text to remove the highlight or open an underlying link.
+- Paste images or drop files into Remote, retry failed uploads and optionally convert unsupported photos to JPEG. Attach the saved paths to your next chat message, including Markdown saved to the workspace.
 - **Live + Pi** combines conversation with reviewed Pi tasks in one call. Keep talking while Pi works, see progress and optionally hear a short reply. **Pi only** remains available without a live call.
 - Enable **Web search** for an individual Live + Pi call with Google Direct or OpenRouter. Search is off by default. See provider-specific privacy and fee notices before starting.
 - Follow both speakers with separate live captions during Conversation, including overlapping speech on Gemini Live Duplex 1. Turn captions on or off without ending the call.
@@ -21,6 +23,7 @@ updated: 2026.12.25
 
 ### Fixed
 
+- Stream Remote uploads directly up to 32 MiB per file, without Base64 overhead. Only complete files appear in the import folder, and duplicate names never overwrite earlier uploads.
 - Show live microphone levels during Conversation, including Gemini Live Duplex 1. Muting the mic or ending the call clears the meter.
 - Send Google’s scoped WebRTC credential in a header, distinguish call setup errors and allow brief network interruptions.
 - Start the Remote voice adapter explicitly in the selected workspace. Show separate errors for provider access, billing, network failures and Hub connectivity instead of a generic 502.
