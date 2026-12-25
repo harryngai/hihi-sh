@@ -1,13 +1,15 @@
 ---
 name: hihi CLI changelog
 description: User-facing changes to hihi CLI.
-version: "1.0.16"
+version: "1.0.17"
 updated: 2026.12.25
 ---
 
 # hihi CLI changelog
 
 ## Unreleased
+
+## 1.20.0 - 2026.12.25
 
 ### Added
 
