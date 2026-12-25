@@ -1,7 +1,7 @@
 // ---
 // name: remote-ui.test.mjs
 // description: Remote chat, workspace uploads and simulated Pi WebSocket events.
-// version: 1.2.0
+// version: 1.3.0
 // updated: 2026.12.25
 // ---
 import assert from 'node:assert/strict';
@@ -205,6 +205,27 @@ test('only confirmed paths join the next chat prompt, never shell commands or a 
   session('five');
   send('after switch');
   assert.equal(sent.at(-1).message, 'after switch');
+});
+
+test('Reply on a completed Pi message quotes the full Markdown without sending or replacing the draft', async () => {
+  const { document, rows, el, rpc, sent } = await openChat();
+  const content = '**First line**\n\n!example';
+  rpc({ type: 'message_end', message: { role: 'assistant', content } });
+  assert.match(rows[0].innerHTML, /<button data-reply[^>]*>Reply<\/button>/);
+  const button = {
+    closest: selector => selector === '.msg' ? rows[0] : button,
+    hasAttribute: name => name === 'data-reply',
+  };
+  el('chat').contains = node => node === button;
+  el('menuPop').contains = () => false;
+  el('input').innerText = 'Explain this';
+  document.fire('click', button);
+  assert.equal(el('quoteBar').hidden, false);
+  assert.equal(el('quoteText').textContent, content);
+  assert.equal(el('input').innerText, 'Explain this');
+  assert.equal(sent.length, 0);
+  el('sendBtn').fire('click');
+  assert.equal(sent[0].message, '> **First line**\n> \n> !example\n\nExplain this');
 });
 
 test('reply keeps the draft and sends command-like text only as an explicitly submitted quote', async () => {

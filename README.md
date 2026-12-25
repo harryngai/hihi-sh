@@ -1,7 +1,7 @@
 ---
 name: README.md
 description: AI, within your boundaries. Run agents in isolated workspaces on your own machine.
-version: 1.20.0+docs.3
+version: 1.20.0+docs.4
 updated: 2026.12.25
 ---
 
@@ -193,7 +193,7 @@ User `hihi.conf` (`[hihi]`) transport & auth keys:
 
 ### Remote highlights and replies
 
-Select text within a chat message to **Highlight**, **Reply**, **Copy** or **Save…**. Reply keeps your draft and attaches a quote. Nothing is sent until you press Send or Steer. The buttons below a completed Pi reply copy or save its original Markdown, including code blocks.
+Select text within a chat message to **Highlight**, **Reply**, **Copy** or **Save…**. Reply keeps your draft and attaches a quote. Nothing is sent until you press Send or Steer. To quote a whole Pi message without selecting text, tap **Reply** below it. **Copy** and **Save…** use the original Markdown, including code blocks.
 
 Open **Menu → Highlights** and tap an excerpt to jump back to the highlighted passage. Tap a yellow highlight in the chat to reply or choose **Remove highlight**. If the highlighted text is a link, you can also choose **Open link**. Removing a highlight leaves the message and any exported files intact.
 
