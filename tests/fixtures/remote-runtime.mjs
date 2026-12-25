@@ -2,7 +2,7 @@
 // ---
 // name: remote-runtime.mjs
 // description: Isolated Docker, Pi and speech-provider stand-ins for Remote Hub integration tests.
-// version: 1.7.1
+// version: 1.23.0
 // updated: 2026.12.25
 // ---
 import assert from 'node:assert/strict';

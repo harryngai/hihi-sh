@@ -2,8 +2,8 @@
 name: hihi-logo
 description: Convert a photo into a minimal geometric silhouette logo with one solid foreground colour and intentional negative space, draft prompts for this method, or match the curved-tail/angular-body style. Preserve source identity and pose, distinguishing raster concepts from editable vector.
 metadata:
-  version: "2.0.0"
-  updated: "2026.12.01"
+  version: "1.23.0"
+  updated: "2026.12.25"
 ---
 
 # hihi-logo

@@ -1,8 +1,8 @@
 // ---
 // name: voice-audio.js
 // description: Browser audio capture, bounded voice transport, playback and calls via WebRTC or WebSocket.
-// version: 1.9.0
-// updated: 2026.12.23
+// version: 1.23.0
+// updated: 2026.12.25
 // ---
 function endpoint(action, prefs) {
   const query = new URLSearchParams({ channel: prefs.channel });

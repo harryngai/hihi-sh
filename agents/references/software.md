@@ -1,8 +1,8 @@
 ---
 name: software-guidance
 description: Task-specific defaults for software implementation, verification, and release workflows.
-version: "2.3.1"
-updated: "2026.12.21"
+version: "1.23.0"
+updated: "2026.12.25"
 ---
 
 # Software guidance

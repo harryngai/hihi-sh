@@ -2,8 +2,8 @@
  * ---
  * name: schedule-progress
  * description: Report explicit task milestones and Pi lifecycle events on schedule stderr.
- * version: "1.1.0"
- * updated: "2026.12.15"
+ * version: "1.23.0"
+ * updated: "2026.12.25"
  * ---
  */
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";

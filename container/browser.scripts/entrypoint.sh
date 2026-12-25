@@ -2,8 +2,8 @@
 # ---
 # name: entrypoint.sh
 # description: Browser container entrypoint supporting headless CDP and disposable noVNC modes.
-# version: 1.2.0
-# updated: 2026.12.18
+# version: 1.23.0
+# updated: 2026.12.25
 # ---
 set -eu
 

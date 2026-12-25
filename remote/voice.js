@@ -1,8 +1,8 @@
 // ---
 // name: voice.js
 // description: Workspace-scoped voice discovery, composer dictation and reviewed Pi tasks.
-// version: 1.9.0
-// updated: 2026.12.23
+// version: 1.23.0
+// updated: 2026.12.25
 // ---
 import { call, captions, capture, microphone, play, post, transcribe, utterance } from "./voice-audio.js";
 

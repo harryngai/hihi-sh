@@ -1,8 +1,8 @@
 # ---
 # name: browser.Dockerfile
 # description: Isolated Chromium container for headless CDP (Pi) and disposable noVNC browsing.
-# version: 1.0.1
-# updated: 2026.12.18
+# version: 1.23.0
+# updated: 2026.12.25
 # ---
 FROM debian:bookworm-slim
 

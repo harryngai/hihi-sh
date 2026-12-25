@@ -2,8 +2,8 @@
 name: hihi-ship
 description: Publish staged changes through the project's release script, deploying only affected products. Set up or simplify that script using the project's actual build and hosting commands.
 metadata:
-  version: "2.0.0"
-  updated: "2026.12.01"
+  version: "1.23.0"
+  updated: "2026.12.25"
 ---
 
 # Ship

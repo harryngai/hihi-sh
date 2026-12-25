@@ -2,8 +2,8 @@
 // ---
 // name: hihi-cdp
 // description: Zero-dependency Chrome DevTools Protocol helper for Pi inside hihi containers.
-// version: 1.0.0
-// updated: 2026.12.18
+// version: 1.23.0
+// updated: 2026.12.25
 // ---
 
 import { writeFileSync } from "node:fs";

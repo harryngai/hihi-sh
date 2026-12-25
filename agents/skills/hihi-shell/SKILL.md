@@ -2,8 +2,8 @@
 name: hihi-shell
 description: Shell/bash scripting craft for shell scripts, installers, container entrypoints and interactive TTY/ANSI UIs. Covers runtime compatibility, set -e pitfalls, CRLF from read, TTY gating, terminal dimensions and cursor updates.
 metadata:
-  version: "1.1.1"
-  updated: "2026.12.22"
+  version: "1.23.0"
+  updated: "2026.12.25"
 ---
 
 # Shell scripting craft

@@ -1,7 +1,7 @@
 // ---
 // name: remote-ui.test.mjs
 // description: Remote chat, workspace uploads and simulated Pi WebSocket events.
-// version: 1.9.0
+// version: 1.23.0
 // updated: 2026.12.25
 // ---
 import assert from 'node:assert/strict';

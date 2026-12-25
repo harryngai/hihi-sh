@@ -2,8 +2,8 @@
 # ---
 # name: schedule.sh
 # description: Host-side scheduler for hihi (launchd on macOS, cron on Linux).
-# version: 1.16.1
-# updated: 2026.12.15
+# version: 1.23.0
+# updated: 2026.12.25
 # ---
 set -euo pipefail
 umask 077

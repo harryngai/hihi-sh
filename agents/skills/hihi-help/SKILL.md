@@ -2,8 +2,8 @@
 name: hihi-help
 description: Explain how to use hihi-sh-agents, list or select its skills, and describe documented settings, task guidance, and host integration. Use for help with this shared agents collection, not as a general hihi manual.
 metadata:
-  version: "2.0.0"
-  updated: "2026.12.01"
+  version: "1.23.0"
+  updated: "2026.12.25"
 ---
 
 # hihi-help

@@ -1,8 +1,8 @@
 # ---
 # name: vpn.Dockerfile
 # description: Minimal Alpine WireGuard sidecar with strict iptables kill-switch and ctl socket.
-# version: 1.12.6
-# updated: 2026.12.18
+# version: 1.23.0
+# updated: 2026.12.25
 # ---
 FROM alpine:3.21
 

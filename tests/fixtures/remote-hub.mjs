@@ -1,7 +1,7 @@
 // ---
 // name: remote-hub.mjs
 // description: Start a disposable loopback-only Hub using offline Docker and Pi stand-ins.
-// version: 1.1.0
+// version: 1.23.0
 // updated: 2026.12.25
 // ---
 import { spawn } from 'node:child_process';

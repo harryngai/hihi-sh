@@ -2,7 +2,7 @@
 # ---
 # name: hihi
 # description: Disposable Docker sandbox launcher for CLI agents behind Surfshark WireGuard.
-# version: 1.18.13
+# version: 1.23.0
 # updated: 2026.12.25
 # ---
 set -euo pipefail

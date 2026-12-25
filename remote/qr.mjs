@@ -1,8 +1,8 @@
 // ---
 // name: qr.mjs
 // description: Zero-dependency pure-JS QR code generator (ISO 18004, ECC-L, V1-V9) for terminal rendering.
-// version: 1.12.1
-// updated: 2026.12.07
+// version: 1.23.0
+// updated: 2026.12.25
 // ---
 
 const DATA_CW = [0, 19, 34, 55, 80, 108, 136, 156, 194, 232];

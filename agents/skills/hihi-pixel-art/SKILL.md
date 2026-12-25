@@ -2,8 +2,8 @@
 name: hihi-pixel-art
 description: Turn a subject name (e.g. "treasure chest", "fire mage") or pixel-art/sprite request into one polished game-style pixel-art image, or exact-size animated frames when requested.
 metadata:
-  version: "2.0.0"
-  updated: "2026.12.01"
+  version: "1.23.0"
+  updated: "2026.12.25"
 ---
 
 # hihi-pixel-art

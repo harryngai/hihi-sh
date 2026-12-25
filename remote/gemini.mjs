@@ -1,8 +1,8 @@
 // ---
 // name: gemini.mjs
 // description: Trusted voice models, container-local Pi credential resolution and speech adapters.
-// version: 1.8.0
-// updated: 2026.12.23
+// version: 1.23.0
+// updated: 2026.12.25
 // ---
 import { spawnSync } from 'node:child_process';
 import { createInterface } from 'node:readline';

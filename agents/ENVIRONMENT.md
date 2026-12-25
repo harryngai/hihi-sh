@@ -1,7 +1,7 @@
 ---
 name: hihi-environment
 description: Working inside hihi, including Remote files, storage, configuration, agents, host scheduling and Pi model selection.
-version: "2.4.0"
+version: "1.23.0"
 updated: "2026.12.25"
 ---
 

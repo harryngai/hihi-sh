@@ -1,8 +1,8 @@
 // ---
 // name: remote-voice.test.mjs
 // description: Local paired Remote Hub integration tests with synthetic audio and no real credentials.
-// version: 1.9.0
-// updated: 2026.12.23
+// version: 1.23.0
+// updated: 2026.12.25
 // ---
 import assert from 'node:assert/strict';
 import { once } from 'node:events';

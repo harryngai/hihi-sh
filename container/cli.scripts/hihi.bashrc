@@ -1,8 +1,8 @@
 # ---
 # name: hihi.bashrc
 # description: Interactive bashrc for hihi CLI container.
-# version: "1.1.1"
-# updated: "2026.12.15"
+# version: "1.23.0"
+# updated: "2026.12.25"
 # ---
 [[ $- == *i* ]] || return 0
 [ -d "$HOME/.local/bin" ] && case ":$PATH:" in *":$HOME/.local/bin:"*) ;; *) export PATH="$HOME/.local/bin:$PATH" ;; esac

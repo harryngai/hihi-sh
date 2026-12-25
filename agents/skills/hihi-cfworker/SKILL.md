@@ -2,8 +2,8 @@
 name: hihi-cfworker
 description: Build, scaffold, or extend a Cloudflare Worker serving static pages and a TypeScript API, with optional storage, passkeys, hidden admin routes, or private pages. Use for Worker or edge web apps, Wrangler, Workers KV, or D1.
 metadata:
-  version: "3.0.1"
-  updated: "2026.12.03"
+  version: "1.23.0"
+  updated: "2026.12.25"
 ---
 
 # Cloudflare Worker

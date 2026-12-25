@@ -1,8 +1,8 @@
 ---
 name: hihi-sh-agents
 description: Overview, layout, and publishing workflow for shared hihi agent rules and skills.
-version: "2.0.3"
-updated: "2026.12.15"
+version: "1.23.0"
+updated: "2026.12.25"
 ---
 
 # hihi-sh-agents

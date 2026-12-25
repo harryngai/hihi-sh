@@ -1,8 +1,8 @@
 # ---
 # name: cli.Dockerfile
 # description: Minimal Node/Debian (bookworm-slim) CLI container with pi, colorful bashrc, and status tool.
-# version: 1.13.6
-# updated: 2026.12.18
+# version: 1.23.0
+# updated: 2026.12.25
 # ---
 ARG HIHI_BASE=core
 FROM node:22-bookworm-slim AS core

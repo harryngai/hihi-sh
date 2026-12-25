@@ -1,7 +1,7 @@
 ---
 name: hihi CLI changelog
 description: User-facing changes to hihi CLI.
-version: "1.0.35"
+version: "1.23.0"
 updated: 2026.12.25
 ---
 
@@ -9,7 +9,11 @@ updated: 2026.12.25
 
 ## Unreleased
 
+## 1.23.0 - 2026.12.25
+
 ### Added
+
+- See container resource usage by workspace with `hihi status -v` and inspect stop timing with `hihi stop --debug`.
 
 - **Live + Pi** combines conversation with reviewed Pi tasks in one call. Keep talking while Pi works, see progress and optionally hear a short reply. **Pi only** remains available without a live call.
 - Enable **Web search** for an individual Live + Pi call with Google Direct or OpenRouter. Search is off by default. See provider-specific privacy and fee notices before starting.

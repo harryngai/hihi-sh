@@ -1,8 +1,8 @@
 // ---
 // name: pcm-worklet.js
 // description: Downmix microphone input to 50 ms frames of mono 16 kHz signed PCM.
-// version: 1.0.0
-// updated: 2026.12.23
+// version: 1.23.0
+// updated: 2026.12.25
 // ---
 class PiMic extends AudioWorkletProcessor {
   phase = 0;

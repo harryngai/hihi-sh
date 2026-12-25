@@ -2,8 +2,8 @@
 name: hihi-theme
 description: Apply or compose colour palettes and UI themes across CLI, TUI, HTML, native GUI, and other renderers. Use for named themes (neon, 35, pixel), palette-only or UI-only requests, or cosy/pixel-art interfaces. Standalone sprites belong to hihi-pixel-art.
 metadata:
-  version: "3.0.0"
-  updated: "2026.12.01"
+  version: "1.23.0"
+  updated: "2026.12.25"
 ---
 
 # hihi-theme

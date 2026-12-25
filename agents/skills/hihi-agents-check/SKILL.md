@@ -2,8 +2,8 @@
 name: hihi-agents-check
 description: Report what this session loaded from the hihi agents folder. Use when the user asks whether their hihi agents folder, instructions, or skills are working.
 metadata:
-  version: "2.0.1"
-  updated: "2026.12.15"
+  version: "1.23.0"
+  updated: "2026.12.25"
 ---
 
 # Check the hihi agents folder

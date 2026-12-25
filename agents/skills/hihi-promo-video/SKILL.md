@@ -2,8 +2,8 @@
 name: hihi-promo-video
 description: Create or revise short motion promos with pitch-led typography for a brand, product, app, or event, with MP4 delivery and optional offline previews. Slide decks and live-action editing use their own workflows.
 metadata:
-  version: "2.0.0"
-  updated: "2026.12.01"
+  version: "1.23.0"
+  updated: "2026.12.25"
 ---
 
 # Promo Video

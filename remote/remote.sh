@@ -2,8 +2,8 @@
 # ---
 # name: remote.sh
 # description: Remote Hub controller for hihi --remote (Mode 1 LAN + Mode 2 Cloudflare).
-# version: 1.14.3
-# updated: 2026.12.21
+# version: 1.23.0
+# updated: 2026.12.25
 # ---
 set -euo pipefail
 umask 077

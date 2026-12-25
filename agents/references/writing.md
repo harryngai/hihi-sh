@@ -1,8 +1,8 @@
 ---
 name: writing-guidance
 description: Task-specific defaults for professional communication, emails, summaries, and presentations.
-version: "2.0.0"
-updated: "2026.12.01"
+version: "1.23.0"
+updated: "2026.12.25"
 ---
 
 # Writing guidance

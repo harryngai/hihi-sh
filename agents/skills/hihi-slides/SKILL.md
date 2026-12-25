@@ -3,8 +3,8 @@ name: hihi-slides
 description: Author topic-specific motion presentations with HTML slideshow/presenter modes, light/dark themes, optional private notes, and PPTX/PDF exports (including CJK). Use for decks, slides, slideshows, keynote talks, or hihi-slides help.
 argument-hint: <topic and audience> | help
 metadata:
-  version: "7.1.0"
-  updated: "2026.12.03"
+  version: "1.23.0"
+  updated: "2026.12.25"
 ---
 
 # hihi-slides

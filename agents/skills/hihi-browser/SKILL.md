@@ -1,8 +1,8 @@
 ---
 name: hihi-browser
 description: Use the isolated headless Chromium sidecar via hihi-cdp or CDP when HIHI_BROWSER_CDP is available inside a hihi container.
-version: 1.0.0
-updated: 2026.12.18
+version: 1.23.0
+updated: 2026.12.25
 ---
 
 # hihi Headless Browser

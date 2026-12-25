@@ -2,8 +2,8 @@
  * ---
  * name: local-providers
  * description: Preset Ollama and LM Studio providers for Pi in hihi containers, with user/project config and host auto-detection.
- * version: "1.0.1"
- * updated: "2026.12.09"
+ * version: "1.23.0"
+ * updated: "2026.12.25"
  * ---
  */
 

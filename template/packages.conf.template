@@ -1,8 +1,8 @@
 # ---
 # name: packages.conf.template
 # description: User and project extra packages template for hihi-cli (apt, npm, pip).
-# version: 1.12.3
-# updated: 2026.12.15
+# version: 1.23.0
+# updated: 2026.12.25
 # ---
 # Host: ~/.config/hihi/packages.conf. Project: .hihi/packages.conf.
 # Uncomment a section header and list one package per line. No command-line options.

@@ -2,8 +2,8 @@
 # ---
 # name: smoke.sh
 # description: Syntax and sandboxed smoke tests for hihi and schedule.sh.
-# version: 1.16.6
-# updated: 2026.12.24
+# version: 1.23.0
+# updated: 2026.12.25
 # ---
 set -euo pipefail
 

@@ -2,8 +2,8 @@
 name: hihi-code-review
 description: Review code for tightness, performance, and security, and produce a structured per-file summary table (lines, status, usage/notes, and syntax/check results). Use for code reviews, refactoring audits, or compose-time quality checks.
 metadata:
-  version: "1.3.0"
-  updated: "2026.12.03"
+  version: "1.23.0"
+  updated: "2026.12.25"
 ---
 
 # Code review

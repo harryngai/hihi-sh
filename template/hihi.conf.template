@@ -1,8 +1,8 @@
 # ---
 # name: hihi.conf.template
 # description: User and project override template for hihi (settings, env keys, and WireGuard).
-# version: 1.12.13
-# updated: 2026.12.18
+# version: 1.23.0
+# updated: 2026.12.25
 # ---
 # Host: ~/.config/hihi/hihi.conf. Project: .hihi/hihi.conf. Keep both private (0600).
 # Uncomment section headers as well as keys. Use one KEY = value per line.

@@ -1,7 +1,7 @@
 // ---
 // name: hub.mjs
 // description: Zero-dependency HTTP/WebSocket Remote Hub for hihi --remote containers.
-// version: 1.17.0
+// version: 1.23.0
 // updated: 2026.12.25
 // ---
 
