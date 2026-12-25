@@ -1,7 +1,7 @@
 ---
 name: README.md
 description: AI, within your boundaries. Run agents in isolated workspaces on your own machine.
-version: 1.20.0+docs.4
+version: 1.20.0+docs.5
 updated: 2026.12.25
 ---
 
@@ -190,6 +190,10 @@ User `hihi.conf` (`[hihi]`) transport & auth keys:
 - `HIHI_REMOTE_LOCAL = 1` — Enable `http://127.0.0.1:8765` (`1` by default)
 - `HIHI_REMOTE_LAN = 0` — Enable LAN HTTP + `<host>.local` mDNS (`0` by default; plain HTTP for trusted local networks only)
 - `HIHI_REMOTE_AUTH = auto` — Remote QR pairing requires TOTP unless set to `none`; Passkeys are supported on a fixed Cloudflare domain
+
+### Sending while Pi is busy
+
+**Send** starts a prompt when Pi is idle. While Pi is working, automatically compacting context or retrying, **Send** queues a follow-up and **Steer** requests a change of direction. The status bar shows Pi's activity and queue count. You don't need to send “continue” to restart a queued message. During standalone manual compaction, Remote keeps your draft until you can send it.
 
 ### Remote highlights and replies
 

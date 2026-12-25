@@ -1,7 +1,7 @@
 <!--
 name: ui.html
 description: Mobile-first Pi Chat Web App for hihi --remote.
-version: 1.23.0
+version: 1.24.0
 updated: 2026.12.25
 -->
 <!doctype html>
@@ -475,7 +475,7 @@ updated: 2026.12.25
     </div>
     <div class="subbar">
       <span id="workspacePath">No active container</span>
-      <span id="statusText" style="color:var(--accent)"></span>
+      <span id="statusText" role="status" style="color:var(--accent)"></span>
       <button id="modelBtn" class="mini-select" title="Select model">pi ▾</button>
     </div>
     <div id="menuPop" class="menu-pop">
@@ -816,7 +816,7 @@ updated: 2026.12.25
   let streamingThink = '';
   let renderRaf = 0;
   let toolCards = new Map();
-  let isBusy = false;
+  let running = false, compaction = '', retrying = false, queued = 0;
   let voice = null;
   let availableModels = [];
   let currentModel = null;
@@ -954,11 +954,28 @@ updated: 2026.12.25
     chat.scrollTop = chat.scrollHeight;
   }
 
-  function setBusy(busy) {
-    isBusy = busy;
+  function isBusy() {
+    return running || !!compaction || retrying;
+  }
+
+  function renderActivity() {
+    const manual = compaction === 'manual';
+    const busy = isBusy();
     abortBtn.style.display = busy ? 'inline-flex' : 'none';
-    steerBtn.style.display = busy ? 'inline-flex' : 'none';
-    statusText.textContent = busy ? 'thinking…' : '';
+    steerBtn.style.display = busy && !manual ? 'inline-flex' : 'none';
+    sendBtn.title = manual ? 'Wait for compaction to finish' : busy ? 'Queue a follow-up' : 'Send';
+    const status = compaction ? (manual ? 'compacting…' : 'auto-compacting…')
+      : retrying ? 'retrying…' : running ? 'thinking…' : '';
+    statusText.textContent = [status, queued ? queued + ' queued' : ''].filter(Boolean).join(' · ');
+  }
+
+  function syncActivity(state = {}) {
+    running = !!state.isStreaming;
+    // Standalone compaction has no active run to accept a follow-up.
+    compaction = state.isCompacting ? (running ? 'auto' : 'manual') : '';
+    retrying = false;
+    queued = state.pendingMessageCount || 0;
+    renderActivity();
   }
 
   function addMessage(role, html) {
@@ -1499,6 +1516,7 @@ updated: 2026.12.25
       return;
     }
     if (ev.type === 'hub_exit') {
+      syncActivity();
       dot.className = 'dot err';
       addMessage('system', `Container exited (${ev.code ?? '?'})`);
       return;
@@ -1510,7 +1528,7 @@ updated: 2026.12.25
         ws.sessionReady = true;
         if (typeof ev.data.thinkingLevel === 'string') currentThinkingLevel = ev.data.thinkingLevel;
         renderModelSelect(ev.data.model || null);
-        setBusy(Boolean(ev.data.isStreaming));
+        syncActivity(ev.data);
       } else if (ev.command === 'get_available_models' && ev.success && ev.data) {
         availableModels = ev.data.models || [];
         renderModelSelect(null);
@@ -1534,12 +1552,14 @@ updated: 2026.12.25
           addMessage('system', 'Session switch cancelled');
         } else {
           setNoteSession('');
+          syncActivity();
           renderFullHistory([]);
           ws.send(JSON.stringify({ id: `sw-st-${Date.now()}`, type: 'get_state' }));
           ws.send(JSON.stringify({ id: `sw-msg-${Date.now()}`, type: 'get_messages' }));
         }
       } else if (ev.command === 'new_session' && ev.success && !ev.data?.cancelled) {
         setNoteSession('');
+        syncActivity();
         renderFullHistory([]);
         ws.send(JSON.stringify({ id: `new-st-${Date.now()}`, type: 'get_state' }));
         addMessage('system', 'Started new pi session');
@@ -1573,15 +1593,34 @@ updated: 2026.12.25
       }
       return;
     }
+    // A low-level agent_end may be followed by compaction, a retry or queued work.
+    // Only agent_settled ends the session run. Compaction can also precede agent_start.
     if (ev.type === 'agent_start') {
-      setBusy(true);
-      return;
-    }
-    if (ev.type === 'agent_end' || ev.type === 'agent_settled') {
-      setBusy(false);
+      running = true;
+      retrying = false;
+    } else if (ev.type === 'agent_end' || ev.type === 'agent_settled') {
       clearEmptyStreamEl();
+      if (ev.type === 'agent_settled') syncActivity({ pendingMessageCount: ev.aborted ? queued : 0 });
       return;
+    } else if (ev.type === 'compaction_start') {
+      compaction = ev.reason === 'manual' ? 'manual' : 'auto';
+      if (compaction === 'auto') running = true;
+    } else if (ev.type === 'compaction_end') {
+      compaction = '';
+      retrying = !!ev.willRetry;
+      if (ev.aborted) addMessage('system', 'Context compaction cancelled.');
+      else if (ev.errorMessage) addMessage('error', '<strong>Error:</strong> ' + esc(ev.errorMessage));
+    } else if (ev.type === 'auto_retry_start' || ev.type === 'auto_retry_end') {
+      retrying = ev.type === 'auto_retry_start';
+    } else if (ev.type === 'queue_update') {
+      queued = (ev.steering?.length || 0) + (ev.followUp?.length || 0);
+    } else {
+      return handleChatEvent(ev);
     }
+    renderActivity();
+  }
+
+  function handleChatEvent(ev) {
     if (ev.type === 'hub_user_msg' && ev.text) {
       if (ev.kind === 'bash') {
         addMessage('user', `<code>$ ${esc(ev.text)}</code>`);
@@ -1714,6 +1753,7 @@ updated: 2026.12.25
 
   function connectWs(container) {
     voice?.connect(null);
+    syncActivity();
     if (reconnectTimer) { clearTimeout(reconnectTimer); reconnectTimer = null; }
     if (pingTimer) { clearInterval(pingTimer); pingTimer = null; }
     if (ws) {
@@ -1749,6 +1789,7 @@ updated: 2026.12.25
     socket.onclose = () => {
       if (ws !== socket) return;
       voice?.connect(null);
+      syncActivity();
       ws = null;
       dot.className = 'dot err';
       clearInterval(pingTimer);
@@ -1838,6 +1879,7 @@ updated: 2026.12.25
   function sendPrompt(forceMode = 'auto') {
     let val = (input.innerText || '').trim();
     if (!val || !ws || ws.readyState !== 1) return;
+    if (compaction === 'manual') return notice('Wait for compaction to finish, then send your draft.');
     const includeFiles = imports.size && (quoted || !/^[!/]/.test(val));
     if (includeFiles && (!ws.sessionReady || ws.changingChat)) return notice('Wait for this chat to connect before sending file paths.');
     if (includeFiles && [...imports].some(item => !item.saved)) {
@@ -1873,14 +1915,10 @@ updated: 2026.12.25
     }
     textMessage('user', val);
     const id = `p-${Date.now()}`;
-    let payload;
-    if (forceMode === 'steer') {
-      payload = { id, type: 'steer', message: val };
-    } else if (isBusy) {
-      payload = { id, type: 'prompt', message: val, streamingBehavior: 'followUp' };
-    } else {
-      payload = { id, type: 'prompt', message: val };
-    }
+    // Pi decides atomically: start if idle, otherwise queue once. UI events can lag the run.
+    const payload = forceMode === 'steer'
+      ? { id, type: 'steer', message: val }
+      : { id, type: 'prompt', message: val, streamingBehavior: 'followUp' };
     ws.send(JSON.stringify(payload));
     if (includeFiles) clearImports();
   }
@@ -2512,7 +2550,7 @@ updated: 2026.12.25
     voice = setupVoice({
       editor: input,
       submit(message, channel) {
-        if (!channel || channel !== ws?.voiceChannel || ws.readyState !== WebSocket.OPEN || isBusy) return null;
+        if (!channel || channel !== ws?.voiceChannel || ws.readyState !== WebSocket.OPEN || isBusy()) return null;
         const id = 'voice-' + crypto.randomUUID();
         // Do not hand dictated input to the composer's shell or slash shortcuts.
         ws.send(JSON.stringify({ id, type: 'prompt', message }));
@@ -2521,7 +2559,7 @@ updated: 2026.12.25
         return id;
       },
       workspace: () => sessionSelect.selectedOptions[0]?.textContent || currentContainer,
-      busy: () => isBusy,
+      busy: isBusy,
       extractText,
     });
     voice.connect(ws?.voiceChannel);
