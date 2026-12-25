@@ -1,7 +1,7 @@
 // ---
 // name: remote-ui.test.mjs
 // description: Remote chat, workspace uploads and simulated Pi WebSocket events.
-// version: 1.5.0
+// version: 1.6.0
 // updated: 2026.12.25
 // ---
 import assert from 'node:assert/strict';
@@ -85,7 +85,7 @@ async function openChat() {
     requestAnimationFrame: () => 1, cancelAnimationFrame() {},
   });
   await new Promise(setImmediate);
-  return { document, rows, el, pick, sent, copied, uploads, tick, rpc: event => socket.onmessage({ data: JSON.stringify(event) }) };
+  return { document, window, rows, el, pick, sent, copied, uploads, tick, rpc: event => socket.onmessage({ data: JSON.stringify(event) }) };
 }
 
 test('paired uploads stream exact bytes and return the final workspace path without overwriting', async t => {
@@ -212,6 +212,75 @@ test('only confirmed paths join the next chat prompt, never shell commands or a 
   session('five');
   send('after switch');
   assert.equal(sent.at(-1).message, 'after switch');
+});
+
+test('the paired Hub ships a local MathML renderer for multiline display equations', async t => {
+  const { origin, pair, stop } = await startHub();
+  t.after(stop);
+  const url = origin + '/temml.min.js';
+  assert.equal((await fetch(url)).status, 401);
+  const res = await fetch(url, { headers: { cookie: await pair() } });
+  assert.equal(res.status, 200);
+  assert.match(res.headers.get('content-type'), /javascript/);
+  const library = await res.text();
+  assert.equal(library, readFileSync(new URL('../remote/temml.min.js', import.meta.url), 'utf8'));
+  const temml = runInNewContext(library + '\ntemml');
+  const { document, window, rpc, rows } = await openChat();
+  // The page's real delimiter handling and renderer options, using Temml's string
+  // output instead of the MathML DOM that Node lacks.
+  const rendered = [];
+  window.MathMLElement = class {};
+  window.temml = { render(tex, target, options) {
+    rendered.push(temml.renderToString(tex, options));
+  } };
+  const create = document.createElement;
+  document.createElement = tag => {
+    const node = create();
+    if (tag === 'div') node.querySelectorAll = selector => selector !== '[data-tex]' ? [] :
+      [...node.innerHTML.matchAll(/data-tex="(\w+)">([^<]+)<\/span>/g)].map(([, tex, textContent]) =>
+        ({ textContent, dataset: { tex }, removeAttribute() {} }));
+    return node;
+  };
+  const content = String.raw`\[
+\text{FIR} =
+\frac{\text{Net Asset Cash Income}}
+{\text{Household Living Expenses}}
+\times 100\%
+\]`;
+  const message = { role: 'assistant', content };
+  rpc({ type: 'message_end', message });
+  assert.equal(rendered.length, 1);
+  assert.match(rendered[0], /<math display="block"/);
+  assert.match(rendered[0], /<mfrac><mtext>Net\sAsset\sCash\sIncome<\/mtext><mtext>Household\sLiving\sExpenses<\/mtext><\/mfrac>/);
+  assert.match(rendered[0], /<mo>×<\/mo><mn>100<\/mn><mi>%<\/mi>/);
+  rpc({ type: 'response', command: 'get_messages', success: true, data: { messages: [message] } });
+  assert.equal(rendered[1], rendered[0]);
+  rpc({ type: 'hub_user_msg', text: String.raw`\(x^2\) $a_1$ $$\sqrt{x}$$` });
+  assert.match(rendered[2], /<msup>/);
+  assert.match(rendered[3], /<msub>/);
+  assert.match(rendered[4], /<msqrt>/);
+  rpc({ type: 'message_end', message: { role: 'assistant', content: String.raw`\(\badmacro{x}\) \(\includegraphics{https://example.org/x}\)` } });
+  assert.equal(rendered.length, 5);
+  assert.match(rows.at(-1).innerHTML, /badmacro/);
+});
+
+test('math does not intercept prices, code, escaped dollars or URLs and never inserts raw HTML', async () => {
+  const { rows, rpc } = await openChat();
+  const content = [
+    'Pay $5 or $10. Escaped: \\$x\\$. [link](https://example.org/$x$)',
+    '`$literal$` and `\\(not math\\)`', '```tex', '\\[a * b\\]', '```',
+    '| Value | Ratio |', '| --- | --- |', '| $a * b * c$ | \\(x|y\\) |',
+    '\\[\\text{<img src=x>}\\]', '\\[unfinished',
+  ].join('\n');
+  rpc({ type: 'message_end', message: { role: 'assistant', content } });
+  const html = rows[0].innerHTML;
+  assert.equal(html.match(/data-tex=/g).length, 3);
+  assert.match(html, /<code>\$literal\$<\/code>/);
+  assert.match(html, /href="https:\/\/example.org\/\$x\$"/);
+  assert.match(html, /a \* b \* c/);
+  assert.match(html, /&lt;img src=x&gt;/);
+  assert.doesNotMatch(html, /<img|<em>/);
+  assert.match(html, /\\\[unfinished/);
 });
 
 test('Reply on a completed Pi message quotes the full Markdown without sending or replacing the draft', async () => {

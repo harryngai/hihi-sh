@@ -1,7 +1,7 @@
 <!--
 name: ui.html
 description: Mobile-first Pi Chat Web App for hihi --remote.
-version: 1.25.0
+version: 1.26.0
 updated: 2026.12.25
 -->
 <!doctype html>
@@ -241,6 +241,16 @@ updated: 2026.12.25
   .upload-x:hover, .upload-x:active { color: var(--err); background: var(--surface2); }
   .upload-bar { height: 3px; background: var(--surface2); border-radius: 2px; overflow: hidden; }
   .upload-fill { height: 100%; width: 0%; background: var(--accent); transition: width 0.08s linear; }
+  .msg .math-block, .msg .math-inline {
+    max-width: 100%; overflow-x: auto; white-space: pre-wrap; overflow-wrap: normal;
+  }
+  .msg .math-block { display: block; margin: 8px 0; padding: 4px 0; }
+  .msg .math-inline { display: inline-block; vertical-align: middle; }
+  .msg math {
+    font-family: "Cambria Math", "STIX Two Math", math; line-height: normal;
+    white-space: nowrap; direction: ltr;
+  }
+  .msg .math-block math { width: max-content; margin-inline: auto; font-size: 1.1em; }
   .msg pre {
     background: var(--code-bg); border: 1px solid var(--border); border-radius: 8px;
     padding: 0; overflow-x: auto; font-family: var(--mono); font-size: 0.85em; margin: 8px 0;
@@ -859,25 +869,90 @@ updated: 2026.12.25
     );
   }
 
+  // Load the local renderer only when a message actually contains math.
+  let mathRequested = false;
+  function typeset(root) {
+    if (!window.MathMLElement) return;
+    const formulas = root.querySelectorAll('[data-tex]');
+    if (!formulas.length) return;
+    if (!window.temml) {
+      if (mathRequested) return;
+      mathRequested = true;
+      const script = document.createElement('script');
+      script.src = '/temml.min.js';
+      script.onload = () => {
+        const atBottom = chat.scrollHeight - chat.scrollTop - chat.clientHeight < 24;
+        typeset(document);
+        // Offsets after a formula now refer to the rendered text, not the TeX source.
+        for (const body of chat.querySelectorAll('.passage')) {
+          if (highlights.some(h => h.id === body.id)) paint(body);
+        }
+        if (atBottom) scrollBottom();
+      };
+      document.head.appendChild(script);
+      return;
+    }
+    for (const el of formulas) {
+      const raw = el.textContent;
+      const displayMode = el.dataset.tex === 'block';
+      const n = raw.startsWith('$') && !displayMode ? 1 : 2;
+      el.removeAttribute('data-tex');
+      // Build detached MathML nodes. Never put untrusted formula markup into innerHTML.
+      const target = document.createElement('span');
+      try {
+        window.temml.render(raw.slice(n, -n).trim(), target, {
+          displayMode, trust: false, strict: true, throwOnError: true,
+          maxExpand: 200, maxSize: [20, 120],
+        });
+        if (!target.querySelector('math') || target.querySelector('a, img, [href], [id]')) continue;
+        el.replaceChildren(...target.childNodes);
+      } catch { /* Keep the escaped source on unsupported or malformed TeX. */ }
+    }
+  }
+
   function renderInline(s) {
     return s
-      .replace(/`([^`\n]+)`/g, '<code>$1</code>')
-      .replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>')
+      .replace(/\[([^\]]+)\]\((https?:\/\/[^\s)\x00]+)\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>')
       .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
       .replace(/(^|[^*])\*([^*\n]+)\*/g, '$1<em>$2</em>')
       .replace(/~~([^~]+)~~/g, '<del>$1</del>');
   }
 
+  // Literal code, URLs and escaped delimiters take priority over TeX. Cap each match
+  // so an unclosed delimiter cannot consume the entire chat or a fenced code block.
+  const mdTokens = new RegExp([
+    /`([^`\n\x00]+)`/, /https?:\/\/[^\s)]+/, /\\[\\$]/,
+    /\\\[([^\x00]{1,4096}?)\\\]/, /\\\(([^\x00\n]{1,4096}?)\\\)/,
+    /\$\$([^\x00]{1,4096}?)\$\$/,
+    // Single dollars must hug the formula, not prices like "$5 and $10".
+    /\$(?![\s$])([^$\n\x00`]{0,1023}?[^\s$\\\x00`])\$(?![\w$])/,
+  ].map(pattern => pattern.source).join('|'), 'g');
+
   function renderMd(raw) {
-    let text = esc(raw || '');
-    const blocks = [];
-    text = text.replace(/```([\w+-]*)\n([\s\S]*?)```/g, (_, lang, code) => {
-      const hdr = lang ? `<span class="code-lang">${lang}</span>` : '';
-      blocks.push(`<pre>${hdr}<code>${highlightCode(code)}</code></pre>`);
-      return `\n\x00BLK${blocks.length - 1}\x00\n`;
+    let text = (raw || '').replace(/\x00/g, '\uFFFD').replace(/\r\n?/g, '\n');
+    const blocks = [], inline = [];
+    text = text.replace(/```([\w+-]*)[ \t]*\n([\s\S]*?)(?:```|$)/g, (_, lang, code) => {
+      const hdr = lang ? '<span class="code-lang">' + lang + '</span>' : '';
+      blocks.push('<pre>' + hdr + '<code>' + highlightCode(esc(code)) + '</code></pre>');
+      return '\n\x00BLK' + (blocks.length - 1) + '\x00\n';
     });
 
-    const lines = text.split('\n');
+    // Protect code and complete formulas before splitting lines, tables or Markdown emphasis.
+    // Markers cannot come from the input or appear in a generated href.
+    const token = html => '\x00IN' + (inline.push(html) - 1) + '\x00';
+    let remaining = 64;
+    text = text.replace(mdTokens, (raw, code, bracket, paren, dollars, single, offset) => {
+      if (code) return token('<code>' + esc(code) + '</code>');
+      if (!(bracket || paren || dollars || single) || (single && /https?:\/\//.test(single))) return raw;
+      if (remaining-- <= 0) return token(esc(raw));
+      const block = !!(bracket || dollars);
+      if (block && text[text.lastIndexOf('\n', offset - 1) + 1] === '>') {
+        raw = raw.replace(/\n> ?/g, '\n');
+      }
+      const mode = block ? 'block' : 'inline';
+      return token('<span class="math-' + mode + '" data-tex="' + mode + '">' + esc(raw) + '</span>');
+    });
+    const lines = esc(text).split('\n');
     const out = [];
     let inUl = false;
     let inOl = false;
@@ -964,7 +1039,7 @@ updated: 2026.12.25
       else out.push(`<div>${renderInline(line)}</div>`);
     }
     closeLists();
-    return out.join('');
+    return out.join('').replace(/\x00IN(\d+)\x00/g, (_, index) => inline[index]);
   }
 
   function scrollBottom() {
@@ -1086,6 +1161,7 @@ updated: 2026.12.25
     if (!row) row = addMessage(role, html);
     else { row.innerHTML = html; scrollBottom(); }
     sources.set(row, source);
+    typeset(row);
     if (highlights.some(h => h.id === id)) paint(row.firstElementChild);
   }
 
@@ -1487,6 +1563,7 @@ updated: 2026.12.25
       html += renderMd(streamingText);
     }
     streamingEl.innerHTML = html;
+    typeset(streamingEl);
     scrollBottom();
   }
 
@@ -2214,6 +2291,7 @@ updated: 2026.12.25
       }
       if (ext === 'md' || ext === 'markdown') {
         filesList.innerHTML = `<div class="msg assistant" style="border:none;background:transparent;padding:8px 10px">${renderMd(txt)}</div>`;
+        typeset(filesList);
         return;
       }
       if (ext === 'html' || ext === 'htm') {
