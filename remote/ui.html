@@ -1,7 +1,7 @@
 <!--
 name: ui.html
 description: Mobile-first Pi Chat Web App for hihi --remote.
-version: 1.24.0
+version: 1.25.0
 updated: 2026.12.25
 -->
 <!doctype html>
@@ -140,8 +140,22 @@ updated: 2026.12.25
   }
   .subbar span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   #workspacePath { flex: 1; min-width: 0; cursor: pointer; }
-  #statusText { flex-shrink: 0; }
+  .run-status {
+    display: flex; flex: none; align-items: center; justify-content: space-between;
+    flex-wrap: wrap; column-gap: 10px; margin: 0 16px; font-size: 12px;
+  }
+  #statusText { color: var(--accent); padding-block: 3px; }
   #statusText:empty { display: none; }
+  #contextUsage {
+    padding: 4px 0; border: 0; background: none; font: inherit; font-variant-numeric: tabular-nums;
+    cursor: pointer; color: var(--muted);
+  }
+  #contextUsage:hover { text-decoration: underline; }
+  #contextUsage.warn { color: var(--warn); }
+  #contextUsage.high { color: var(--err); }
+  html[data-mode="light"] #statusText { color: var(--inline-code-fg); }
+  html[data-mode="light"] #contextUsage.warn { color: #935500; }
+  html[data-mode="light"] #contextUsage.high { color: #b42318; }
   main {
     flex: 1; width: 100%; min-width: 0; overflow-y: auto; padding: 10px 12px; display: flex; flex-direction: column; gap: 10px;
     -webkit-overflow-scrolling: touch; scrollbar-width: none;
@@ -475,7 +489,6 @@ updated: 2026.12.25
     </div>
     <div class="subbar">
       <span id="workspacePath">No active container</span>
-      <span id="statusText" role="status" style="color:var(--accent)"></span>
       <button id="modelBtn" class="mini-select" title="Select model">pi ▾</button>
     </div>
     <div id="menuPop" class="menu-pop">
@@ -521,6 +534,10 @@ updated: 2026.12.25
   <div id="importTray" hidden>
     File paths for your next chat message · × cancels or detaches without deleting
     <div id="importList"></div>
+  </div>
+  <div class="run-status">
+    <button type="button" id="contextUsage" hidden></button>
+    <span id="statusText" role="status"></span>
   </div>
   <section id="voice-panel" class="voice-panel" aria-label="Voice" hidden>
     <div class="voice-line">
@@ -775,6 +792,7 @@ updated: 2026.12.25
   const abortBtn = document.getElementById('abortBtn');
   const workspacePath = document.getElementById('workspacePath');
   const statusText = document.getElementById('statusText');
+  const contextBtn = document.getElementById('contextUsage');
   const modelBtn = document.getElementById('modelBtn');
   const chat = document.getElementById('chat');
   const input = document.getElementById('input');
@@ -817,6 +835,7 @@ updated: 2026.12.25
   let renderRaf = 0;
   let toolCards = new Map();
   let running = false, compaction = '', retrying = false, queued = 0;
+  let context = null, statsSerial = 0;
   let voice = null;
   let availableModels = [];
   let currentModel = null;
@@ -969,7 +988,56 @@ updated: 2026.12.25
     statusText.textContent = [status, queued ? queued + ' queued' : ''].filter(Boolean).join(' · ');
   }
 
-  function syncActivity(state = {}) {
+  function windowSize(tokens) {
+    if (tokens < 1000) return String(tokens);
+    const unit = tokens < 1000000 ? 1000 : 1000000;
+    return (tokens / unit).toFixed(tokens < unit * 10 ? 1 : 0) + (unit === 1000 ? 'k' : 'M');
+  }
+
+  // Pi's contextUsage drives its CLI footer. Session token totals include compacted history.
+  function renderContext(usage) {
+    const limit = usage?.contextWindow;
+    if (!context || !Number.isSafeInteger(limit) || limit <= 0) {
+      contextBtn.hidden = true;
+      contextBtn.textContent = contextBtn.title = '';
+      return;
+    }
+    context.limit = limit;
+    const { tokens, percent } = usage;
+    const known = Number.isFinite(percent) && percent >= 0 && Number.isFinite(tokens) && tokens >= 0;
+    const value = known ? percent.toFixed(1) + '%' : '?';
+    contextBtn.textContent = 'Context ' + value + ' / ' + windowSize(limit) + (context.auto ? ' (auto)' : '');
+    contextBtn.className = !known ? '' : percent > 90 ? 'high' : percent > 70 ? 'warn' : '';
+    contextBtn.title = known
+      ? tokens.toLocaleString('en-US') + ' of ' + limit.toLocaleString('en-US') + ' context tokens used'
+      : 'Waiting for context usage from Pi’s next reply.';
+    contextBtn.hidden = false;
+  }
+  contextBtn.onclick = () => notice(contextBtn.title);
+
+  // Coalesce turn, compaction and settlement events. Never poll or query on individual deltas.
+  function requestContext() {
+    if (!context || context.timer) return;
+    context.timer = setTimeout(() => {
+      context.timer = null;
+      if (ws?.readyState !== 1) return;
+      context.request = 'ctx-' + Date.now() + '-' + (++statsSerial);
+      ws.send(JSON.stringify({ id: context.request, type: 'get_session_stats' }));
+    }, 150);
+  }
+
+  function syncSessionStatus(state = {}) {
+    const session = state.sessionId || state.sessionFile;
+    const model = JSON.stringify([state.model?.provider, state.model?.id, state.model?.contextWindow]);
+    if (!session || session !== context?.session || model !== context.model) {
+      clearTimeout(context?.timer);
+      context = session ? { session, model } : null;
+      renderContext();
+    }
+    if (context) {
+      context.auto = state.autoCompactionEnabled === true;
+      requestContext();
+    }
     running = !!state.isStreaming;
     // Standalone compaction has no active run to accept a follow-up.
     compaction = state.isCompacting ? (running ? 'auto' : 'manual') : '';
@@ -1516,7 +1584,7 @@ updated: 2026.12.25
       return;
     }
     if (ev.type === 'hub_exit') {
-      syncActivity();
+      syncSessionStatus();
       dot.className = 'dot err';
       addMessage('system', `Container exited (${ev.code ?? '?'})`);
       return;
@@ -1528,7 +1596,13 @@ updated: 2026.12.25
         ws.sessionReady = true;
         if (typeof ev.data.thinkingLevel === 'string') currentThinkingLevel = ev.data.thinkingLevel;
         renderModelSelect(ev.data.model || null);
-        syncActivity(ev.data);
+        syncSessionStatus(ev.data);
+      } else if (ev.command === 'get_session_stats') {
+        // The Hub broadcasts RPC responses to every open tab.
+        if (!context?.request || ev.id !== context.request) return;
+        context.request = null;
+        if (ev.success && (ev.data?.sessionId || ev.data?.sessionFile) !== context.session) return;
+        renderContext(ev.data?.contextUsage);
       } else if (ev.command === 'get_available_models' && ev.success && ev.data) {
         availableModels = ev.data.models || [];
         renderModelSelect(null);
@@ -1552,14 +1626,14 @@ updated: 2026.12.25
           addMessage('system', 'Session switch cancelled');
         } else {
           setNoteSession('');
-          syncActivity();
+          syncSessionStatus();
           renderFullHistory([]);
           ws.send(JSON.stringify({ id: `sw-st-${Date.now()}`, type: 'get_state' }));
           ws.send(JSON.stringify({ id: `sw-msg-${Date.now()}`, type: 'get_messages' }));
         }
       } else if (ev.command === 'new_session' && ev.success && !ev.data?.cancelled) {
         setNoteSession('');
-        syncActivity();
+        syncSessionStatus();
         renderFullHistory([]);
         ws.send(JSON.stringify({ id: `new-st-${Date.now()}`, type: 'get_state' }));
         addMessage('system', 'Started new pi session');
@@ -1600,14 +1674,26 @@ updated: 2026.12.25
       retrying = false;
     } else if (ev.type === 'agent_end' || ev.type === 'agent_settled') {
       clearEmptyStreamEl();
-      if (ev.type === 'agent_settled') syncActivity({ pendingMessageCount: ev.aborted ? queued : 0 });
-      return;
+      if (ev.type === 'agent_end') return;
+      running = retrying = false;
+      compaction = '';
+      if (!ev.aborted) queued = 0;
+      requestContext();
+    } else if (ev.type === 'turn_end') {
+      return requestContext();
     } else if (ev.type === 'compaction_start') {
       compaction = ev.reason === 'manual' ? 'manual' : 'auto';
       if (compaction === 'auto') running = true;
+      requestContext();
     } else if (ev.type === 'compaction_end') {
       compaction = '';
       retrying = !!ev.willRetry;
+      if (ev.result && context) {
+        // A late pre-compaction reply must not put the old percentage back.
+        context.request = null;
+        renderContext({ contextWindow: context.limit });
+      }
+      requestContext();
       if (ev.aborted) addMessage('system', 'Context compaction cancelled.');
       else if (ev.errorMessage) addMessage('error', '<strong>Error:</strong> ' + esc(ev.errorMessage));
     } else if (ev.type === 'auto_retry_start' || ev.type === 'auto_retry_end') {
@@ -1753,7 +1839,7 @@ updated: 2026.12.25
 
   function connectWs(container) {
     voice?.connect(null);
-    syncActivity();
+    syncSessionStatus();
     if (reconnectTimer) { clearTimeout(reconnectTimer); reconnectTimer = null; }
     if (pingTimer) { clearInterval(pingTimer); pingTimer = null; }
     if (ws) {
@@ -1789,7 +1875,7 @@ updated: 2026.12.25
     socket.onclose = () => {
       if (ws !== socket) return;
       voice?.connect(null);
-      syncActivity();
+      syncSessionStatus();
       ws = null;
       dot.className = 'dot err';
       clearInterval(pingTimer);
