@@ -2,17 +2,45 @@
 // ---
 // name: remote-runtime.mjs
 // description: Isolated Docker, Pi and speech-provider stand-ins for Remote Hub integration tests.
-// version: 1.23.0
+// version: 2.0.0
 // updated: 2026.12.25
 // ---
 import assert from 'node:assert/strict';
+import { existsSync } from 'node:fs';
 import { basename } from 'node:path';
 import { createInterface } from 'node:readline';
 
 const emit = data => console.log(JSON.stringify(data));
 const args = process.argv.slice(2);
 const key = 'offline-fixture-only';
-if (basename(process.argv[1]) === 'pi') {
+if (basename(process.argv[1]) === 'pi' && args[0] === '--mode') {
+  assert.deepEqual(args.slice(0, 2), ['--mode', 'rpc']);
+  for (const flag of ['--no-session', '--no-tools', '--no-mcp', '--no-extensions', '--no-skills', '--no-context-files', '--no-approve', '--offline']) {
+    assert.ok(args.includes(flag), `missing ${flag}`);
+  }
+  const provider = args[args.indexOf('--provider') + 1];
+  const model = args[args.indexOf('--model') + 1];
+  const lines = createInterface({ input: process.stdin });
+  for await (const line of lines) {
+    const { type, id } = JSON.parse(line);
+    if (type === 'get_state') {
+      emit({ type: 'response', id, command: type, success: true, data: { model: { provider, id: model } } });
+    } else if (type === 'prompt') {
+      emit({ type: 'agent_start' });
+      if (process.env.FIXTURE_SLOW === '1') {
+        await new Promise((r) => setTimeout(r, 4000));
+      }
+      emit({ type: 'message_update', assistantMessageEvent: { type: 'text_delta', delta: 'Pi ' } });
+      emit({ type: 'message_update', assistantMessageEvent: { type: 'text_delta', delta: 'answer' } });
+      emit({ type: 'message_end', message: { role: 'assistant', stopReason: 'stop', content: 'Pi answer' } });
+      emit({ type: 'agent_settled' });
+    } else if (type === 'abort') {
+      process.exit(0);
+    } else {
+      emit({ type: 'response', id, command: type, success: true, data: {} });
+    }
+  }
+} else if (basename(process.argv[1]) === 'pi') {
   const provider = args[3];
   const check = process.env.FIXTURE_ACTION === 'status';
   assert.ok(['google', 'vercel-ai-gateway', 'openrouter'].includes(provider));
@@ -27,18 +55,55 @@ if (basename(process.argv[1]) === 'pi') {
   }
 } else if (args[0] === 'ps') {
   assert.ok(args.includes('label=hihi.remote=1') && args.includes('label=hihi.owner=fixture'));
-  for (const n of ['1', '2', '3']) console.log(`hihi-cli-0000${n}\tUp\t${process.env.HOME}/project-${n}\t${n.repeat(64)}`);
-} else if (args[3] === 'pi') {
-  const lines = createInterface({ input: process.stdin });
-  for await (const line of lines) {
-    const { type, id, message } = JSON.parse(line);
-    if (type === 'prompt') {
-      emit({ type: 'agent_start' });
-      emit({ type: 'message_end', message: { role: 'user', content: message } });
-      emit({ type: 'tool_execution_start', toolName: 'check', toolCallId: 'demo' });
-      emit({ type: 'message_end', message: { role: 'assistant', stopReason: 'stop', content: 'Tests passed.' } });
-      emit({ type: 'agent_end' });
-    } else emit({ type: 'response', id, command: type, success: true, data: {} });
+  assert.equal(args.at(-1), '[{{json .Names}},{{json .Status}},{{json (.Label "hihi.workspace")}},{{json .ID}}]');
+  for (const n of ['1', '2', '3']) {
+    const id = n === '1' && existsSync(process.env.HOME + '/replaced') ? '9' : n;
+    emit([`hihi-cli-0000${n}`, 'Up', `${process.env.HOME}/project-${n}`, id.repeat(64)]);
+  }
+  emit(['hihi-cli-00004', 'Up', 'relative', '4'.repeat(64)]);
+  emit(['hihi-cli-00005', 'Up', '/bad\nname', '5'.repeat(64)]);
+} else if (args.includes('pi') && args.includes('--mode')) {
+  const piIdx = args.indexOf('pi');
+  const restricted = args.includes('--no-tools');
+  if (restricted) {
+    assert.deepEqual(args.slice(0, 6), ['exec', '-i', '-w', '/tmp', args[4], 'pi']);
+    assert.match(args[4], /^[0-9a-f]{64}$/);
+    const provider = args[args.indexOf('--provider') + 1];
+    const model = args[args.indexOf('--model') + 1];
+    const lines = createInterface({ input: process.stdin });
+    for await (const line of lines) {
+      const { type, id } = JSON.parse(line);
+      if (type === 'get_state') {
+        emit({ type: 'response', id, command: type, success: true, data: { model: { provider, id: model } } });
+      } else if (type === 'prompt') {
+        emit({ type: 'agent_start' });
+        if (existsSync(process.env.HOME + '/slow')) {
+          await new Promise((r) => setTimeout(r, 4000));
+        }
+        emit({ type: 'message_update', assistantMessageEvent: { type: 'text_delta', delta: 'Pi ' } });
+        emit({ type: 'message_update', assistantMessageEvent: { type: 'text_delta', delta: 'answer' } });
+        emit({ type: 'message_end', message: { role: 'assistant', stopReason: 'stop', content: 'Pi answer' } });
+        emit({ type: 'agent_settled' });
+      } else if (type === 'abort') {
+        process.exit(0);
+      } else {
+        emit({ type: 'response', id, command: type, success: true, data: {} });
+      }
+    }
+  } else {
+    assert.match(args[2], /^[0-9a-f]{64}$/);
+    assert.deepEqual(args.slice(0, piIdx + 3), ['exec', '-i', args[2], 'pi', '--mode', 'rpc']);
+    const lines = createInterface({ input: process.stdin });
+    for await (const line of lines) {
+      const { type, id, message } = JSON.parse(line);
+      if (type === 'prompt') {
+        emit({ type: 'agent_start' });
+        emit({ type: 'message_end', message: { role: 'user', content: message } });
+        emit({ type: 'tool_execution_start', toolName: 'check', toolCallId: 'demo' });
+        emit({ type: 'message_end', message: { role: 'assistant', stopReason: 'stop', content: 'Tests passed.' } });
+        emit({ type: 'agent_end' });
+      } else emit({ type: 'response', id, command: type, success: true, data: {} });
+    }
   }
 } else {
   const [cmd, flag, id, node, mode, opt, source, action, lang, provider] = args;

@@ -2,7 +2,7 @@
 # ---
 # name: remote.sh
 # description: Remote Hub controller for hihi --remote (Mode 1 LAN + Mode 2 Cloudflare).
-# version: 1.23.0
+# version: 2.0.0
 # updated: 2026.12.25
 # ---
 set -euo pipefail
@@ -351,7 +351,14 @@ show_status() {
     if [ "$compact" -eq 1 ]; then
         local cfu="" cf_str="off" hub_str scount
         if [ -n "$hub_urls" ]; then
-            hub_str="\033[1;32mrunning\033[0m ($hub_urls)"
+            local hub_ver inst_ver=""
+            hub_ver=$(json_get "$health" version)
+            [ -r "$REMOTE_DIR/../VERSION" ] && { IFS= read -r inst_ver < "$REMOTE_DIR/../VERSION" || true; inst_ver="${inst_ver%$'\r'}"; }
+            if [ -n "$hub_ver" ] && [ -n "$inst_ver" ] && [ "$hub_ver" != "$inst_ver" ]; then
+                hub_str="\033[1;33mrunning v${hub_ver} (restart for v${inst_ver})\033[0m ($hub_urls)"
+            else
+                hub_str="\033[1;32mrunning\033[0m ($hub_urls)"
+            fi
         else
             hub_str="\033[1;33mstopped\033[0m"
         fi
@@ -452,10 +459,13 @@ revoke_sessions() {
         http_post "http://127.0.0.1:$PORT/_local/revoke" >/dev/null || die "revoke failed"
     elif hub_process_running; then
         die "cannot revoke while hub is unreachable"
-    elif [ -f "$STATE_DIR/remote.json" ]; then
+    else
+        if [ -f "$STATE_DIR/apps/v1.sqlite" ]; then
+            HIHI_STATE_DIR="$STATE_DIR" node "$REMOTE_DIR/app-cli.mjs" revoke --all
+        fi
         rm -f "$STATE_DIR/remote.json"
     fi
-    printf '\033[1;35m[hihi-remote]\033[0m all paired mobile sessions revoked\n\n'
+    printf '\033[1;35m[hihi-remote]\033[0m all paired mobile sessions and App keys revoked\n\n'
 }
 
 cf_setup() {

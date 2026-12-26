@@ -1,13 +1,27 @@
 ---
 name: hihi CLI changelog
 description: User-facing changes to hihi CLI.
-version: "1.23.0"
+version: "2.0.0"
 updated: 2026.12.25
 ---
 
 # hihi CLI changelog
 
 ## Unreleased
+
+## 2.0.0 - 2026.12.25
+
+### Added
+
+- Shared `remote/sandbox.mjs` core for HTTP helpers, JSON-formatted Docker workspace verification with immutable container IDs, and the Pi RPC bridge.
+- OpenAI-compatible **Completion** option on the same Remote Hub (`GET /v1/models`, `POST /v1/chat/completions`, streaming SSE with 15-second keepalive) with scoped, revocable Bearer keys bound to a container and exact `provider/model`.
+- `hihi app` CLI with coloured, grouped help: `pair`, `list`, `revoke`, `ask` and `docs` on the host, plus `dev`, `ask` and `docs` inside the CLI image (`/opt/hihi/app/`).
+- Hub version reporting in `/_local/health` and `/api/sessions` with a restart warning in `hihi ls` when the running Hub differs from the installed version.
+
+### Changed
+
+- `hihi remote` (Cookie/Passkey, Agent, Files, Voice) and external apps (Bearer, Completion) now share one Hub and sandbox core while keeping credentials, processes and workspace permissions strictly separated.
+- `hihi remote revoke` also disables App keys, while `hihi remote off` keeps App keys. Restart existing Hubs after updating to load `/v1/` routes.
 
 ## 1.23.0 - 2026.12.25
 

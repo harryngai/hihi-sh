@@ -2,7 +2,7 @@
 # ---
 # name: hihi
 # description: Disposable Docker sandbox launcher for CLI agents behind Surfshark WireGuard.
-# version: 1.23.0
+# version: 2.0.0
 # updated: 2026.12.25
 # ---
 set -euo pipefail
@@ -93,6 +93,7 @@ read_version_file() {
     [ -n "$v" ] && printf '%s' "$v"
 }
 HIHI_VERSION=$(read_version_file "$SCRIPT_DIR/VERSION" || read_version_file "$SHARE_DIR/VERSION" || printf unknown)
+app_files=(sandbox.mjs app.mjs app-cli.mjs APPS.md)
 
 render_dockerfile() {
     local src_df="$1" dst_df="$2" base_dir="$3" line spec rel arrow dest mode inc
@@ -195,6 +196,11 @@ validate_tree() {
     fi
     if grep -q 'voice-relay.mjs' "$base/remote/hub.mjs"; then
         for f in voice-relay.mjs gemini.mjs voice.js voice-audio.js pcm-worklet.js; do
+            [ -s "$base/remote/$f" ] || die "incomplete installation: remote/$f"
+        done
+    fi
+    if grep -Fq 'app-cli.mjs' "$base/hihi"; then
+        for f in "${app_files[@]}"; do
             [ -s "$base/remote/$f" ] || die "incomplete installation: remote/$f"
         done
     fi
@@ -494,7 +500,11 @@ ensure_image() {
     local cur info="" prev="" id="" who="" ctx bflags=() key
     [ "${HIHI_SAFE:-0}" != 1 ] || return 0
     [ -f "$df" ] || die "missing $df"
-    cur=$({ cat "$df" ${extra:+"$extra"} && printf '%s' "$base"; } | "${HASH_CMD[@]}" | awk '{print $1}')
+    local app_sources=() f
+    if [ "$df" = "$SHARE_DIR/container/cli.Dockerfile" ] && [ -f "$SHARE_DIR/remote/app-cli.mjs" ]; then
+        for f in "${app_files[@]}"; do app_sources+=("$SHARE_DIR/remote/$f"); done
+    fi
+    cur=$({ cat "$df" ${extra:+"$extra"} ${app_sources[@]:+"${app_sources[@]}"} && printf '%s' "$base"; } | "${HASH_CMD[@]}" | awk '{print $1}')
     if info=$(docker image inspect -f '{{.Id}}|{{index .Config.Labels "hihi.owner"}}|{{index .Config.Labels "hihi.hash"}}' "$name" 2>/dev/null); then
         IFS='|' read -r id who prev <<< "$info"
         [[ "$id" =~ ^sha256:[0-9a-f]{64}$ ]] || die "invalid image ID for $name"
@@ -525,6 +535,7 @@ ensure_image() {
     ctx="$scratch/$key.build"
     mkdir "$ctx"
     cp "$df" "$ctx/$key"
+    if [ "${#app_sources[@]}" -gt 0 ]; then cp "${app_sources[@]}" "$ctx/"; fi
     if [ -n "$extra" ]; then split_packages_conf "$extra" "$ctx"; fi
     printf '[hihi] building %s...\n' "$name" >&2
     docker build ${bflags[@]:+"${bflags[@]}"} --label "$owner_label" --label "hihi.hash=$cur" \
@@ -702,6 +713,7 @@ usage() {
     printf '\033[1;36mUsage:\033[0m\n'
     printf '  \033[1;32mhihi\033[0m                         Enter interactive bash in container\n'
     printf '  \033[1;32mhihi pi\033[0m [args...]            Launch pi coding agent directly\n'
+    printf '  \033[1;32mhihi app\033[0m <command>           Manage Completion keys or test /v1/ (hihi app help)\n'
     printf '  \033[1;32mhihi --\033[0m <cmd...>             Run arbitrary command in container\n'
     printf '  \033[1;32mhihi status\033[0m (or \033[1;32mls\033[0m) [-v|-w]  Show pairs, VPN, and remote status (-v: full, -w: watch)\n'
     printf '  \033[1;32mhihi stop\033[0m <id|remote|all>    Stop background container(s)\n'
@@ -714,7 +726,7 @@ usage() {
     printf '  \033[1;32mhihi remote on\033[0m               Start Remote Hub and print QR\n'
     printf '  \033[1;32mhihi remote off\033[0m              Stop Remote Hub and Cloudflare Tunnel\n'
     printf '  \033[1;32mhihi remote setup\033[0m [host]     Provision Cloudflare Named Tunnel and DNS\n'
-    printf '  \033[1;32mhihi remote revoke\033[0m           Revoke all paired mobile sessions\n\n'
+    printf '  \033[1;32mhihi remote revoke\033[0m           Revoke mobile sessions and App keys\n\n'
     printf '\033[1;36mSchedule:\033[0m\n'
     printf '  \033[1;32mhihi schedule\033[0m <sched> <src>  Schedule a prompt file or inline prompt (launchd / cron)\n'
     printf '  \033[1;32mhihi schedule ls|run|logs|rm|sync\033[0m  Manage tasks (use \x27hihi schedule help\x27)\n\n'
@@ -994,6 +1006,7 @@ while [ $# -gt 0 ]; do
         uninstall) shift; [ $# -eq 0 ] || die "unexpected arg '$1' after uninstall"; mode="uninstall"; break ;;
         safe) shift; mode="safe"; cli_args=("$@"); break ;;
         --) shift; mode="exec"; cli_args=("$@"); break ;;
+        app) shift; mode="app"; cli_args=("$@"); break ;;
         remote) shift; mode="remote"; cli_args=("$@"); break ;;
         schedule) shift; mode="schedule"; cli_args=("$@"); break ;;
         browser)
@@ -1055,6 +1068,23 @@ if [ "$mode" = safe ]; then
     init_hash_cmd
     verify_snapshot "$INSTALL_DIR/safe"
     exec env HIHI_SAFE=1 "$INSTALL_DIR/safe/hihi" ${cli_args[@]:+"${cli_args[@]}"}
+fi
+
+if [ "$mode" = app ]; then
+    [ "$remote" = 0 ] || die "app is a host command"
+    command -v node >/dev/null 2>&1 || die "Node.js 22.19+ required for hihi app"
+    app_dir="$SHARE_DIR/remote"
+    if [ -f "$SCRIPT_DIR/container/vpn.Dockerfile" ]; then app_dir="$SCRIPT_DIR/remote"; fi
+    [ -s "$app_dir/app-cli.mjs" ] || die "missing App runtime (update hihi)"
+    load_kv cfg "$CFG_DIR/hihi.conf"
+    app_env=()
+    case "${cli_args[0]:-help}" in
+        help|--help|-h) app_env=(COLUMNS="${COLUMNS:-}" TERM="${TERM:-}" NO_COLOR="${NO_COLOR:+1}") ;;
+        ask) app_env=(HIHI_APP_URL="${HIHI_APP_URL:-}" HIHI_APP_KEY_FILE="${HIHI_APP_KEY_FILE:-}") ;;
+    esac
+    exec env -i PATH="$PATH" HOME="$HOME" HIHI_OWNER="$owner" HIHI_STATE_DIR="$STATE_DIR" \
+        HIHI_REMOTE_PORT="${HIHI_REMOTE_PORT:-8765}" ${app_env[@]:+"${app_env[@]}"} \
+        node "$app_dir/app-cli.mjs" ${cli_args[@]:+"${cli_args[@]}"}
 fi
 
 if [ "$mode" = update ]; then

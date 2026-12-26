@@ -2,7 +2,7 @@
 # ---
 # name: smoke.sh
 # description: Syntax and sandboxed smoke tests for hihi and schedule.sh.
-# version: 1.23.0
+# version: 2.0.0
 # updated: 2026.12.25
 # ---
 set -euo pipefail
@@ -28,6 +28,9 @@ ok "syntax checks (bash, sh, node, gateway)"
 
 node --test "$ROOT_DIR/tests/remote-ui.test.mjs" "$ROOT_DIR/tests/remote-voice.test.mjs" || fail "offline Remote chat and voice"
 ok "Remote chat and paired voice (mock browser, Docker, Pi and Gemini)"
+
+node --test "$ROOT_DIR/tests/apps.test.mjs" || fail "App Completion API"
+ok "App Completion API (/v1/), credential isolation, restricted Pi and workspace dev (offline)"
 
 # 2. CLI help check
 env -u HIHI_CONTAINER "$ROOT_DIR/hihi" help >/dev/null || fail "hihi help"
@@ -158,7 +161,13 @@ cat > "$TMP/bin/docker" <<'EOF'
 #!/usr/bin/env bash
 case "$1 $2" in
     "image inspect") exit 1 ;;
-    "build "*) : > "$HOME/build-attempt"; exit 1 ;;
+    "build "*)
+        : > "$HOME/build-attempt"
+        ctx=${!#}
+        if [ -s "$ctx/cli.Dockerfile" ] && [ -s "$ctx/APPS.md" ]; then
+            HIHI_CONTAINER=fixture node "$ctx/app-cli.mjs" docs >"$HOME/app-docs"
+        fi
+        exit 1 ;;
     *) : > "$HOME/unexpected-docker"; exit 2 ;;
 esac
 EOF
@@ -181,6 +190,7 @@ chmod +x "$TMP/bin/docker"
     grep -qx keep "$HOME/.local/share/hihi/agents/sentinel" || fail 'lost installed assets'
     grep -qx '# custom' "$HOME/.config/hihi/hihi.conf" || fail 'lost user configuration'
     "$HOME/.local/bin/hihi" help >/dev/null
+    "$HOME/.local/bin/hihi" app help | grep -F 'OpenAI /v1/' >/dev/null || fail 'installed App CLI missing'
     # Installed launcher must also stage updates directly from ~/.local/share/hihi without source_dir.
     rm -f "$HOME/build-attempt" "$HOME/.local/state/hihi/source_dir"
     if "$HOME/.local/bin/hihi" update </dev/null >/dev/null 2>&1; then fail 'ignored self-contained update build failure'; fi
@@ -193,6 +203,30 @@ chmod +x "$TMP/bin/docker"
     grep -Fq 'building hihi-cli:latest' "$TMP/error" || fail 'workspace replaced shared base'
 )
 ok "project build command checks and failed update recovery"
+
+# The shared CLI image supplies the App tools. No App mount, credentials or server at launch.
+grep -F 'OpenAI-compatible' "$HOME/app-docs" >/dev/null || fail 'App docs missing from CLI build'
+grep -F 'COPY --chmod=0444 sandbox.mjs app.mjs app-cli.mjs APPS.md /opt/hihi/app/' "$HOME/.local/share/hihi/container/cli.Dockerfile" >/dev/null || fail 'App tooling missing from CLI image'
+grep -F 'RUN chmod 0755 /opt/hihi /opt/hihi/app' "$HOME/.local/share/hihi/container/cli.Dockerfile" >/dev/null || fail 'App directory permissions missing from CLI image'
+cat > "$TMP/bin/docker" <<'EOF'
+#!/usr/bin/env bash
+case "$1" in
+    image) printf 'sha256:%064d\n' 1 ;;
+    ps) exit 0 ;;
+    run)
+        case "$*" in *:/opt/hihi/app*|*docker.sock*|*HIHI_APP_KEY_FILE*) exit 4 ;; esac
+        [ "${!#}" = pi ] ;;
+    *) exit 2 ;;
+esac
+EOF
+(
+    unset HIHI_CONTAINER XDG_DATA_HOME XDG_CONFIG_HOME XDG_STATE_HOME
+    mkdir "$TMP/new-project"
+    cd "$TMP/new-project"
+    HIHI_CLI_IMAGE=fixture "$HOME/.local/bin/hihi" pi </dev/null
+    [ ! -e "$HOME/.local/state/hihi/apps" ] || fail 'unexpected App state at launch'
+)
+ok "CLI image includes the App tools without a per-project App mount (mock Docker)"
 
 # A second inventory may reveal older sessions, but cannot authorize any probe.
 cat > "$TMP/bin/docker" <<'EOF'

@@ -1,7 +1,7 @@
 ---
 name: hihi-environment
 description: Working inside hihi, including Remote files, storage, configuration, agents, host scheduling and Pi model selection.
-version: "1.23.0"
+version: "2.0.0"
 updated: "2026.12.25"
 ---
 
@@ -21,6 +21,12 @@ The container and host have different commands. Prepare changes in the workspace
 - Pi sessions persist in `.chat/pi/` in this workspace. Keep memory and transcripts private. Do not copy them into source files.
 
 Before writing private state, check Git ignores `.chat/` and private `.hihi/` state (allowing `!.hihi/agents/` only when the repository intentionally tracks project rules and skills). Never commit credentials or imported files.
+
+## App Completion API (`/v1/`)
+
+External apps can call the hihi Hub's OpenAI-compatible `POST /v1/chat/completions` endpoint through a scoped Bearer key (`hihi_v1_...`) without accessing this workspace's files, shell or interactive session. Read `hihi app docs` for the contract.
+
+Inside this workspace, run `hihi app dev --model PROVIDER/MODEL -- COMMAND [ARGS...]` to test an app against a temporary loopback `/v1/` server backed by a separate restricted Pi process (`HIHI_APP_URL` and a private `HIHI_APP_KEY_FILE` are passed to the command and removed on exit). Persistent key pairing and revocation are host operations (`hihi app pair`, `hihi app list`, `hihi app revoke`). Never put Bearer keys in browser code or commit them.
 
 ## Remote uploads and saved notes
 

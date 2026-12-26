@@ -1,7 +1,7 @@
 // ---
 // name: remote-hub.mjs
 // description: Start a disposable loopback-only Hub using offline Docker and Pi stand-ins.
-// version: 1.23.0
+// version: 2.0.0
 // updated: 2026.12.25
 // ---
 import { spawn } from 'node:child_process';
@@ -13,7 +13,7 @@ import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 
-export async function startHub() {
+export async function startHub({ tunnel = '' } = {}) {
   const temp = mkdtempSync(join(tmpdir(), 'hihi-voice-'));
   const listener = createServer().listen(0, '127.0.0.1');
   await once(listener, 'listening');
@@ -25,7 +25,8 @@ export async function startHub() {
   const origin = `http://127.0.0.1:${port}`;
   const child = spawn(process.execPath, [fileURLToPath(new URL('../../remote/hub.mjs', import.meta.url))], {
     env: { PATH: temp, HOME: temp, HIHI_OWNER: 'fixture', HIHI_STATE_DIR: temp,
-      HIHI_REMOTE_HOST: '127.0.0.1', HIHI_REMOTE_PORT: String(port) },
+      HIHI_REMOTE_HOST: '127.0.0.1', HIHI_REMOTE_PORT: String(port),
+      ...(tunnel ? { HIHI_CF_URL: tunnel, HIHI_REMOTE_AUTH: 'auto' } : {}) },
     stdio: 'ignore',
   });
   const exit = once(child, 'exit');

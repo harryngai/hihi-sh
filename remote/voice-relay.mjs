@@ -1,13 +1,13 @@
 // ---
 // name: voice-relay.mjs
 // description: Short-lived, device-bound pipes to the selected voice adapter in a verified Pi container.
-// version: 1.23.0
+// version: 2.0.0
 // updated: 2026.12.25
 // ---
-import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { callEvent, gatewayCallId, gatewaySetup, providerExit, safeAccess, validCall, voiceProviders } from './gemini.mjs';
+import { execWorkspace, readBody } from './sandbox.mjs';
 
 // The workspace Node may predate import.meta.main. Always invoke the adapter
 // explicitly in --eval, never when this Hub imports its trusted descriptors.
@@ -65,11 +65,11 @@ export function voiceTarget(url, device) {
 function launch(target, action, connection) {
   // Only the installed adapter source and allowlisted options are arguments.
   // The image needs no new files or packages. Audio always travels on stdin.
-  const args = ['exec', '-i', target.id, 'node', '--input-type=module', '--eval', adapter, action, target.lang, target.provider?.id ?? ''];
+  const args = ['node', '--input-type=module', '--eval', adapter, action, target.lang, target.provider?.id ?? ''];
   if (target.call) args.push(target.call.model, target.call.voice);
   if (target.call?.search) args.push('search');
   if (target.stt) args.push(target.stt);
-  const child = spawn('docker', args, {
+  const child = execWorkspace(target.id, args, {
     stdio: ['pipe', 'pipe', 'ignore'], timeout: target.call ? 632000 : action === 'listen' ? 76000 : 42000,
   });
   running++;
@@ -126,18 +126,13 @@ export async function voiceRequest(req, res, url, device, json) {
   const mime = req.headers['content-type']?.split(';')[0];
   if (mime !== (pcm ? 'application/octet-stream' : 'application/json')) return error(415, 'Invalid voice content type.');
   const limit = pcm ? 60 * 32000 : 65536;
-  const chunks = [];
-  let size = 0;
-  for await (const chunk of req.iterator({ destroyOnReturn: false })) {
-    size += chunk.length;
-    if (size > limit) {
-      req.resume();
-      return error(413, 'Recording or voice request too large.');
-    }
-    chunks.push(chunk);
+  let input;
+  try {
+    input = await readBody(req, limit);
+  } catch {
+    return error(413, 'Recording or voice request too large.');
   }
-  if (pcm && (size < 3200 || size % 2)) return error(400, 'Expected 16 kHz mono PCM.');
-  const input = Buffer.concat(chunks, size);
+  if (pcm && (input.length < 3200 || input.length % 2)) return error(400, 'Expected 16 kHz mono PCM.');
   let options;
   if (!pcm) {
     try {

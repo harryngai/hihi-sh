@@ -1,7 +1,7 @@
 // ---
 // name: hub.mjs
 // description: Zero-dependency HTTP/WebSocket Remote Hub for hihi --remote containers.
-// version: 1.23.0
+// version: 2.0.0
 // updated: 2026.12.25
 // ---
 
@@ -12,9 +12,10 @@ import os from 'node:os';
 import path from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import zlib from 'node:zlib';
-import { spawn, execFile } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { buildMatrix } from './qr.mjs';
+import { appBearer, createCompletionHandler } from './app.mjs';
+import { findWorkspace, isDirectLocalhost, jsonRes, MAX_RPC_BYTES, openPi, readJsonBody, requestBytes, workspaces } from './sandbox.mjs';
 import { bindVoice, voiceRequest, voiceTarget, listen } from './voice-relay.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -29,6 +30,13 @@ const UI_FILE = path.join(__dirname, 'ui.html');
 const AUTH_MODE = (process.env.HIHI_REMOTE_AUTH || 'auto').toLowerCase();
 const RAW_CF_URL = (process.env.HIHI_CF_URL || '').trim().replace(/^["']|["']$/g, '').replace(/\/+$/, '');
 const CF_URL = RAW_CF_URL ? (/^https?:\/\//i.test(RAW_CF_URL) ? RAW_CF_URL : `https://${RAW_CF_URL}`) : '';
+const HUB_VERSION = (() => {
+  try { return fs.readFileSync(path.join(__dirname, '..', 'VERSION'), 'utf8').trim() || 'unknown'; }
+  catch { return 'unknown'; }
+})();
+const completion = createCompletionHandler(STATE_DIR, {
+  tunnel: AUTH_MODE !== 'none' && HOST === '127.0.0.1' ? CF_URL : '',
+});
 
 fs.mkdirSync(STATE_DIR, { recursive: true, mode: 0o700 });
 
@@ -243,18 +251,6 @@ function clientInfo(req) {
   return `${dev} · ${via} ${ip}${cc}`;
 }
 
-function isLocalhost(req) {
-  const addr = req.socket.remoteAddress || '';
-  return addr === '127.0.0.1' || addr === '::1' || addr === '::ffff:127.0.0.1';
-}
-
-function isDirectLocalhost(req) {
-  const host = String(req.headers.host || '');
-  return isLocalhost(req) && /^(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$/i.test(host) &&
-    (!req.headers.origin || req.headers.origin === 'http://' + host) &&
-    !req.headers['cf-connecting-ip'] && !req.headers['cf-ray'] && !req.headers['x-forwarded-for'];
-}
-
 function voiceOrigin(req) {
   const origin = req.headers.origin;
   if (!origin) return false;
@@ -298,30 +294,6 @@ function createChallenge(extra = {}) {
   const ch = crypto.randomBytes(32).toString('base64url');
   webauthnChallenges.set(ch, { ...extra, exp: now + 5 * 60 * 1000 });
   return ch;
-}
-
-function readJsonBody(req, maxBytes = 65536) {
-  return new Promise((resolve, reject) => {
-    let size = 0;
-    const chunks = [];
-    req.on('data', (c) => {
-      size += c.length;
-      if (size > maxBytes) {
-        reject(new Error('too large'));
-        req.destroy();
-        return;
-      }
-      chunks.push(c);
-    });
-    req.on('end', () => {
-      try {
-        resolve(JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}'));
-      } catch {
-        reject(new Error('invalid json'));
-      }
-    });
-    req.on('error', reject);
-  });
 }
 
 function readFormBody(req, maxBytes = 4096) {
@@ -372,11 +344,19 @@ function issueSessionCookie(req, did) {
   return `hihi_sess=${cookieVal}; Path=/; HttpOnly; SameSite=Lax; Max-Age=2592000${isHttps ? '; Secure' : ''}`;
 }
 
-async function findContainer(container) {
-  const list = await listRemoteContainers();
-  const match = list.find((c) => c.name === container);
-  return match && match.workspace ? match : null;
+function workspaceInfo(item) {
+  const homeDir = process.env.HOME || '';
+  const rawWs = item.workspace || '';
+  const shortWs = !rawWs ? ''
+    : rawWs === homeDir ? '~'
+    : (homeDir && rawWs.startsWith(`${homeDir}/`)) ? `~/${rawWs.slice(homeDir.length + 1)}`
+    : rawWs;
+  const title = rawWs ? path.basename(rawWs) : item.name;
+  containerTitles.set(item.name, shortWs || title);
+  return { ...item, workspaceDisplay: shortWs, title };
 }
+
+const findContainer = (container) => findWorkspace(container, undefined, { fresh: true }).then(workspaceInfo, () => null);
 
 function sanitizeImportName(name) {
   const clean = path.basename(String(name || '')).replace(/[\r\n\0/\\]/g, '_').trim();
@@ -385,18 +365,6 @@ function sanitizeImportName(name) {
 
 // Stream to a private staging file. The agent must never see a half-uploaded image.
 const MAX_IMPORT_BYTES = 32 * 1024 * 1024;
-
-async function* uploadBytes(req) {
-  let size = 0;
-  for await (const chunk of req.iterator({ destroyOnReturn: false })) {
-    size += chunk.length;
-    if (size > MAX_IMPORT_BYTES) {
-      req.resume();
-      throw new RangeError('upload too large');
-    }
-    yield chunk;
-  }
-}
 
 async function importFile(req, res) {
   const fail = (status, error) => jsonRes(res, status, { error });
@@ -407,7 +375,7 @@ async function importFile(req, res) {
     container = req.headers['x-hihi-container'];
     try { name = decodeURIComponent(req.headers['x-hihi-filename'] || ''); }
     catch { return fail(400, 'Invalid filename.'); }
-    data = uploadBytes(req);
+    data = requestBytes(req, MAX_IMPORT_BYTES);
   } else if (mime === 'application/json') {
     // Existing browser tabs may still submit the original JSON payload.
     let body;
@@ -485,47 +453,14 @@ ${msg}
 </form>`;
 }
 
-function listRemoteContainers() {
-  return new Promise((resolve) => {
-    execFile(
-      'docker',
-      [
-        'ps', '--no-trunc',
-        '--filter', 'label=hihi.owner=' + OWNER,
-        '--filter', 'label=hihi.remote=1',
-        '--format', '{{.Names}}\t{{.Status}}\t{{.Label "hihi.workspace"}}\t{{.ID}}',
-      ],
-      { timeout: 4000 },
-      (err, stdout) => {
-        if (err) return resolve([]);
-        containerTitles.clear();
-        if (!stdout) return resolve([]);
-        const items = stdout
-          .trim()
-          .split('\n')
-          .filter(line => /^hihi-cli-\d{5}\t[^\t]*\t\/[^\t]*\t[0-9a-f]{64}$/.test(line))
-          .map((line) => {
-            const [name, status, workspace, id] = line.split('\t');
-            const homeDir = process.env.HOME || '';
-            const rawWs = workspace || '';
-            const shortWs = !rawWs ? ''
-              : rawWs === homeDir ? '~'
-              : (homeDir && rawWs.startsWith(`${homeDir}/`)) ? `~/${rawWs.slice(homeDir.length + 1)}`
-              : rawWs;
-            const title = rawWs ? path.basename(rawWs) : name;
-            containerTitles.set(name, shortWs || title);
-            return {
-              name, id,
-              status: status || 'running',
-              workspace: rawWs,
-              workspaceDisplay: shortWs,
-              title,
-            };
-          });
-        resolve(items);
-      }
-    );
-  });
+async function listRemoteContainers() {
+  try {
+    const items = await workspaces(undefined, { fresh: false });
+    containerTitles.clear();
+    return items.map(workspaceInfo);
+  } catch {
+    return [];
+  }
 }
 
 // --- Minimal RFC 6455 WebSocket helper ---
@@ -561,7 +496,6 @@ function wsPong(socket, data) {
 }
 
 const MAX_WS_PAYLOAD = 2 * 1024 * 1024;
-const MAX_RPC_BYTES = 16 * 1024 * 1024;
 
 function attachWsDecoder(socket, onMessage, onClose, audio = false) {
   let buf = Buffer.alloc(0);
@@ -635,39 +569,15 @@ class PiSession {
     this.containerName = containerName;
     this.id = id;
     this.clients = new Set();
-    this.proc = null;
-    this.stdoutBuf = Buffer.alloc(0);
     this.turnStart = 0;
-    this.start();
-  }
-
-  start() {
-    if (this.proc) return;
-    logEvent('pi started', this.containerName);
-    this.proc = spawn('docker', ['exec', '-i', this.id, 'pi', '--mode', 'rpc'], {
-      stdio: ['pipe', 'pipe', 'pipe'],
-    });
-
-    this.proc.on('error', () => logEvent('docker exec failed', this.containerName));
-    this.proc.stdin.on('error', () => this.proc?.kill());
-    this.proc.stdout.on('data', (chunk) => {
-      if (this.stdoutBuf.length + chunk.length > MAX_RPC_BYTES) {
-        logEvent('RPC response exceeded limit', this.containerName);
-        return this.proc?.kill();
-      }
-      this.stdoutBuf = Buffer.concat([this.stdoutBuf, chunk]);
-      let idx;
-      while ((idx = this.stdoutBuf.indexOf(0x0a)) !== -1) {
-        let lineBuf = this.stdoutBuf.subarray(0, idx);
-        this.stdoutBuf = this.stdoutBuf.subarray(idx + 1);
-        if (lineBuf.length > 0 && lineBuf[lineBuf.length - 1] === 0x0d) {
-          lineBuf = lineBuf.subarray(0, lineBuf.length - 1);
-        }
-        const line = lineBuf.toString('utf8');
-        if (!line) continue;
-        this.logActivity(line);
-        this.broadcast(line);
-      }
+    const { child, output, send } = openPi({ id, interactive: true });
+    this.proc = child;
+    this.send = send;
+    logEvent('pi started', containerName);
+    child.on('error', () => logEvent('docker exec failed', containerName));
+    this.forward(output).catch(() => {
+      logEvent('RPC response failed or exceeded limit', containerName);
+      child.kill();
     });
 
     this.proc.stderr.on('data', (chunk) => {
@@ -685,6 +595,13 @@ class PiSession {
       if (sessions.get(this.containerName) === this) sessions.delete(this.containerName);
       for (const sock of this.clients) sock.destroy();
     });
+  }
+
+  async forward(output) {
+    for await (const line of output) {
+      this.logActivity(line);
+      this.broadcast(line);
+    }
   }
 
   logActivity(line) {
@@ -712,13 +629,13 @@ class PiSession {
     }
   }
 
-  sendCommand(rawJsonLine) {
-    if (!this.proc || this.proc.stdin.destroyed) return;
+  sendCommand(command) {
+    if (!this.proc?.stdin.writable) return;
     if (this.proc.stdin.writableLength > MAX_WS_PAYLOAD) {
       this.broadcast(JSON.stringify({ type: 'hub_stderr', message: 'Pi is busy. Retry this command.' }));
       return;
     }
-    this.proc.stdin.write(rawJsonLine.replace(/\r?\n/g, '') + '\n');
+    this.send(command);
   }
 
   addClient(sock, device) {
@@ -726,19 +643,14 @@ class PiSession {
     const voiceChannel = bindVoice(sock, this.id, device);
     wsSend(sock, JSON.stringify({ type: 'hub_ready', container: this.containerName, voiceChannel }));
     // Fetch fresh state, models, and messages from Pi
-    this.sendCommand(JSON.stringify({ id: `hub-state-${Date.now()}`, type: 'get_state' }));
-    this.sendCommand(JSON.stringify({ id: `hub-models-${Date.now()}`, type: 'get_available_models' }));
-    this.sendCommand(JSON.stringify({ id: `hub-msgs-${Date.now()}`, type: 'get_messages' }));
+    this.sendCommand({ id: `hub-state-${Date.now()}`, type: 'get_state' });
+    this.sendCommand({ id: `hub-models-${Date.now()}`, type: 'get_available_models' });
+    this.sendCommand({ id: `hub-msgs-${Date.now()}`, type: 'get_messages' });
   }
 
   removeClient(sock) {
     this.clients.delete(sock);
   }
-}
-
-function jsonRes(res, status, data) {
-  res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
-  res.end(JSON.stringify(data));
 }
 
 function crc32(buf) {
@@ -859,15 +771,19 @@ function workspaceDir(workspace, ...parts) {
   return dir;
 }
 
-const server = http.createServer((req, res) => {
-  handleRequest(req, res).catch(() => {
+const server = http.createServer(async (req, res) => {
+  try {
+    const url = new URL(req.url || '/', 'http://localhost');
+    if (url.pathname.startsWith('/v1/')) return await completion.handle(req, res, url);
+    if (appBearer(req)) return jsonRes(res, 403, { error: 'App-only authorization' });
+    await handleRequest(req, res, url);
+  } catch {
     if (res.headersSent) res.destroy();
     else jsonRes(res, 500, { error: 'request failed' });
-  });
+  }
 });
 
-async function handleRequest(req, res) {
-  const url = new URL(req.url || '/', 'http://localhost');
+async function handleRequest(req, res, url) {
 
   // Local-only control endpoints
   if (url.pathname.startsWith('/_local/')) {
@@ -880,6 +796,7 @@ async function handleRequest(req, res) {
         ok: true,
         pid: process.pid,
         port: PORT,
+        version: HUB_VERSION,
         paired: Boolean(state.paired),
         devices: state.devices || [],
         authMode: AUTH_MODE,
@@ -903,6 +820,7 @@ async function handleRequest(req, res) {
     if (['/_local/clear-devices', '/_local/revoke'].includes(url.pathname) && req.method === 'POST') {
       const revoke = url.pathname === '/_local/revoke';
       if (revoke) {
+        completion.revokeAll();
         state.secret = crypto.randomBytes(32).toString('hex');
         state.totpSecret = base32Encode(crypto.randomBytes(20));
         state.totpConfirmed = false;
@@ -1120,7 +1038,7 @@ async function handleRequest(req, res) {
   if (url.pathname === '/api/sessions') {
     if (!authed) return jsonRes(res, 401, { error: 'unauthorized' });
     const list = await listRemoteContainers();
-    return jsonRes(res, 200, { sessions: list.map(({ id, ...item }) => item), importMaxBytes: MAX_IMPORT_BYTES });
+    return jsonRes(res, 200, { sessions: list.map(({ id, ...item }) => item), importMaxBytes: MAX_IMPORT_BYTES, hubVersion: HUB_VERSION });
   }
 
   if (url.pathname === '/api/chat-sessions') {
@@ -1459,6 +1377,7 @@ document.getElementById('pkBtn').onclick = async () => {
 
 server.on('upgrade', (req, socket, head) => {
   socket.on('error', () => socket.destroy());
+  if (appBearer(req)) return socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
   upgrade(req, socket, head).catch(() => socket.destroy());
 });
 async function upgrade(req, socket, head) {
@@ -1566,7 +1485,7 @@ async function upgrade(req, socket, head) {
         } else if (parsed.type === 'abort') {
           logEvent('abort', container);
         }
-        session.sendCommand(msg);
+        session.sendCommand(parsed);
       } catch {}
     },
     () => {
@@ -1578,6 +1497,7 @@ async function upgrade(req, socket, head) {
 }
 
 function shutdown() {
+  completion.close();
   server.close();
   server.closeAllConnections();
   for (const session of sessions.values()) {
