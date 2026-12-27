@@ -2,7 +2,7 @@
 # ---
 # name: remote.sh
 # description: Remote Hub controller for hihi --remote (Mode 1 LAN + Mode 2 Cloudflare).
-# version: 2.1.0
+# version: 2.2.0
 # updated: 2026.12.25
 # ---
 set -euo pipefail
@@ -12,6 +12,7 @@ umask 077
 src="$0"
 case "$src" in */*) ;; *) src=$(command -v "$src" 2>/dev/null || printf '%s' "$0") ;; esac
 REMOTE_DIR=$(cd "$(dirname "$src")" && pwd -P)
+HUB_DIR="$REMOTE_DIR/../hub"
 STATE_DIR="${HIHI_STATE_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/hihi}"
 PORT="${HIHI_REMOTE_PORT:-8765}"
 PID_FILE="$STATE_DIR/remote.pid"
@@ -461,7 +462,7 @@ revoke_sessions() {
         die "cannot revoke while hub is unreachable"
     else
         if [ -f "$STATE_DIR/apps/keys.json" ]; then
-            HIHI_STATE_DIR="$STATE_DIR" node "$REMOTE_DIR/app-cli.mjs" revoke --all
+            HIHI_STATE_DIR="$STATE_DIR" node "$HUB_DIR/app-cli.mjs" revoke --all
         fi
         rm -f "$STATE_DIR/remote.json"
     fi
@@ -482,7 +483,7 @@ cf_setup() {
     svc_url="http://host.docker.internal:$PORT"
     command -v cloudflared >/dev/null 2>&1 && svc_url="http://127.0.0.1:$PORT"
     cfg_file="${XDG_CONFIG_HOME:-$HOME/.config}/hihi/hihi.conf"
-    HIHI_CFG_FILE="$cfg_file" node "$REMOTE_DIR/cf-setup.mjs" "$host" "$svc_url"
+    HIHI_CFG_FILE="$cfg_file" node "$HUB_DIR/cf-setup.mjs" "$host" "$svc_url"
     if hub_running; then printf '[hihi] Restart Remote Hub to use the new hostname.\n'; fi
 }
 

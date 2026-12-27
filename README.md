@@ -1,7 +1,7 @@
 ---
 name: README.md
 description: AI, within your boundaries. Run agents in isolated workspaces on your own machine.
-version: 2.0.0
+version: 2.2.0
 updated: 2026.12.25
 ---
 
@@ -182,7 +182,7 @@ Safe Mode saves the launcher and pins the CLI and VPN images. It does not back u
 
 ## Remote Hub Details
 
-One hihi Hub serves standard capability options: **Agent**, **Files** and **Voice** for paired browser sessions (`hihi remote`), and **Completion** (`GET /v1/models`, `POST /v1/chat/completions`) for external apps using separate Bearer keys. See [remote/APPS.md](remote/APPS.md) for setup and security boundaries.
+One hihi Hub serves standard capability options: **Agent**, **Files** and **Voice** for paired browser sessions (`hihi remote`), and **Completion** (`GET /v1/models`, `POST /v1/chat/completions`) for external apps using separate Bearer keys. See [hub/APPS.md](hub/APPS.md) for setup and security boundaries.
 
 Use `hihi remote setup <host>` for a permanent Cloudflare hostname. Setup verifies account, zone, local tunnel credentials, ingress, and DNS before reuse and refuses conflicting or unverified DNS records.
 

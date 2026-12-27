@@ -2,7 +2,7 @@
 # ---
 # name: hihi
 # description: Disposable Docker sandbox launcher for CLI agents behind Surfshark WireGuard.
-# version: 2.1.0
+# version: 2.2.0
 # updated: 2026.12.25
 # ---
 set -euo pipefail
@@ -184,9 +184,17 @@ replace_entry() {
 validate_tree() {
     local base="$1" f
     for f in VERSION hihi config/{hihi,packages}.conf{,.template} container/{cli,vpn,browser}.Dockerfile \
-             agents/{AGENTS,ENVIRONMENT}.md agents/skills/hihi-browser/SKILL.md remote/{hub.mjs,cf-setup.mjs,qr.mjs,ui.html,remote.sh} schedule/schedule.sh; do
+             agents/{AGENTS,ENVIRONMENT}.md agents/skills/hihi-browser/SKILL.md remote/{hub.mjs,qr.mjs,ui.html,remote.sh} schedule/schedule.sh; do
         [ -s "$base/$f" ] || die "incomplete installation: $f"
     done
+    # Older recovery snapshots predate the hub/ extraction.
+    if [ -d "$base/hub" ]; then
+        for f in hub/cf-setup.mjs hub/sandbox.mjs hub/app.mjs hub/app-cli.mjs hub/APPS.md; do
+            [ -s "$base/$f" ] || die "incomplete installation: $f"
+        done
+    else
+        [ -s "$base/remote/cf-setup.mjs" ] || die "incomplete installation: remote/cf-setup.mjs"
+    fi
     [[ "$(read_version_file "$base/VERSION")" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "invalid VERSION"
     # Older recovery snapshots may predate math or voice support.
     if grep -Fq '/temml.min.js' "$base/remote/ui.html"; then
@@ -199,11 +207,6 @@ validate_tree() {
             [ -s "$base/remote/$f" ] || die "incomplete installation: remote/$f"
         done
     fi
-    if grep -Fq 'app-cli.mjs' "$base/hihi"; then
-        for f in "${app_files[@]}"; do
-            [ -s "$base/remote/$f" ] || die "incomplete installation: remote/$f"
-        done
-    fi
     for f in hihi remote/remote.sh schedule/schedule.sh; do
         [ -x "$base/$f" ] && bash -n "$base/$f" || die "invalid launcher: $f"
     done
@@ -212,6 +215,9 @@ validate_tree() {
     done
     if command -v node >/dev/null 2>&1; then
         for f in "$base/remote/"*.mjs; do node --check "$f"; done
+        if [ -d "$base/hub" ]; then
+            for f in "$base/hub/"*.mjs; do node --check "$f"; done
+        fi
     fi
 }
 
@@ -237,11 +243,11 @@ prepare_install() {
     done
     if [ "$source" = "$INSTALL_DIR" ]; then
         cp "$source/config/"*.conf "$source/config/"*.template "$SHARE_DIR/config/"
-        cp -R "$source/agents" "$source/remote" "$source/schedule" "$source/VERSION" "$SHARE_DIR/"
+        cp -R "$source/agents" "$source/hub" "$source/remote" "$source/schedule" "$source/VERSION" "$SHARE_DIR/"
         cp "$BIN" "$SHARE_DIR/hihi"
     else
         cp "$source/config/"*.conf "$source/template/"*.template "$SHARE_DIR/config/"
-        cp -R "$source/agents" "$source/remote" "$source/schedule" "$source/VERSION" "$source/hihi" "$SHARE_DIR/"
+        cp -R "$source/agents" "$source/hub" "$source/remote" "$source/schedule" "$source/VERSION" "$source/hihi" "$SHARE_DIR/"
     fi
     chmod 755 "$SHARE_DIR/hihi"
     # Existing verified recovery snapshots can predate schedule progress.
@@ -295,7 +301,7 @@ commit_install() {
     mkdir -p "$CFG_DIR/settings/pi"
     chmod 700 "$CFG_DIR/settings" "$CFG_DIR/settings/pi"
     seed_config "$CFG_DIR"
-    for f in container config agents remote schedule VERSION; do
+    for f in container config agents hub remote schedule VERSION; do
         replace_entry "$SHARE_DIR/$f" "$INSTALL_DIR/$f"
     done
     if [ -f "$stage/source_dir" ]; then
@@ -501,8 +507,8 @@ ensure_image() {
     [ "${HIHI_SAFE:-0}" != 1 ] || return 0
     [ -f "$df" ] || die "missing $df"
     local app_sources=() f
-    if [ "$df" = "$SHARE_DIR/container/cli.Dockerfile" ] && [ -f "$SHARE_DIR/remote/app-cli.mjs" ]; then
-        for f in "${app_files[@]}"; do app_sources+=("$SHARE_DIR/remote/$f"); done
+    if [ "$df" = "$SHARE_DIR/container/cli.Dockerfile" ] && [ -f "$SHARE_DIR/hub/app-cli.mjs" ]; then
+        for f in "${app_files[@]}"; do app_sources+=("$SHARE_DIR/hub/$f"); done
     fi
     cur=$({ cat "$df" ${extra:+"$extra"} ${app_sources[@]:+"${app_sources[@]}"} && printf '%s' "$base"; } | "${HASH_CMD[@]}" | awk '{print $1}')
     if info=$(docker image inspect -f '{{.Id}}|{{index .Config.Labels "hihi.owner"}}|{{index .Config.Labels "hihi.hash"}}' "$name" 2>/dev/null); then
@@ -923,7 +929,7 @@ uninstall_hihi() {
     stop_containers all
     prune_resources uninstall
     # Only installed program entries are disposable, not state, logs or credentials.
-    for f in container config agents remote schedule VERSION safe; do rm -rf "${INSTALL_DIR:?}/$f"; done
+    for f in container config agents hub remote schedule VERSION safe; do rm -rf "${INSTALL_DIR:?}/$f"; done
     rm -f "$BIN" "$STATE_DIR/source_dir"
     printf '[hihi] uninstalled. Kept %s and %s (including schedules and logs).\n' "$(short_path "$CFG_DIR")" "$(short_path "$STATE_DIR")"
 }
@@ -938,7 +944,10 @@ save_safe() {
     tree="$stage/safe"
     mkdir "$tree"
     cp "$BIN" "$tree/hihi"
-    for f in container config agents remote schedule VERSION; do cp -R "$INSTALL_DIR/$f" "$tree/"; done
+    for f in container config agents hub remote schedule VERSION; do
+        [ -d "$INSTALL_DIR/$f" ] || [ -f "$INSTALL_DIR/$f" ] || continue
+        cp -R "$INSTALL_DIR/$f" "$tree/"
+    done
     validate_tree "$tree"
     CLI_IMAGE=${CLI_IMAGE:-hihi-cli:latest}
     [ "$CLI_IMAGE" != "$VPN_IMAGE" ] || die "CLI and VPN images must differ"
@@ -1073,8 +1082,8 @@ fi
 if [ "$mode" = app ]; then
     [ "$remote" = 0 ] || die "app is a host command"
     command -v node >/dev/null 2>&1 || die "Node.js 22.19+ required for hihi app"
-    app_dir="$SHARE_DIR/remote"
-    if [ -f "$SCRIPT_DIR/container/vpn.Dockerfile" ]; then app_dir="$SCRIPT_DIR/remote"; fi
+    app_dir="$SHARE_DIR/hub"
+    if [ -f "$SCRIPT_DIR/container/vpn.Dockerfile" ]; then app_dir="$SCRIPT_DIR/hub"; fi
     [ -s "$app_dir/app-cli.mjs" ] || die "missing App runtime (update hihi)"
     load_kv cfg "$CFG_DIR/hihi.conf"
     app_env=()

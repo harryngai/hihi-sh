@@ -2,7 +2,7 @@
 # ---
 # name: smoke.sh
 # description: Syntax and sandboxed smoke tests for hihi and schedule.sh.
-# version: 2.0.0
+# version: 2.2.0
 # updated: 2026.12.25
 # ---
 set -euo pipefail
@@ -20,7 +20,7 @@ done
 sh -n "$ROOT_DIR/container/cli.scripts/hihi" || fail "sh -n container/cli.scripts/hihi"
 sh -n "$ROOT_DIR/container/browser.scripts/entrypoint.sh" || fail "sh -n container/browser.scripts/entrypoint.sh"
 node --check "$ROOT_DIR/container/cli.scripts/hihi-cdp" || fail "node --check container/cli.scripts/hihi-cdp"
-for f in "$ROOT_DIR/remote/"*.mjs; do
+for f in "$ROOT_DIR/remote/"*.mjs "$ROOT_DIR/hub/"*.mjs; do
     node --check "$f" || fail "node --check $f"
 done
 awk '/^#!\/bin\/sh/{p=1} /^HIHI_EOF$/{p=0} p' "$ROOT_DIR/container/vpn.Dockerfile" | sh -n

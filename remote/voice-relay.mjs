@@ -1,13 +1,13 @@
 // ---
 // name: voice-relay.mjs
 // description: Short-lived, device-bound pipes to the selected voice adapter in a verified Pi container.
-// version: 2.0.0
+// version: 2.2.0
 // updated: 2026.12.25
 // ---
 import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { callEvent, gatewayCallId, gatewaySetup, providerExit, safeAccess, validCall, voiceProviders } from './gemini.mjs';
-import { execWorkspace, readBody } from './sandbox.mjs';
+import { execWorkspace, readBody } from '../hub/sandbox.mjs';
 
 // The workspace Node may predate import.meta.main. Always invoke the adapter
 // explicitly in --eval, never when this Hub imports its trusted descriptors.

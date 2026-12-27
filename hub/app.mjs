@@ -1,7 +1,7 @@
 // ---
 // name: app.mjs
 // description: Completion option for the hihi Hub: scoped Bearer keys (keys.json) and OpenAI-compatible /v1/ routes.
-// version: 2.1.0
+// version: 2.2.0
 // updated: 2026.12.25
 // ---
 import { createHash, randomUUID } from 'node:crypto';
@@ -239,20 +239,21 @@ export function createCompletionHandler(stateDir, { tunnel = '', workspacePi = f
     res.setHeader('Cache-Control', 'no-store');
     res.setHeader('X-Content-Type-Options', 'nosniff');
     const h = req.headers;
-    const reqOrigin = `https://${h.host}`;
+    const reqOrigin = `https://${String(h.host || '').toLowerCase()}`;
     const cfProxied = loopback(req) && Boolean(h['cf-ray']) && Boolean(h['cf-connecting-ip']) && h['x-forwarded-proto'] === 'https';
-    const named = Boolean(tunnel) && cfProxied && reqOrigin === tunnel;
+    const namedGlobal = Boolean(tunnel) && cfProxied && reqOrigin === tunnel.toLowerCase();
     const quick = cfProxied && QUICK_HOST_RE.test(reqOrigin);
 
     // Reject browser Origin headers so long-lived Bearer keys are never embedded in frontend code.
-    if (h.origin !== undefined || !(named || quick || isDirectLocalhost(req))) {
+    if (h.origin !== undefined || !(cfProxied || isDirectLocalhost(req))) {
       return apiError(res, 403, 'secure_transport_required', 'Use direct localhost or an authorised HTTPS tunnel.');
     }
     const token = BEARER_RE.exec(String(h.authorization || ''))?.[1];
     const device = token && storage()?.authenticate(token);
-    const namedOk = named && Boolean(device?.tunnel);
-    const quickOk = quick && Boolean(device?.quickUrl) && device.quickUrl === reqOrigin;
-    if (!device || ((named || quick) && !(namedOk || quickOk)) || !(device.capabilities || ['completion']).includes('completion')) {
+    const deviceHost = device?.hostname ? `https://${String(device.hostname).replace(/^https?:\/\//i, '').replace(/\/+$/, '').toLowerCase()}` : '';
+    const namedOk = (namedGlobal && Boolean(device?.tunnel)) || (cfProxied && Boolean(deviceHost) && reqOrigin === deviceHost);
+    const quickOk = quick && Boolean(device?.quickUrl) && device.quickUrl.toLowerCase() === reqOrigin;
+    if (!device || (cfProxied && !(namedOk || quickOk)) || !(device.capabilities || ['completion']).includes('completion')) {
       return apiError(res, 401, 'unauthorized', 'Invalid or unauthorised API key.');
     }
 

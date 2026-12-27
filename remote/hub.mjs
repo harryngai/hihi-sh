@@ -1,7 +1,7 @@
 // ---
 // name: hub.mjs
 // description: Zero-dependency HTTP/WebSocket Remote Hub for hihi --remote containers.
-// version: 2.0.0
+// version: 2.2.0
 // updated: 2026.12.25
 // ---
 
@@ -14,8 +14,8 @@ import { pipeline } from 'node:stream/promises';
 import zlib from 'node:zlib';
 import { fileURLToPath } from 'node:url';
 import { buildMatrix } from './qr.mjs';
-import { appBearer, createCompletionHandler } from './app.mjs';
-import { findWorkspace, isDirectLocalhost, jsonRes, MAX_RPC_BYTES, openPi, readJsonBody, requestBytes, workspaces } from './sandbox.mjs';
+import { appBearer, createCompletionHandler } from '../hub/app.mjs';
+import { attachWsDecoder, findWorkspace, isDirectLocalhost, jsonRes, MAX_RPC_BYTES, MAX_WS_PAYLOAD, openPi, readJsonBody, requestBytes, workspaces, wsSend } from '../hub/sandbox.mjs';
 import { bindVoice, voiceRequest, voiceTarget, listen } from './voice-relay.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -461,104 +461,6 @@ async function listRemoteContainers() {
   } catch {
     return [];
   }
-}
-
-// --- Minimal RFC 6455 WebSocket helper ---
-function wsSend(socket, text) {
-  if (socket.destroyed || !socket.writable) return;
-  const payload = Buffer.from(text, 'utf8');
-  const len = payload.length;
-  if (socket.writableLength + len > MAX_RPC_BYTES) return socket.destroy();
-  let header;
-  if (len < 126) {
-    header = Buffer.alloc(2);
-    header[0] = 0x81;
-    header[1] = len;
-  } else if (len < 65536) {
-    header = Buffer.alloc(4);
-    header[0] = 0x81;
-    header[1] = 126;
-    header.writeUInt16BE(len, 2);
-  } else {
-    header = Buffer.alloc(10);
-    header[0] = 0x81;
-    header[1] = 127;
-    header.writeBigUInt64BE(BigInt(len), 2);
-  }
-  socket.write(Buffer.concat([header, payload]));
-}
-
-function wsPong(socket, data) {
-  if (socket.destroyed || !socket.writable) return;
-  const len = Math.min(data.length, 125);
-  const header = Buffer.from([0x8a, len]);
-  socket.write(Buffer.concat([header, data.subarray(0, len)]));
-}
-
-const MAX_WS_PAYLOAD = 2 * 1024 * 1024;
-
-function attachWsDecoder(socket, onMessage, onClose, audio = false) {
-  let buf = Buffer.alloc(0);
-  socket.on('data', (chunk) => {
-    if (buf.length + chunk.length > MAX_WS_PAYLOAD + 14) {
-      socket.destroy();
-      return;
-    }
-    buf = Buffer.concat([buf, chunk]);
-    while (buf.length >= 2) {
-      const b0 = buf[0];
-      const b1 = buf[1];
-      const opcode = b0 & 0x0f;
-      const masked = (b1 & 0x80) !== 0;
-      if (!masked || (b0 & 0xf0) !== 0x80) return socket.destroy();
-      let len = b1 & 0x7f;
-      let off = 2;
-      if (len === 126) {
-        if (buf.length < 4) return;
-        len = buf.readUInt16BE(2);
-        off = 4;
-      } else if (len === 127) {
-        if (buf.length < 10) return;
-        const bigLen = buf.readBigUInt64BE(2);
-        if (bigLen > BigInt(MAX_WS_PAYLOAD)) {
-          socket.destroy();
-          return;
-        }
-        len = Number(bigLen);
-        off = 10;
-      }
-      if (len > MAX_WS_PAYLOAD || (audio && len > 1600)) {
-        socket.destroy();
-        return;
-      }
-      const need = off + (masked ? 4 : 0) + len;
-      if (buf.length < need) return;
-      let payload = buf.subarray(off + (masked ? 4 : 0), need);
-      if (masked) {
-        const mask = buf.subarray(off, off + 4);
-        const unmasked = Buffer.allocUnsafe(len);
-        for (let i = 0; i < len; i++) unmasked[i] = payload[i] ^ mask[i & 3];
-        payload = unmasked;
-      }
-      buf = buf.subarray(need);
-      if (opcode === 0x8) {
-        socket.end();
-        return;
-      }
-      if (opcode === 0x9) {
-        wsPong(socket, payload);
-        continue;
-      }
-      if (audio) {
-        if (opcode !== 0x2 || len !== 1600) return socket.destroy();
-        onMessage(payload);
-      } else if (opcode === 0x1 || opcode === 0x0) {
-        onMessage(payload.toString('utf8'));
-      }
-    }
-  });
-  socket.once('close', onClose);
-  socket.setTimeout(75000, () => socket.destroy());
 }
 
 // --- Persistent Pi RPC bridge per container ---

@@ -1,7 +1,7 @@
 // ---
 // name: apps.test.mjs
 // description: Offline checks for per-folder hihi app setup/on/off/ask, /v1/ completions, keys.json and credential isolation.
-// version: 2.1.0
+// version: 2.2.0
 // updated: 2026.12.25
 // ---
 import assert from 'node:assert/strict';
@@ -17,7 +17,7 @@ import test from 'node:test';
 import { startHub } from './fixtures/remote-hub.mjs';
 
 const launcher = fileURLToPath(new URL('../hihi', import.meta.url));
-const appCli = fileURLToPath(new URL('../remote/app-cli.mjs', import.meta.url));
+const appCli = fileURLToPath(new URL('../hub/app-cli.mjs', import.meta.url));
 const testTimeout = { timeout: 15000 };
 const keyFile = (root, name) => join(root, `${name}.key`);
 const execFileAsync = promisify(execFile);
@@ -127,6 +127,20 @@ test('per-folder setup, on, ask, ls, key, off and revoke work without SQLite war
   assert.equal(await rawGet(hub.origin, '/v1/models', cfHeaders('other-demo.trycloudflare.com')), 401);
   assert.equal(await rawGet(hub.origin, '/v1/models', cfHeaders('exact-demo.trycloudflare.com')), 200);
 
+  // Per-folder named hostnames stay strictly bound to each folder's key.
+  const finProject = join(home, 'my-fin');
+  fs.mkdirSync(finProject);
+  await cli(['setup', 'pet.example.test', '--container', 'hihi-cli-00001', '--model', 'offline/mock'], { cwd: project });
+  const fin = await cli(['setup', 'fin.example.test', '--container', 'hihi-cli-00002', '--model', 'offline/mock'], { cwd: finProject });
+  assert.match(fin.stdout, /host:\s+https:\/\/fin\.example\.test\/v1/);
+  const finKey = (await cli(['key', '--show'], { cwd: finProject })).stdout.trim();
+  const hostReq = (key, Host) => ({ Authorization: `Bearer ${key}`, Host, 'CF-Ray': 'abc', 'CF-Connecting-IP': '1.2.3.4', 'X-Forwarded-Proto': 'https' });
+  assert.equal(await rawGet(hub.origin, '/v1/models', hostReq(rawKey, 'pet.example.test')), 200);
+  assert.equal(await rawGet(hub.origin, '/v1/models', hostReq(rawKey, 'fin.example.test')), 401);
+  assert.equal(await rawGet(hub.origin, '/v1/models', hostReq(finKey, 'fin.example.test')), 200);
+  assert.equal(await rawGet(hub.origin, '/v1/models', hostReq(finKey, 'pet.example.test')), 401);
+
+  await cli(['revoke', 'my-fin']);
   await cli(['revoke'], { cwd: project });
   assert.equal(fs.existsSync(keyPath), false);
   assert.equal(await rawGet(hub.origin, '/v1/models', { Authorization: `Bearer ${rawKey}` }), 401);
