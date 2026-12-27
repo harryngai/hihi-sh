@@ -1,7 +1,7 @@
 // ---
 // name: apps.test.mjs
 // description: Offline checks for hihi api / hihi setup api, /v1/ completions, keys.json and credential isolation.
-// version: 2.3.0
+// version: 2.3.1
 // updated: 2026.12.25
 // ---
 import assert from 'node:assert/strict';
@@ -92,9 +92,10 @@ test('per-folder api start, ask, ls, key and revoke work without SQLite warnings
   fs.mkdirSync(project, { recursive: true });
 
   const s = await cli(['--model', 'offline/mock'], { cwd: project });
-  assert.match(s.stdout, /Configured API 'project-1'/);
+  assert.match(s.stdout, /configured project-1/);
   assert.match(s.stdout, /hihi_v1_/);
   assert.match(s.stdout, /http:\/\/127\.0\.0\.1:/);
+  assert.match(s.stdout, /\n\n$/);
   assert.doesNotMatch(s.stderr, /ExperimentalWarning|SQLite/i);
   assert.deepEqual(fs.readdirSync(project), []);
   assert.equal(fs.statSync(join(home, 'apps', 'keys.json')).mode & 0o777, 0o600);
@@ -127,7 +128,7 @@ test('per-folder api start, ask, ls, key and revoke work without SQLite warnings
   fs.mkdirSync(finProject, { recursive: true });
   await cli(['setup', 'pet.example.test', '--model', 'offline/mock'], { cwd: project });
   const fin = await cli(['setup', 'fin.example.test', '--model', 'offline/mock'], { cwd: finProject });
-  assert.match(fin.stdout, /host:\s+https:\/\/fin\.example\.test\/v1/);
+  assert.match(fin.stdout, /host\s+https:\/\/fin\.example\.test\/v1/);
   const finKey = (await cli(['key'], { cwd: finProject })).stdout.trim();
   const hostReq = (key, Host) => ({ Authorization: `Bearer ${key}`, Host, 'CF-Ray': 'abc', 'CF-Connecting-IP': '1.2.3.4', 'X-Forwarded-Proto': 'https' });
   assert.equal(await rawGet(hub.origin, '/v1/models', hostReq(rawKey, 'pet.example.test')), 200);

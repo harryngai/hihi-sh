@@ -1,7 +1,7 @@
 // ---
 // name: sandbox.mjs
 // description: Shared HTTP/WebSocket transport helpers, owner-verified Docker sandbox discovery and Pi RPC bridge.
-// version: 2.2.0
+// version: 2.3.1
 // updated: 2026.12.25
 // ---
 import { execFile, spawn } from 'node:child_process';
@@ -258,7 +258,7 @@ export function openPi({ id, interactive = false, model, workspacePi = false }) 
       RESTRICTED_SYSTEM
     );
   }
-  const stdio = ['pipe', 'pipe', interactive ? 'pipe' : 'ignore'];
+  const stdio = ['pipe', 'pipe', 'pipe'];
   const child =
     workspacePi && !interactive
       ? spawn('pi', args, { cwd: '/tmp', stdio })
@@ -280,6 +280,13 @@ export async function completePi({ id, container, model, messages, persona, sign
   let started = false;
   let settled = false;
   let answer = '';
+  let stderrText = '';
+  child.stderr?.on('data', (chunk) => {
+    if (stderrText.length < 512) stderrText += chunk.toString('utf8').slice(0, 512 - stderrText.length);
+  });
+  const stderrClosed = child.stderr
+    ? new Promise((resolve) => child.once('close', resolve))
+    : Promise.resolve();
   const stop = () => {
     if (child.stdin.writable) child.stdin.end(settled ? '' : '{"type":"abort"}\n');
     setTimeout(() => {
@@ -323,7 +330,9 @@ export async function completePi({ id, container, model, messages, persona, sign
         return answer;
       }
     }
-    fail('pi_unavailable');
+    await Promise.race([stderrClosed, new Promise((r) => setTimeout(r, 150))]);
+    const detail = stderrText.replace(/[\x00-\x1f\x7f-\x9f]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 240);
+    fail(detail ? `pi_unavailable: ${detail}` : 'pi_unavailable');
   } finally {
     signal.removeEventListener('abort', stop);
     child.stdout.resume();

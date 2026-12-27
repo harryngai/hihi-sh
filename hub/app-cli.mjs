@@ -1,7 +1,7 @@
 // ---
 // name: app-cli.mjs
 // description: Per-folder /v1/ completions CLI (hihi api & hihi setup api) and workspace dev.
-// version: 2.3.0
+// version: 2.3.1
 // updated: 2026.12.25
 // ---
 import { execFile, spawn } from 'node:child_process';
@@ -36,10 +36,12 @@ const shortPath = (p) => {
   return home && p.startsWith(home + '/') ? `~/${p.slice(home.length + 1)}` : p;
 };
 
+const useColor = (stream = process.stdout) => Boolean(stream.isTTY && !process.env.NO_COLOR && process.env.TERM !== 'dumb');
+const paint = (code, s, stream = process.stdout) => (useColor(stream) ? `\x1b[1;${code}m${s}\x1b[0m` : s);
+
 function help() {
   const width = Number(process.env.COLUMNS) || process.stdout.columns || 80;
-  const color = process.stdout.isTTY && !process.env.NO_COLOR && process.env.TERM !== 'dumb';
-  const ink = (code, s) => (color ? `\x1b[1;${code}m${s}\x1b[0m` : s);
+  const ink = (code, s) => paint(code, s);
   const section = (title) => console.log('\n' + ink(36, title));
   const row = (usage, detail) => {
     const column = width >= 72 ? 36 : 22;
@@ -356,15 +358,15 @@ async function setupCommand(db, args) {
 
   if (db.get(appName)) {
     db.update(appName, { ...policy, keyFile });
-    console.log(`Updated API '${appName}' (${ws.name}, ${model}). Existing key kept.`);
+    console.log(`${paint(35, '[hihi-api]')} updated ${paint(32, appName)} (${ws.name}, ${model}). Existing key kept.`);
   } else {
     const createdToken = createKey(db, appName, keyFile, policy);
-    console.log(`Configured API '${appName}' (${ws.name}, ${model}).`);
-    console.log(`  key file: ${shortPath(keyFile)}`);
-    console.log(`  api key:  ${createdToken}`);
-    console.log('  (shown once — keep it private and outside source control)');
+    console.log(`${paint(35, '[hihi-api]')} configured ${paint(32, appName)} (${ws.name}, ${model})`);
+    console.log(`  ${paint(34, 'key file')}  ${shortPath(keyFile)}`);
+    console.log(`  ${paint(34, 'api key')}   ${paint(33, createdToken)}`);
+    console.log(`  ${paint(33, 'note')}      shown once — keep it private and outside source control`);
   }
-  if (hostname) console.log(`  host:     https://${hostname.replace(/^https?:\/\//i, '')}/v1`);
+  if (hostname) console.log(`  ${paint(34, 'host')}      ${paint(36, `https://${hostname.replace(/^https?:\/\//i, '')}/v1`)}`);
   return db.get(appName);
 }
 
@@ -395,13 +397,13 @@ async function startCommand(db, args) {
   }
   await ensureHub();
   const keyFile = entry.keyFile || managedKeyFile(entry.name);
-  console.log(`[hihi-api] ${entry.name} ready`);
-  console.log(`  local:    http://127.0.0.1:${port}/v1`);
-  if (entry.hostname) console.log(`  host:     https://${entry.hostname.replace(/^https?:\/\//i, '')}/v1`);
-  else if (cfUrl && entry.tunnel) console.log(`  tunnel:   ${cfUrl}/v1`);
-  console.log(`  model:    ${entry.model}`);
-  console.log(`  key file: ${shortPath(keyFile)}`);
-  console.log(`\nTry: hihi api ask "Hello"`);
+  console.log(`\n${paint(35, '[hihi-api]')} ${paint(32, entry.name)} ready`);
+  console.log(`  ${paint(34, 'local')}     ${paint(36, `http://127.0.0.1:${port}/v1`)}`);
+  if (entry.hostname) console.log(`  ${paint(34, 'host')}      ${paint(36, `https://${entry.hostname.replace(/^https?:\/\//i, '')}/v1`)}`);
+  else if (cfUrl && entry.tunnel) console.log(`  ${paint(34, 'tunnel')}    ${paint(36, `${cfUrl}/v1`)}`);
+  console.log(`  ${paint(34, 'model')}     ${entry.model}`);
+  console.log(`  ${paint(34, 'key file')}  ${shortPath(keyFile)}`);
+  console.log(`\nTry: ${paint(32, 'hihi api ask "Hello"')}\n`);
 }
 
 function listCommand(db, args) {
@@ -415,13 +417,14 @@ function listCommand(db, args) {
     console.log('No API keys configured. Run hihi api in a project folder.');
     return;
   }
-  console.log(`${'NAME'.padEnd(16)} ${'MODEL'.padEnd(28)} ${'CONTAINER'.padEnd(16)} ${'MODE'.padEnd(8)} FOLDER`);
+  console.log(`${paint(36, 'NAME'.padEnd(16))} ${paint(36, 'MODEL'.padEnd(28))} ${paint(36, 'CONTAINER'.padEnd(16))} ${paint(36, 'MODE'.padEnd(8))} ${paint(36, 'FOLDER')}`);
   for (const r of rows) {
     const mode = r.hostname ? 'tunnel' : r.tunnel ? 'tunnel' : 'local';
     console.log(
-      `${r.name.padEnd(16)} ${String(r.model || '').padEnd(28)} ${String(r.container || '').padEnd(16)} ${mode.padEnd(8)} ${shortPath(r.folder || '')}`
+      `${paint(32, r.name.padEnd(16))} ${String(r.model || '').padEnd(28)} ${String(r.container || '').padEnd(16)} ${mode.padEnd(8)} ${shortPath(r.folder || '')}`
     );
   }
+  console.log('');
 }
 
 async function main([cmd, ...args]) {
@@ -481,6 +484,7 @@ async function main([cmd, ...args]) {
 }
 
 main(process.argv.slice(2)).catch((err) => {
-  console.error(err instanceof AppError ? err.message : 'API command failed. Check the Hub, container and private key path.');
+  const msg = err instanceof AppError ? err.message : 'API command failed. Check the Hub, container and private key path.';
+  console.error(`${paint(31, '[hihi-api]', process.stderr)} ${msg}\n`);
   process.exitCode = 1;
 });
