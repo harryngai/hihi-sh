@@ -70,5 +70,5 @@ echo "Hello" | hihi api dev --model provider/model -- hihi api ask
 - `model` in the request body must match the key's bound `provider/model`, key name, or `"default"`. Unsupported parameters (such as `tools`, `functions`, `temperature`, `max_tokens`) return `400`.
 - Limits: 64 KiB JSON body, 32 messages / 32 KiB total text, 1 active request per key, 4 globally, 12 requests/minute per key, 120-second deadline. Disconnecting aborts the running Pi task.
 - Streaming (`stream: true`) emits standard SSE `chat.completion.chunk` events with 15-second `: keepalive` comments for Cloudflare compatibility.
-- Quick `trycloudflare.com` URLs are pinned to the exact URL started by `hihi app on` and cleared immediately on `hihi app off`.
+- Dedicated hostnames configured via `hihi setup api [host]` are pinned to that folder's key.
 - No automatic model fallback. Provider terms, quotas and billing still apply.
