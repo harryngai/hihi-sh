@@ -1,7 +1,7 @@
 ---
 name: hihi Apps
 description: Per-folder setup/on/off/ask for OpenAI-compatible /v1/ completions via sandboxed Pi.
-version: 2.1.0
+version: 2.3.0
 updated: 2026.12.25
 ---
 
@@ -20,33 +20,33 @@ Every App key grants **Completion only**. It cannot open Remote WebSocket sessio
 
 ## Per-folder quick start (host)
 
-Just like `hihi remote`, configure and run each app from its project folder. Keys and configuration stay outside the folder under `~/.local/state/hihi/apps/` (`keys.json` and `keys/<name>.key`, mode `0600`) so nothing secret lands in Git.
+Just like `hihi remote`, configure and run each API from its project folder. Keys and configuration stay outside the folder under `~/.local/state/hihi/apps/` (`keys.json` and `keys/<name>.key`, mode `0600`) so nothing secret lands in Git.
 
 ```sh
 cd ~/projects/my-app
-hihi app setup       # choose model and optional hostname (auto-picks container if only one runs)
-hihi app on          # ensures Hub is running, starts quick trycloudflare tunnel if available, prints URL
-hihi app ask "Hello" # test using the folder's saved key
-hihi app off         # stops the quick tunnel (keeps the key)
+hihi remote            # ensure the folder's Remote container and Hub are running
+hihi api               # first run asks for model, creates key and prints URL
+hihi api ask "Hello"   # test using the folder's saved key
 ```
 
-Other host commands:
+Other commands:
 
 ```sh
-hihi app ls                 # list configured apps (use --json for machine output)
-hihi app key [NAME]         # print key file path (add --show to print the raw key)
-hihi app revoke [NAME|--all]# revoke key(s) and remove managed key files
-hihi app pair NAME [opts]   # script-friendly setup (--model, --container, --out, --tunnel, --persona)
+hihi api ls                       # list configured API keys (use --json for machine output)
+hihi api key [name] [--path]      # print raw key (or file path with --path)
+hihi api docs                     # read this guide
+hihi setup api [host]             # configure model, key and optional dedicated hostname
+hihi setup api revoke [name|--all]# revoke key(s) and remove managed key files
 ```
 
-`hihi app on --no-tunnel` keeps access on localhost only. `hihi remote off` keeps App keys. `hihi remote revoke` revokes both browser pairings and App keys.
+`hihi stop` stops the Hub and tunnel (keeping API keys). `hihi setup remote revoke` revokes paired mobile devices and API keys.
 
 ## Call `/v1/chat/completions`
 
 Use any standard HTTP client or OpenAI-compatible SDK with `baseURL` set to `http://127.0.0.1:8765/v1` (or the printed tunnel URL + `/v1`):
 
 ```sh
-KEY=$(hihi app key --show)
+KEY=$(hihi api key)
 curl -sS http://127.0.0.1:8765/v1/chat/completions \
   -H "Authorization: Bearer $KEY" \
   -H "Content-Type: application/json" \
@@ -58,7 +58,7 @@ curl -sS http://127.0.0.1:8765/v1/chat/completions \
 Inside a `hihi pi` workspace, test against a temporary loopback `/v1/` server backed by a separate restricted Pi process (never your coding session):
 
 ```sh
-echo "Hello" | hihi app dev --model provider/model -- hihi app ask
+echo "Hello" | hihi api dev --model provider/model -- hihi api ask
 ```
 
 `dev` passes `HIHI_APP_URL` (`http://127.0.0.1:<port>`) and a private temporary `HIHI_APP_KEY_FILE` (mode `0600`) to your command, then deletes the key on exit.

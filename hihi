@@ -2,7 +2,7 @@
 # ---
 # name: hihi
 # description: Disposable Docker sandbox launcher for CLI agents behind Surfshark WireGuard.
-# version: 2.2.0
+# version: 2.3.0
 # updated: 2026.12.25
 # ---
 set -euo pipefail
@@ -715,41 +715,46 @@ stop_containers() {
 }
 
 usage() {
-    printf '\033[1;35mhihi\033[0m \033[2mv%s\033[0m  disposable WireGuard-isolated CLI sandbox\n\n' "$HIHI_VERSION"
-    printf '\033[1;36mUsage:\033[0m\n'
-    printf '  \033[1;32mhihi\033[0m                         Enter interactive bash in container\n'
-    printf '  \033[1;32mhihi pi\033[0m [args...]            Launch pi coding agent directly\n'
-    printf '  \033[1;32mhihi app\033[0m <command>           Manage Completion keys or test /v1/ (hihi app help)\n'
-    printf '  \033[1;32mhihi --\033[0m <cmd...>             Run arbitrary command in container\n'
-    printf '  \033[1;32mhihi status\033[0m (or \033[1;32mls\033[0m) [-v|-w]  Show pairs, VPN, and remote status (-v: full, -w: watch)\n'
-    printf '  \033[1;32mhihi stop\033[0m <id|remote|all>    Stop background container(s)\n'
-    printf '  \033[1;32mhihi update\033[0m [--all]          Update all workspaces (--all: rebuild CLI and VPN without cache)\n'
-    printf '  \033[1;32mhihi install\033[0m                 Sync files, run guided setup, and build images\n'
-    printf '  \033[1;32mhihi safe\033[0m [--save|<args>]    Run last confirmed-good snapshot (or --save current)\n'
-    printf '  \033[1;32mhihi uninstall\033[0m               Remove hihi containers, images, and installed files\n'
+    printf '\033[1;35mhihi\033[0m \033[2mv%s\033[0m  local AI Hub & WireGuard-isolated Docker workspaces\n\n' "$HIHI_VERSION"
+    printf '\033[1;36mHub:\033[0m\n'
+    printf '  \033[1;32mhihi\033[0m / \033[1;32mhihi start\033[0m            Start Hub (if stopped) and show status / QR\n'
+    printf '  \033[1;32mhihi stop\033[0m [id|remote|all]    Stop Hub (or stop specific/all container(s))\n'
+    printf '  \033[1;32mhihi ls\033[0m (or \033[1;32mstatus\033[0m) [-v|-w]  Show pairs, VPN, and Hub status\n\n'
+    printf '\033[1;36mWorkspace (current folder):\033[0m\n'
+    printf '  \033[1;32mhihi bash\033[0m                    Open interactive bash in Docker\n'
+    printf '  \033[1;32mhihi pi\033[0m [args...]            Open Pi coding agent in Docker\n'
+    printf '  \033[1;32mhihi run\033[0m <cmd...>            Run a command in Docker\n'
+    printf '  \033[1;32mhihi remote\033[0m                  Start Remote container for this folder\n'
+    printf '  \033[1;32mhihi browser\033[0m [opts] [url...] Open disposable safe browser (noVNC + VPN)\n'
+    printf '  \033[1;32mhihi api\033[0m                     Start /v1/ API for this folder (hihi api help)\n\n'
+    printf '\033[1;36mAPI helpers:\033[0m\n'
+    printf '  \033[1;32mhihi api ask\033[0m [name] [prompt] Test /v1/chat/completions (--stream | --json)\n'
+    printf '  \033[1;32mhihi api ls\033[0m [--json]         List configured API keys\n'
+    printf '  \033[1;32mhihi api key\033[0m [name] [--path] Print raw key (or file path)\n'
+    printf '  \033[1;32mhihi api docs\033[0m                Read the /v1/ API guide\n\n'
+    printf '\033[1;36mSetup:\033[0m\n'
+    printf '  \033[1;32mhihi setup\033[0m                   Interactive setup menu\n'
+    printf '  \033[1;32mhihi setup remote\033[0m [host]     Configure Cloudflare Named Tunnel and DNS\n'
+    printf '  \033[1;32mhihi setup remote revoke\033[0m     Revoke all paired mobile devices\n'
+    printf '  \033[1;32mhihi setup api\033[0m [host]        Configure /v1/ API model, key & hostname\n'
+    printf '  \033[1;32mhihi setup api revoke\033[0m [name|--all]  Revoke API key(s)\n'
+    printf '  \033[1;32mhihi setup uninstall\033[0m         Remove hihi containers, images, and files\n\n'
+    printf '\033[1;36mAutomation & Maintenance:\033[0m\n'
+    printf '  \033[1;32mhihi schedule\033[0m <sched> <src>  Schedule hihi pi runs (hihi schedule help)\n'
+    printf '  \033[1;32mhihi update\033[0m [--all]          Update shared CLI and VPN images\n'
+    printf '  \033[1;32mhihi safe\033[0m [--save|<args>]    Run last confirmed-good snapshot\n'
     printf '  \033[1;32mhihi help\033[0m                    Show this help\n\n'
-    printf '\033[1;36mRemote:\033[0m\n'
-    printf '  \033[1;32mhihi remote on\033[0m               Start Remote Hub and print QR\n'
-    printf '  \033[1;32mhihi remote off\033[0m              Stop Remote Hub and Cloudflare Tunnel\n'
-    printf '  \033[1;32mhihi remote setup\033[0m [host]     Provision Cloudflare Named Tunnel and DNS\n'
-    printf '  \033[1;32mhihi remote revoke\033[0m           Revoke mobile sessions and App keys\n\n'
-    printf '\033[1;36mSchedule:\033[0m\n'
-    printf '  \033[1;32mhihi schedule\033[0m <sched> <src>  Schedule a prompt file or inline prompt (launchd / cron)\n'
-    printf '  \033[1;32mhihi schedule ls|run|logs|rm|sync\033[0m  Manage tasks (use \x27hihi schedule help\x27)\n\n'
-    printf '\033[1;36mBrowser:\033[0m\n'
-    printf '  \033[1;32mhihi browser\033[0m [opts] [url...] Launch safe disposable browser (noVNC + VPN)\n'
-    printf '  \033[1;36m--port <port>\033[0m                Host loopback port for noVNC UI (default auto)\n'
-    printf '  \033[1;36m--clipboard\033[0m                  Allow host clipboard sync (off by default)\n'
-    printf '  \033[1;36m--download\033[0m                   Mount launch directory ($PWD) at /tmp/Downloads\n\n'
     printf '\033[1;36mOptions:\033[0m\n'
-    printf '  \033[1;36m--path <dir>\033[0m                 Mount specified directory instead of $PWD\n'
-    printf '  \033[1;36m--remote pi\033[0m                  Start remote Pi session in background (--debug for foreground)\n'
+    printf '  \033[1;36m--path <dir>\033[0m                 Target directory (default $PWD)\n'
     printf '  \033[1;36m--vpn on|off\033[0m                 Override HIHI_VPN for this run\n'
-    printf '  \033[1;36m--browser\033[0m                    Attach headless Chromium sidecar (HIHI_BROWSER_CDP) for Pi\n'
-    printf '  \033[1;36m--debug\033[0m                      VPN diagnostics on start, timing on stop, foreground --remote pi, or logs on ls/remote on\n\n'
+    printf '  \033[1;36m--browser\033[0m                    Attach headless Chromium CDP (pi / remote)\n'
+    printf '  \033[1;36m--port <port>\033[0m                Host port for noVNC UI (browser)\n'
+    printf '  \033[1;36m--clipboard\033[0m                  Allow host clipboard sync (browser)\n'
+    printf '  \033[1;36m--download\033[0m                   Mount target directory at /tmp/Downloads (browser)\n'
+    printf '  \033[1;36m--debug\033[0m                      Extra diagnostics on start/stop/ls/remote\n\n'
     printf '\033[1;36mPaths:\033[0m\n'
     printf '  \033[2m~/.config/hihi/hihi.conf\033[0m     User config & WireGuard [Interface]/[Peer]\n'
-    printf '  \033[2m<dir>/.hihi/hihi.conf\033[0m        Project auto-build and explicit environment values\n'
+    printf '  \033[2m<dir>/.hihi/hihi.conf\033[0m        Project auto-build and explicit env values\n'
     printf '  \033[2m<dir>/.hihi/packages.conf\033[0m    Additional apt, npm and pip packages\n'
     printf '  \033[2m<dir>/.chat/pi/\033[0m              Project pi chat sessions\n\n'
 }
@@ -991,11 +996,10 @@ load_safe() {
 
 main() {
 [ -n "${HIHI_CONTAINER:-}" ] && die "already inside a hihi container (use 'hihi' for status/vpn)"
-debug=0 verbose=0 watch=0 remote=0 update_all=0 cli_vpn="" cli_browser="" cli_port="" cli_clipboard="" cli_dl="" cli_dl_pwd=0 cli_path="" cli_args=() mode="shell"
+debug=0 verbose=0 watch=0 remote=0 update_all=0 cli_vpn="" cli_browser="" cli_port="" cli_clipboard="" cli_dl="" cli_dl_pwd=0 cli_path="" cli_args=() mode="hub"
 while [ $# -gt 0 ]; do
     case "$1" in
         --debug) debug=1; shift ;;
-        --remote) remote=1; shift ;;
         --browser) cli_browser=1; shift ;;
         --clipboard) cli_clipboard=1; shift ;;
         --download) cli_dl_pwd=1; shift ;;
@@ -1007,16 +1011,43 @@ while [ $# -gt 0 ]; do
         --path=*) cli_path="${1#*=}"; shift ;;
         --vpn) [ $# -ge 2 ] || die "--vpn requires on|off"; cli_vpn="$2"; shift 2 ;;
         --vpn=*) cli_vpn="${1#*=}"; shift ;;
-        help) usage; exit 0 ;;
+        help|--help|-h) usage; exit 0 ;;
+        start) shift; while [ $# -gt 0 ]; do case "$1" in --debug) debug=1; shift ;; *) die "unexpected arg '$1' after start" ;; esac; done; mode="hub"; break ;;
         ls|status) shift; mode="status"; while [ $# -gt 0 ]; do case "$1" in --debug) debug=1; shift ;; -v|--verbose) verbose=1; shift ;; -w|--watch) watch=1; shift ;; *) die "unexpected arg '$1' after status" ;; esac; done; break ;;
         stop) shift; mode="stop"; while [ $# -gt 0 ]; do case "$1" in --debug) debug=1; shift ;; *) cli_args+=("$1"); shift ;; esac; done; break ;;
         update) shift; mode="update"; while [ $# -gt 0 ]; do case "$1" in --all) update_all=1; shift ;; *) die "unexpected arg '$1' after update" ;; esac; done; break ;;
         install) shift; [ $# -eq 0 ] || die "unexpected arg '$1' after install"; mode="install"; break ;;
-        uninstall) shift; [ $# -eq 0 ] || die "unexpected arg '$1' after uninstall"; mode="uninstall"; break ;;
         safe) shift; mode="safe"; cli_args=("$@"); break ;;
-        --) shift; mode="exec"; cli_args=("$@"); break ;;
-        app) shift; mode="app"; cli_args=("$@"); break ;;
-        remote) shift; mode="remote"; cli_args=("$@"); break ;;
+        bash) shift; [ $# -eq 0 ] || die "use 'hihi run <cmd...>' to run a command"; mode="shell"; break ;;
+        run) shift; [ $# -gt 0 ] || die "Usage: hihi run <cmd...>"; mode="exec"; cli_args=("$@"); break ;;
+        remote)
+            shift
+            while [ $# -gt 0 ]; do
+                case "$1" in
+                    --browser) cli_browser=1; shift ;;
+                    --debug) debug=1; shift ;;
+                    --path) [ $# -ge 2 ] || die "--path requires a directory"; cli_path="$2"; shift 2 ;;
+                    --path=*) cli_path="${1#*=}"; shift ;;
+                    --vpn) [ $# -ge 2 ] || die "--vpn requires on|off"; cli_vpn="$2"; shift 2 ;;
+                    --vpn=*) cli_vpn="${1#*=}"; shift ;;
+                    *) die "unexpected arg '$1' after remote (use 'hihi setup remote' or 'hihi stop')" ;;
+                esac
+            done
+            remote=1; mode="exec"; cli_args=(pi); break ;;
+        api)
+            shift; mode="api"
+            while [ $# -gt 0 ]; do
+                case "$1" in
+                    --path) [ $# -ge 2 ] || die "--path requires a directory"; cli_path="$2"; shift 2 ;;
+                    --path=*) cli_path="${1#*=}"; shift ;;
+                    --vpn) [ $# -ge 2 ] || die "--vpn requires on|off"; cli_vpn="$2"; shift 2 ;;
+                    --vpn=*) cli_vpn="${1#*=}"; shift ;;
+                    --debug) debug=1; shift ;;
+                    *) cli_args+=("$1"); shift ;;
+                esac
+            done
+            break ;;
+        setup) shift; mode="setup"; cli_args=("$@"); break ;;
         schedule) shift; mode="schedule"; cli_args=("$@"); break ;;
         browser)
             shift; mode="browser"
@@ -1026,6 +1057,8 @@ while [ $# -gt 0 ]; do
                     --download) cli_dl_pwd=1; shift ;;
                     --download-dir) [ $# -ge 2 ] || die "--download-dir requires a directory"; cli_dl="$2"; shift 2 ;;
                     --download-dir=*) cli_dl="${1#*=}"; shift ;;
+                    --path) [ $# -ge 2 ] || die "--path requires a directory"; cli_path="$2"; shift 2 ;;
+                    --path=*) cli_path="${1#*=}"; shift ;;
                     --debug) debug=1; shift ;;
                     --port) [ $# -ge 2 ] || die "--port requires a port number"; cli_port="$2"; shift 2 ;;
                     --port=*) cli_port="${1#*=}"; shift ;;
@@ -1037,7 +1070,7 @@ while [ $# -gt 0 ]; do
             done
             break ;;
         pi) mode="exec"; cli_args=("$@"); break ;;
-        *) die "unknown subcommand '$1' (use 'hihi -- $1 ...' to run in container)" ;;
+        *) die "unknown command '$1' (run 'hihi help' or 'hihi run $1 ...')" ;;
     esac
 done
 
@@ -1049,7 +1082,7 @@ if [ -n "$cli_path" ]; then
 fi
 
 if [ "${HIHI_SAFE:-0}" = 1 ]; then
-    case "$mode" in install|update|uninstall|safe) die "installation changes are disabled in Safe Mode" ;; esac
+    case "$mode" in install|update|uninstall|setup|safe) die "installation changes are disabled in Safe Mode" ;; esac
     init_hash_cmd
     load_safe
 fi
@@ -1079,22 +1112,99 @@ if [ "$mode" = safe ]; then
     exec env HIHI_SAFE=1 "$INSTALL_DIR/safe/hihi" ${cli_args[@]:+"${cli_args[@]}"}
 fi
 
-if [ "$mode" = app ]; then
-    [ "$remote" = 0 ] || die "app is a host command"
-    command -v node >/dev/null 2>&1 || die "Node.js 22.19+ required for hihi app"
-    app_dir="$SHARE_DIR/hub"
+run_api_cli() {
+    command -v node >/dev/null 2>&1 || die "Node.js 22.19+ required for hihi api"
+    local app_dir="$SHARE_DIR/hub"
     if [ -f "$SCRIPT_DIR/container/vpn.Dockerfile" ]; then app_dir="$SCRIPT_DIR/hub"; fi
-    [ -s "$app_dir/app-cli.mjs" ] || die "missing App runtime (update hihi)"
+    [ -s "$app_dir/app-cli.mjs" ] || die "missing API runtime (run 'hihi update')"
     load_kv cfg "$CFG_DIR/hihi.conf"
-    app_env=()
-    case "${cli_args[0]:-help}" in
+    local app_env=()
+    case "${1:-}" in
         help|--help|-h) app_env=(COLUMNS="${COLUMNS:-}" TERM="${TERM:-}" NO_COLOR="${NO_COLOR:+1}") ;;
-        ask) app_env=(HIHI_APP_URL="${HIHI_APP_URL:-}" HIHI_APP_KEY_FILE="${HIHI_APP_KEY_FILE:-}") ;;
     esac
     exec env -i PATH="$PATH" HOME="$HOME" HIHI_OWNER="$owner" HIHI_STATE_DIR="$STATE_DIR" \
         HIHI_SHARE_DIR="$SHARE_DIR" HIHI_CF_URL="${HIHI_CF_URL:-}" \
         HIHI_REMOTE_PORT="${HIHI_REMOTE_PORT:-8765}" ${app_env[@]:+"${app_env[@]}"} \
-        node "$app_dir/app-cli.mjs" ${cli_args[@]:+"${cli_args[@]}"}
+        node "$app_dir/app-cli.mjs" "$@"
+}
+
+if [ "$mode" = api ]; then
+    run_api_cli ${cli_args[@]:+"${cli_args[@]}"}
+fi
+
+if [ "$mode" = setup ]; then
+    sub="${cli_args[0]:-}"
+    if [ -z "$sub" ]; then
+        if [ -t 0 ]; then
+            printf '\n\033[1;35m[hihi]\033[0m Setup\n\n' >&2
+            printf '  \033[1;36m1)\033[0m Install / initialize hihi\n' >&2
+            printf '  \033[1;36m2)\033[0m Setup Remote (Cloudflare Named Tunnel)\n' >&2
+            printf '  \033[1;36m3)\033[0m Setup API for this folder (/v1/)\n' >&2
+            printf '  \033[1;36mq)\033[0m Cancel\n\n' >&2
+            printf 'Choose [1-3/q]: ' >&2
+            IFS= read -r s_pick || s_pick="q"
+            s_pick="${s_pick%$'\r'}"
+            case "$s_pick" in
+                1) install_hihi; exit 0 ;;
+                2) sub="remote" ;;
+                3) sub="api" ;;
+                q|Q|"") exit 0 ;;
+                *) die "invalid choice '$s_pick'" ;;
+            esac
+            cli_args=("$sub")
+        else
+            die "Usage: hihi setup <remote [host|revoke] | api [host|revoke] | uninstall>"
+        fi
+    fi
+    case "$sub" in
+        uninstall)
+            [ "${#cli_args[@]}" -eq 1 ] || die "unexpected arg after setup uninstall"
+            if [ -t 0 ]; then
+                printf 'Remove hihi containers, images and installed files? [y/N]: ' >&2
+                IFS= read -r ans || ans=""
+                case "${ans%$'\r'}" in [Yy]*) ;; *) printf 'Cancelled.\n' >&2; exit 0 ;; esac
+            fi
+            uninstall_hihi
+            exit 0 ;;
+        remote)
+            bootstrap_install
+            [ -x "$SHARE_DIR/remote/remote.sh" ] || die "remote module not installed"
+            load_kv cfg "$SHARE_DIR/config/hihi.conf" "$CFG_DIR/hihi.conf"
+            [ -n "$CLI_IMAGE" ] || CLI_IMAGE=hihi-cli:latest
+            unset HIHI_INTERNAL
+            if [ "${cli_args[1]:-}" = "revoke" ]; then
+                [ "${#cli_args[@]}" -eq 2 ] || die "Usage: hihi setup remote revoke"
+                HIHI_DEBUG="$debug" HIHI_STATE_DIR="$STATE_DIR" HIHI_CLI_IMAGE="$CLI_IMAGE" exec "$SHARE_DIR/remote/remote.sh" revoke
+            fi
+            HIHI_DEBUG="$debug" HIHI_STATE_DIR="$STATE_DIR" HIHI_CLI_IMAGE="$CLI_IMAGE" exec "$SHARE_DIR/remote/remote.sh" setup ${cli_args[1]:+"${cli_args[1]}"} ;;
+        api)
+            bootstrap_install
+            if [ "${cli_args[1]:-}" = "revoke" ]; then
+                run_api_cli revoke ${cli_args[2]:+"${cli_args[2]}"}
+            fi
+            # Parse optional --path before delegating to app-cli.mjs setup.
+            s_args=()
+            i=1
+            while [ "$i" -lt "${#cli_args[@]}" ]; do
+                a="${cli_args[$i]}"
+                case "$a" in
+                    --path)
+                        i=$((i + 1))
+                        [ "$i" -lt "${#cli_args[@]}" ] || die "--path requires a directory"
+                        cli_path=$(expand_tilde "${cli_args[$i]}")
+                        [ -d "$cli_path" ] || die "directory not found: $cli_path"
+                        cd "$cli_path" || die "cannot enter directory: $cli_path" ;;
+                    --path=*)
+                        cli_path=$(expand_tilde "${a#*=}")
+                        [ -d "$cli_path" ] || die "directory not found: $cli_path"
+                        cd "$cli_path" || die "cannot enter directory: $cli_path" ;;
+                    *) s_args+=("$a") ;;
+                esac
+                i=$((i + 1))
+            done
+            run_api_cli setup ${s_args[@]:+"${s_args[@]}"} ;;
+        *) die "Usage: hihi setup <remote [host|revoke] | api [host|revoke] | uninstall>" ;;
+    esac
 fi
 
 if [ "$mode" = update ]; then
@@ -1137,17 +1247,22 @@ case "$USE_VPN" in 0|off|OFF|false|FALSE|no|NO) USE_VPN=0 ;; 1|on|ON|true|TRUE|y
 init_hash_cmd
 
 if [ "$mode" = "stop" ]; then
-    [ "${#cli_args[@]}" -le 1 ] || die "Usage: hihi stop <id|remote|all> (run 'hihi ls' to see ids)"
-    stop_containers "${cli_args[0]:-}"
+    [ "${#cli_args[@]}" -le 1 ] || die "Usage: hihi stop [id|remote|all] (no args stops the Hub)"
+    if [ "${#cli_args[@]}" -eq 0 ]; then
+        [ -x "$SHARE_DIR/remote/remote.sh" ] || die "remote module not installed"
+        HIHI_INTERNAL=1 HIHI_STATE_DIR="$STATE_DIR" "$SHARE_DIR/remote/remote.sh" _stop_hub
+        exit 0
+    fi
+    stop_containers "${cli_args[0]}"
     exit 0
 fi
 
-if [ "$mode" = "remote" ]; then
-    [ -x "$SHARE_DIR/remote/remote.sh" ] || die "remote module not installed"
-    # Never pass tunnel credentials to an image built from project packages.
-    [ -n "$CLI_IMAGE" ] || CLI_IMAGE=hihi-cli:latest
-    unset HIHI_INTERNAL
-    HIHI_DEBUG="$debug" HIHI_STATE_DIR="$STATE_DIR" HIHI_CLI_IMAGE="$CLI_IMAGE" exec "$SHARE_DIR/remote/remote.sh" ${cli_args[@]:+"${cli_args[@]}"}
+if [ "$mode" = "hub" ]; then
+    if [ -x "$SHARE_DIR/remote/remote.sh" ] && command -v node >/dev/null 2>&1; then
+        [ -n "$CLI_IMAGE" ] || CLI_IMAGE=hihi-cli:latest
+        HIHI_INTERNAL=1 HIHI_DEBUG="$debug" HIHI_STATE_DIR="$STATE_DIR" HIHI_CLI_IMAGE="$CLI_IMAGE" "$SHARE_DIR/remote/remote.sh" _start_hub || true
+    fi
+    mode="status"
 fi
 
 if [ "$mode" = "update" ]; then

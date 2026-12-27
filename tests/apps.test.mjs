@@ -1,7 +1,7 @@
 // ---
 // name: apps.test.mjs
-// description: Offline checks for per-folder hihi app setup/on/off/ask, /v1/ completions, keys.json and credential isolation.
-// version: 2.2.0
+// description: Offline checks for hihi api / hihi setup api, /v1/ completions, keys.json and credential isolation.
+// version: 2.3.0
 // updated: 2026.12.25
 // ---
 import assert from 'node:assert/strict';
@@ -26,7 +26,7 @@ function runCli(home, args, { input = '', fixture = false, cwd = home, port = '8
   const env = { HOME: home, PATH: process.env.PATH, HIHI_REMOTE_PORT: String(port), XDG_STATE_HOME: home, ...extraEnv };
   if (fixture) Object.assign(env, { HIHI_STATE_DIR: home, HIHI_OWNER: 'fixture', PATH: home });
   return new Promise((resolve, reject) => {
-    const p = execFile(fixture ? process.execPath : launcher, [fixture ? appCli : 'app', ...args], { env, cwd, timeout: 10000 }, (err, stdout, stderr) =>
+    const p = execFile(fixture ? process.execPath : launcher, [fixture ? appCli : 'api', ...args], { env, cwd, timeout: 10000 }, (err, stdout, stderr) =>
       err ? reject(Object.assign(err, { stdout, stderr })) : resolve({ stdout, stderr })
     );
     p.stdin.on('error', () => {});
@@ -41,8 +41,10 @@ async function setup(t) {
   const port = new URL(hub.origin).port;
   const cli = (args, opts) => runCli(home, args, { fixture: true, port, ...opts });
   async function pair(name, ...flags) {
-    const { stdout, stderr } = await cli(['pair', name, '--out', keyFile(home, name), '--container', 'hihi-cli-00001', '--model', 'offline/mock', ...flags]);
-    assert.doesNotMatch(stdout, /hihi_v1_/);
+    const project = join(home, 'project-1');
+    fs.mkdirSync(project, { recursive: true });
+    // Bind against fixture container hihi-cli-00001 by using its workspace path.
+    const { stderr } = await cli(['setup', '--name', name, '--out', keyFile(home, name), '--model', 'offline/mock', ...flags], { cwd: project });
     assert.doesNotMatch(stderr, /ExperimentalWarning|SQLite/i);
     const key = fs.readFileSync(keyFile(home, name), 'utf8').trim();
     const call = (path, data, headers = {}) =>
@@ -69,78 +71,71 @@ function rawGet(origin, path, headers) {
   });
 }
 
-test('App help stays plain in pipes and shows only commands available in this environment', async (t) => {
+test('API help stays plain in pipes and shows only commands available in this environment', async (t) => {
   const home = fs.mkdtempSync(join(tmpdir(), 'hihi-help-'));
   t.after(() => fs.rmSync(home, { force: true, recursive: true }));
-  const { stdout: host } = await runCli(home, []);
-  assert.match(host, /setup \[host\]/);
-  assert.match(host, /on \[NAME\]/);
-  assert.match(host, /off \[NAME\]/);
-  assert.doesNotMatch(host, /\x1b|\bdev\b/);
+  const { stdout: host } = await runCli(home, ['help']);
+  assert.match(host, /hihi api\s+Start \/v1\/ API/);
+  assert.match(host, /hihi setup api/);
+  assert.doesNotMatch(host, /\x1b|\bdev\b|--container|--url|--key-file/);
   const { stdout } = await execFileAsync(process.execPath, [appCli, '-h'], {
     env: { HOME: home, HIHI_CONTAINER: 'fixture', COLUMNS: '40' },
   });
   assert.match(stdout, /dev --model P\/M/);
-  assert.doesNotMatch(stdout, /\x1b|--key-file|--container|\b(setup|pair|revoke)\b/);
+  assert.doesNotMatch(stdout, /\x1b|--key-file|--container|\b(setup|revoke)\b/);
   assert.ok(stdout.split('\n').every((line) => line.length < 40));
 });
 
-test('per-folder setup, on, ask, ls, key, off and revoke work without SQLite warnings', testTimeout, async (t) => {
+test('per-folder api start, ask, ls, key and revoke work without SQLite warnings', testTimeout, async (t) => {
   const { home, hub, cli } = await setup(t);
-  const project = join(home, 'my-pet');
-  fs.mkdirSync(project);
+  const project = join(home, 'project-1');
+  fs.mkdirSync(project, { recursive: true });
 
-  const s = await cli(['setup', '--container', 'hihi-cli-00001', '--model', 'offline/mock'], { cwd: project });
-  assert.match(s.stdout, /Configured app 'my-pet'/);
+  const s = await cli(['--model', 'offline/mock'], { cwd: project });
+  assert.match(s.stdout, /Configured API 'project-1'/);
   assert.match(s.stdout, /hihi_v1_/);
+  assert.match(s.stdout, /http:\/\/127\.0\.0\.1:/);
   assert.doesNotMatch(s.stderr, /ExperimentalWarning|SQLite/i);
-  assert.deepEqual(fs.readdirSync(project), []); // Nothing secret written inside project folder.
+  assert.deepEqual(fs.readdirSync(project), []);
   assert.equal(fs.statSync(join(home, 'apps', 'keys.json')).mode & 0o777, 0o600);
-  assert.equal(fs.statSync(join(home, 'apps', 'keys', 'my-pet.key')).mode & 0o777, 0o600);
-
-  const on = await cli(['on', '--no-tunnel'], { cwd: project });
-  assert.match(on.stdout, /my-pet is on/);
-  assert.match(on.stdout, /http:\/\/127\.0\.0\.1:/);
+  assert.equal(fs.statSync(join(home, 'apps', 'keys', 'project-1.key')).mode & 0o777, 0o600);
 
   const ask = await cli(['ask', 'Hello from folder'], { cwd: project });
   assert.equal(ask.stdout.trim(), 'Pi answer');
 
   const ls = await cli(['ls'], { cwd: project });
   assert.match(ls.stdout, /^NAME\s+MODEL\s+CONTAINER\s+MODE\s+FOLDER/m);
-  assert.match(ls.stdout, /my-pet\s+offline\/mock\s+hihi-cli-00001\s+local/);
+  assert.match(ls.stdout, /project-1\s+offline\/mock\s+hihi-cli-00001\s+local/);
   assert.doesNotMatch(ls.stdout, /hihi_v1_|digest|target/);
 
-  const keyPath = (await cli(['key'], { cwd: project })).stdout.trim();
-  assert.equal(keyPath, join(home, 'apps', 'keys', 'my-pet.key'));
-  const rawKey = (await cli(['key', '--show'], { cwd: project })).stdout.trim();
+  const rawKey = (await cli(['key'], { cwd: project })).stdout.trim();
   assert.match(rawKey, /^hihi_v1_[A-Za-z0-9_-]{43}$/);
-
-  const off = await cli(['off'], { cwd: project });
-  assert.match(off.stdout, /my-pet is off \(key kept\)/);
+  const keyPath = (await cli(['key', '--path'], { cwd: project })).stdout.trim();
+  assert.equal(keyPath, join(home, 'apps', 'keys', 'project-1.key'));
 
   // Pinning quickUrl only authorises that exact trycloudflare hostname.
   const keysPath = join(home, 'apps', 'keys.json');
   const keys = JSON.parse(fs.readFileSync(keysPath, 'utf8'));
-  keys['my-pet'].quickUrl = 'https://exact-demo.trycloudflare.com';
+  keys['project-1'].quickUrl = 'https://exact-demo.trycloudflare.com';
   fs.writeFileSync(keysPath, JSON.stringify(keys));
   const cfHeaders = (Host) => ({ Authorization: `Bearer ${rawKey}`, Host, 'CF-Ray': 'abc', 'CF-Connecting-IP': '1.2.3.4', 'X-Forwarded-Proto': 'https' });
   assert.equal(await rawGet(hub.origin, '/v1/models', cfHeaders('other-demo.trycloudflare.com')), 401);
   assert.equal(await rawGet(hub.origin, '/v1/models', cfHeaders('exact-demo.trycloudflare.com')), 200);
 
   // Per-folder named hostnames stay strictly bound to each folder's key.
-  const finProject = join(home, 'my-fin');
-  fs.mkdirSync(finProject);
-  await cli(['setup', 'pet.example.test', '--container', 'hihi-cli-00001', '--model', 'offline/mock'], { cwd: project });
-  const fin = await cli(['setup', 'fin.example.test', '--container', 'hihi-cli-00002', '--model', 'offline/mock'], { cwd: finProject });
+  const finProject = join(home, 'project-2');
+  fs.mkdirSync(finProject, { recursive: true });
+  await cli(['setup', 'pet.example.test', '--model', 'offline/mock'], { cwd: project });
+  const fin = await cli(['setup', 'fin.example.test', '--model', 'offline/mock'], { cwd: finProject });
   assert.match(fin.stdout, /host:\s+https:\/\/fin\.example\.test\/v1/);
-  const finKey = (await cli(['key', '--show'], { cwd: finProject })).stdout.trim();
+  const finKey = (await cli(['key'], { cwd: finProject })).stdout.trim();
   const hostReq = (key, Host) => ({ Authorization: `Bearer ${key}`, Host, 'CF-Ray': 'abc', 'CF-Connecting-IP': '1.2.3.4', 'X-Forwarded-Proto': 'https' });
   assert.equal(await rawGet(hub.origin, '/v1/models', hostReq(rawKey, 'pet.example.test')), 200);
   assert.equal(await rawGet(hub.origin, '/v1/models', hostReq(rawKey, 'fin.example.test')), 401);
   assert.equal(await rawGet(hub.origin, '/v1/models', hostReq(finKey, 'fin.example.test')), 200);
   assert.equal(await rawGet(hub.origin, '/v1/models', hostReq(finKey, 'pet.example.test')), 401);
 
-  await cli(['revoke', 'my-fin']);
+  await cli(['revoke', 'project-2']);
   await cli(['revoke'], { cwd: project });
   assert.equal(fs.existsSync(keyPath), false);
   assert.equal(await rawGet(hub.origin, '/v1/models', { Authorization: `Bearer ${rawKey}` }), 401);

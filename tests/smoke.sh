@@ -2,7 +2,7 @@
 # ---
 # name: smoke.sh
 # description: Syntax and sandboxed smoke tests for hihi and schedule.sh.
-# version: 2.2.0
+# version: 2.3.0
 # updated: 2026.12.25
 # ---
 set -euo pipefail
@@ -190,7 +190,7 @@ chmod +x "$TMP/bin/docker"
     grep -qx keep "$HOME/.local/share/hihi/agents/sentinel" || fail 'lost installed assets'
     grep -qx '# custom' "$HOME/.config/hihi/hihi.conf" || fail 'lost user configuration'
     "$HOME/.local/bin/hihi" help >/dev/null
-    "$HOME/.local/bin/hihi" app help | grep -F 'OpenAI /v1/' >/dev/null || fail 'installed App CLI missing'
+    "$HOME/.local/bin/hihi" api help | grep -F 'OpenAI /v1/' >/dev/null || fail 'installed API CLI missing'
     # Installed launcher must also stage updates directly from ~/.local/share/hihi without source_dir.
     rm -f "$HOME/build-attempt" "$HOME/.local/state/hihi/source_dir"
     if "$HOME/.local/bin/hihi" update </dev/null >/dev/null 2>&1; then fail 'ignored self-contained update build failure'; fi

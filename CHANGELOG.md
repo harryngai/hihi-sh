@@ -16,13 +16,15 @@ updated: 2026.12.25
 - Shared `hub/` core (`sandbox.mjs`, `app.mjs`, `app-cli.mjs`, `cf-setup.mjs`, `APPS.md`) extracted out of `remote/` for HTTP/WebSocket helpers, JSON-formatted Docker workspace verification with immutable container IDs, and the Pi RPC bridge.
 - `remote/` now holds only the built-in browser app (`hub.mjs`, `ui.html`, `voice*`, `gemini.mjs`, `qr.mjs`, `remote.sh`) consuming `hub/`.
 - OpenAI-compatible **Completion** option on the same Hub (`GET /v1/models`, `POST /v1/chat/completions`, streaming SSE with 15-second keepalive) with scoped, revocable Bearer keys stored in `keys.json` (mode `0600`, no SQLite warning) and strict per-folder hostname pinning.
-- `hihi app` CLI with coloured, grouped help and per-folder `setup`, `on`, `off`, `ask`, `ls`, `key`, `revoke` and `docs` on the host (mirroring `hihi remote`), plus `dev`, `ask` and `docs` inside the CLI image (`/opt/hihi/app/`).
+- `hihi api` CLI with coloured, grouped help and per-folder `hihi api`, `ask`, `ls`, `key` and `docs` on the host, plus `dev`, `ask` and `docs` inside the CLI image (`/opt/hihi/app/`).
+- Unified `hihi setup` entry point (`setup remote [host|revoke]`, `setup api [host|revoke]`, `setup uninstall`), plus `hihi` / `hihi start` / `hihi stop`, `hihi bash`, `hihi run <cmd...>` and `hihi remote` (without `--remote pi`).
 - Hub version reporting in `/_local/health` and `/api/sessions` with a restart warning in `hihi ls` when the running Hub differs from the installed version.
 
 ### Changed
 
-- `hihi remote` (Cookie/Passkey, Agent, Files, Voice) and external apps (Bearer, Completion) now share one Hub and sandbox core while keeping credentials, processes and workspace permissions strictly separated.
-- `hihi remote revoke` also disables App keys, while `hihi remote off` keeps App keys. Restart existing Hubs after updating to load `/v1/` routes.
+- `hihi` (no args) now starts the Hub if stopped and shows status/QR; use `hihi bash` to open interactive bash and `hihi run <cmd...>` to run arbitrary commands.
+- `hihi remote` (Cookie/Passkey, Agent, Files, Voice) and `hihi api` (Bearer, Completion) share `hub/` while keeping credentials, processes and workspace permissions strictly separated.
+- `hihi setup remote revoke` also disables API keys, while `hihi stop` stops the Hub and keeps pairings and keys. Restart existing Hubs after updating to load `/v1/` routes.
 
 ## 1.23.0 - 2026.12.25
 

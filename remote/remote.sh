@@ -2,7 +2,7 @@
 # ---
 # name: remote.sh
 # description: Remote Hub controller for hihi --remote (Mode 1 LAN + Mode 2 Cloudflare).
-# version: 2.2.0
+# version: 2.3.0
 # updated: 2026.12.25
 # ---
 set -euo pipefail
@@ -544,6 +544,38 @@ case "$cmd" in
             --compact) show_status 1 ;;
             *) show_status 0 ;;
         esac
+        ;;
+    _start_hub)
+        [ "${HIHI_INTERNAL:-}" = "1" ] || die "unknown remote command '$cmd'"
+        mkdir -p "$STATE_DIR"
+        if [ "$USE_CF" = 1 ] && [ -z "${HIHI_CF_TOKEN:-}" ] && [ -n "${HIHI_CF_URL:-}" ]; then
+            printf '\033[1;33m[hihi]\033[0m configured hostname has no tunnel token (run \x27hihi setup remote\x27)\n' >&2
+        fi
+        ensure_hub
+        if [ "$USE_CF" = 1 ] && { [ -n "${HIHI_CF_TOKEN:-}" ] || [ -z "${HIHI_CF_URL:-}" ]; }; then
+            cf_on
+        fi
+        : > "$MANUAL_FLAG"
+        health=$(http_get "http://127.0.0.1:$PORT/_local/health" || true)
+        paired=$(json_get "$health" paired)
+        if [ "$paired" != "1" ]; then
+            print_qr
+        fi
+        ;;
+    _stop_hub)
+        [ "${HIHI_INTERNAL:-}" = "1" ] || die "unknown remote command '$cmd'"
+        rm -f "$MANUAL_FLAG"
+        cf_off --quiet
+        if [ -f "$PID_FILE" ]; then
+            pid=$(<"$PID_FILE")
+            if owned_pid "$pid" "$REMOTE_DIR/hub.mjs"; then
+                kill "$pid" || die "failed to stop hub"
+                printf '\033[1;35m[hihi]\033[0m hub stopped (pid %s)\n\n' "$pid"
+            fi
+            rm -f "$PID_FILE"
+        else
+            printf '\033[1;35m[hihi]\033[0m hub not running\n\n'
+        fi
         ;;
     on) [ "${#args[@]}" -eq 0 ] || die "unexpected argument '${args[0]}'"; remote_on ;;
     off) [ "${#args[@]}" -eq 0 ] || die "unexpected argument '${args[0]}'"; stop_hub ;;

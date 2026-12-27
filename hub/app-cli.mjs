@@ -1,7 +1,7 @@
 // ---
 // name: app-cli.mjs
-// description: Per-folder setup/on/off/ask CLI for hihi Apps (/v1/chat/completions) and workspace dev.
-// version: 2.1.0
+// description: Per-folder /v1/ completions CLI (hihi api & hihi setup api) and workspace dev.
+// version: 2.3.0
 // updated: 2026.12.25
 // ---
 import { execFile, spawn } from 'node:child_process';
@@ -25,15 +25,11 @@ const port = Number(process.env.HIHI_REMOTE_PORT || 8765);
 const cfUrl = String(process.env.HIHI_CF_URL || '').trim().replace(/\/+$/, '');
 const MODEL_RE = /^[\w.-]+\/.+/;
 const KEY_RE = /^hihi_v1_[A-Za-z0-9_-]{43}$/;
-const QUICK_URL_RE = /https:\/\/[a-z0-9-]+\.trycloudflare\.com/i;
 
 const managedKeyFile = (name) => path.join(stateDir, 'apps', 'keys', `${name}.key`);
-const tunnelDir = () => path.join(stateDir, 'apps', 'tunnels');
-const tunnelPidFile = (name) => path.join(tunnelDir(), `${name}.pid`);
-const tunnelLogFile = (name) => path.join(tunnelDir(), `${name}.log`);
 const defaultFolderName = () => {
   const base = path.basename(process.cwd()).replace(/[^a-zA-Z0-9_-]+/g, '-').replace(/^[^a-zA-Z0-9]+/, '').slice(0, 48);
-  return validName(base) ? base : 'app';
+  return validName(base) ? base : 'api';
 };
 const shortPath = (p) => {
   const home = process.env.HOME || '';
@@ -54,41 +50,36 @@ function help() {
   };
 
   const scope = workspace ? '[workspace]' : '[host]';
-  console.log(`${ink(35, 'hihi app')}  ${ink(36, scope)}${width < 56 ? '\n' : '  '}OpenAI /v1/ completions via Pi`);
-  console.log(`Usage: ${ink(32, 'hihi app')} <command> [options]`);
+  console.log(`${ink(35, 'hihi api')}  ${ink(36, scope)}${width < 56 ? '\n' : '  '}OpenAI /v1/ completions via Pi`);
+  console.log(`Usage: ${ink(32, 'hihi api')} [command] [options]`);
 
   if (workspace) {
     section('Develop & test');
     row('dev --model P/M -- CMD ...', 'Run with temporary /v1/ and key');
-    row('ask [--stream] [--json]', 'Send a prompt from stdin');
+    row('ask [--stream|--json]', 'Send a prompt from stdin');
     row('docs', 'Read the /v1/ API guide');
     section('Try it');
-    const example = ['echo "Hi" | hihi app dev', '--model provider/model', '-- hihi app ask'];
+    const example = ['echo "Hi" | hihi api dev', '--model provider/model', '-- hihi api ask'];
     console.log('  ' + ink(32, example.join(width > example.join(' ').length + 2 ? ' ' : ' \\\n    ')));
     return;
   }
 
-  section('Per-folder lifecycle');
-  row('setup [host]', 'Configure this folder and key');
+  section('Commands');
+  row('hihi api', 'Start /v1/ API for this folder');
   row('  --model P/M', 'Lock exact provider/model');
-  row('  --container C', 'Auto-selected if only one runs');
   row('  --persona TEXT', 'Optional system instructions');
-  row('  --tunnel', 'Allow named HTTPS tunnel');
-  row('on [NAME]', 'Start access and show endpoint');
-  row('  --no-tunnel', 'Localhost only (skip quick URL)');
-  row('off [NAME]', 'Stop quick tunnel (keeps key)');
-
-  section('Use & manage');
-  row('ask [NAME] [PROMPT]', 'Send a prompt (or pipe stdin)');
+  row('ask [name] [prompt]', 'Test /v1/chat/completions');
   row('  --stream | --json', 'Stream SSE or print raw JSON');
-  row('ls [--json]', 'List configured apps');
-  row('key [NAME] [--show]', 'Show key path (or raw key)');
-  row('revoke [NAME | --all]', 'Disable app key(s)');
-  row('pair NAME [opts]', 'Script-friendly key setup');
+  row('ls [--json]', 'List configured API keys');
+  row('key [name] [--path]', 'Print raw key (or file path)');
   row('docs', 'Read the /v1/ API guide');
 
+  section('Setup & revoke');
+  row('hihi setup api [host]', 'Configure model, key & hostname');
+  row('hihi setup api revoke [name|--all]', 'Revoke API key(s)');
+
   section('Try it');
-  const tryCmd = ['hihi app setup', '&& hihi app on', '&& hihi app ask "Hello"'];
+  const tryCmd = ['hihi api', '&& hihi api ask "Hello"'];
   console.log('  ' + ink(32, tryCmd.join(width > tryCmd.join(' ').length + 2 ? ' ' : ' \\\n    ')));
 }
 
@@ -100,7 +91,7 @@ function options(args, strings, flags) {
     const { tokens, values } = parseArgs({ args, options: spec, tokens: true });
     if (tokens.length === Object.keys(values).length) return values;
   } catch {}
-  fail('Invalid options. See hihi app help.');
+  fail('Invalid options. See hihi api help.');
 }
 
 const name = (s) => (validName(s) ? s : fail('Invalid name. Use 1-48 ASCII letters, digits, _ or -.'));
@@ -108,35 +99,20 @@ const stdin = async (limit) =>
   (await text(bounded(process.stdin, limit, 'Input too large.'))).trim() || fail('Expected text on stdin.');
 
 function readKey(file) {
-  if (!file) fail('Provide --key-file or run hihi app setup in this folder.');
+  if (!file) fail('No key configured. Run hihi api in this folder.');
   let fd;
   try {
     fd = fs.openSync(file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK);
     const st = fs.fstatSync(fd);
     if (!st.isFile() || st.uid !== process.getuid() || (st.mode & 0o077) || st.size > 100) {
-      fail('Use a private hihi App key file (mode 0600).');
+      fail('Use a private hihi API key file (mode 0600).');
     }
     const key = fs.readFileSync(fd, 'utf8').trim();
-    if (!KEY_RE.test(key)) fail('Invalid hihi App key format.');
+    if (!KEY_RE.test(key)) fail('Invalid hihi API key format.');
     return key;
   } finally {
     if (fd !== undefined) fs.closeSync(fd);
   }
-}
-
-function normalizeBaseUrl(raw) {
-  let u;
-  try {
-    u = new URL(raw);
-  } catch {
-    fail('Invalid --url or HIHI_APP_URL.');
-  }
-  const isLoopback = u.protocol === 'http:' && u.hostname === '127.0.0.1' && Boolean(u.port);
-  const isHttps = u.protocol === 'https:';
-  if ((!isLoopback && !isHttps) || u.search || u.hash || u.username || u.password) {
-    fail('Use http://127.0.0.1:<port> or https://<host>.');
-  }
-  return u.href.replace(/\/+$/, '').replace(/\/v1$/, '');
 }
 
 function writePrivateKey(file, token) {
@@ -154,7 +130,7 @@ function createKey(db, deviceName, file, grant) {
   writePrivateKey(file, token);
   try {
     if (!db.pair(deviceName, token, { ...grant, keyFile: file })) {
-      fail(`App '${deviceName}' already exists. Revoke it first to rotate the key.`);
+      fail(`API key '${deviceName}' already exists. Revoke it first with: hihi setup api revoke ${deviceName}`);
     }
   } catch (err) {
     fs.rmSync(file, { force: true });
@@ -163,14 +139,12 @@ function createKey(db, deviceName, file, grant) {
   return token;
 }
 
-async function resolveContainer(explicit) {
-  if (explicit) return await findWorkspace(explicit, undefined, { fresh: true });
+async function resolveFolderContainer() {
   const list = await workspaces(undefined, { fresh: true });
-  if (list.length === 1) return list[0];
-  if (!list.length) fail('No running Remote container. Start one with: hihi --remote pi');
   const match = list.find((item) => item.workspace === process.cwd());
   if (match) return match;
-  fail(`Multiple Remote containers running (${list.map((c) => c.name).join(', ')}). Pass --container NAME.`);
+  if (!list.length) fail('No running container for this folder. Start it with: hihi remote');
+  fail('No running container for this folder. Run: hihi remote');
 }
 
 async function ensureHub() {
@@ -179,7 +153,7 @@ async function ensureHub() {
   if (ok) return;
   const remoteSh = shareDir ? path.join(shareDir, 'remote', 'remote.sh') : '';
   if (!remoteSh || !fs.existsSync(remoteSh)) {
-    fail('Remote Hub is not running. Start it with: hihi remote on');
+    fail('Hub is not running. Start it with: hihi start');
   }
   await execFileAsync(remoteSh, ['_ensure'], {
     env: { ...process.env, HIHI_INTERNAL: '1', HIHI_STATE_DIR: stateDir },
@@ -187,63 +161,13 @@ async function ensureHub() {
   });
 }
 
-function isPidAlive(pid) {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-function stopQuickTunnel(appName) {
-  const pf = tunnelPidFile(appName);
-  if (fs.existsSync(pf)) {
-    const pid = Number(fs.readFileSync(pf, 'utf8').trim());
-    if (Number.isInteger(pid) && pid > 1 && isPidAlive(pid)) {
-      try {
-        process.kill(pid, 'SIGTERM');
-      } catch {}
-    }
-    fs.rmSync(pf, { force: true });
-  }
-}
-
-async function startQuickTunnel(appName) {
-  stopQuickTunnel(appName);
-  const hasCloudflared = await execFileAsync('which', ['cloudflared']).then(() => true, () => false);
-  if (!hasCloudflared) return '';
-  fs.mkdirSync(tunnelDir(), { recursive: true, mode: 0o700 });
-  const lf = tunnelLogFile(appName);
-  fs.rmSync(lf, { force: true });
-  const out = fs.openSync(lf, 'a', 0o600);
-  const child = spawn('cloudflared', ['tunnel', '--no-autoupdate', '--url', `http://127.0.0.1:${port}`], {
-    stdio: ['ignore', out, out],
-    detached: true,
-  });
-  fs.closeSync(out);
-  child.unref();
-  fs.writeFileSync(tunnelPidFile(appName), `${child.pid}\n`, { mode: 0o600 });
-  for (let i = 0; i < 60; i++) {
-    await new Promise((r) => setTimeout(r, 250));
-    if (!isPidAlive(child.pid)) break;
-    try {
-      const log = fs.readFileSync(lf, 'utf8');
-      const m = QUICK_URL_RE.exec(log);
-      if (m) return m[0];
-    } catch {}
-  }
-  stopQuickTunnel(appName);
-  return '';
-}
-
 function resolveApp(db, explicitName) {
   if (explicitName) {
     const entry = db.get(name(explicitName));
-    return entry || fail(`App '${explicitName}' not found. Run hihi app ls.`);
+    return entry || fail(`API key '${explicitName}' not found. Run: hihi api ls`);
   }
   const byDir = db.findByFolder(process.cwd());
-  return byDir || fail('No app configured for this folder. Run: hihi app setup');
+  return byDir || fail('No API configured for this folder. Run: hihi api');
 }
 
 async function runChild(command, url, keyFile) {
@@ -297,59 +221,50 @@ async function dev(command, grant) {
 }
 
 async function askCommand(db, restArgs) {
-  const parsed = parseArgs({
-    args: restArgs,
-    options: {
-      model: { type: 'string' },
-      'key-file': { type: 'string' },
-      url: { type: 'string' },
-      stream: { type: 'boolean' },
-      json: { type: 'boolean' },
-    },
-    allowPositionals: true,
-  });
+  let parsed;
+  try {
+    parsed = parseArgs({
+      args: restArgs,
+      options: {
+        stream: { type: 'boolean' },
+        json: { type: 'boolean' },
+      },
+      allowPositionals: true,
+    });
+  } catch {
+    fail('Usage: hihi api ask [name] [prompt] [--stream | --json]');
+  }
   const o = parsed.values;
   const pos = parsed.positionals;
 
-  let keyFile = o['key-file'] ?? process.env.HIHI_APP_KEY_FILE;
+  let keyFile = process.env.HIHI_APP_KEY_FILE;
   let prompt = '';
-  let rawUrl = o.url ?? process.env.HIHI_APP_URL;
+  const baseUrl = (process.env.HIHI_APP_URL || `http://127.0.0.1:${port}`).replace(/\/+$/, '').replace(/\/v1$/, '');
 
   if (workspace) {
-    if (o['key-file'] || o.url) fail('Invalid options inside workspace.');
     prompt = pos.length ? pos.join(' ') : await stdin(32 * 1024);
   } else {
     let targetApp = null;
-    if (!keyFile) {
-      if (pos.length >= 2 && db.get(pos[0])) {
-        targetApp = db.get(pos[0]);
-        prompt = pos.slice(1).join(' ');
-      } else if (pos.length === 1 && db.get(pos[0]) && !process.stdin.isTTY) {
-        targetApp = db.get(pos[0]);
-        prompt = await stdin(32 * 1024);
-      } else {
-        targetApp = db.findByFolder(process.cwd());
-        prompt = pos.length ? pos.join(' ') : await stdin(32 * 1024);
-      }
-      if (!targetApp) fail('No app configured here. Run hihi app setup, or pass --key-file.');
-      keyFile = targetApp.keyFile || managedKeyFile(targetApp.name);
+    if (pos.length >= 2 && db.get(pos[0])) {
+      targetApp = db.get(pos[0]);
+      prompt = pos.slice(1).join(' ');
+    } else if (pos.length === 1 && db.get(pos[0]) && !process.stdin.isTTY) {
+      targetApp = db.get(pos[0]);
+      prompt = await stdin(32 * 1024);
     } else {
+      targetApp = db.findByFolder(process.cwd());
       prompt = pos.length ? pos.join(' ') : await stdin(32 * 1024);
     }
+    if (!targetApp) fail('No API configured here. Run: hihi api');
+    keyFile = targetApp.keyFile || managedKeyFile(targetApp.name);
   }
   if (!prompt.trim()) fail('Expected prompt text or stdin.');
 
   const key = readKey(keyFile);
-  const baseUrl = normalizeBaseUrl(rawUrl || `http://127.0.0.1:${port}`);
-  const payload = {
-    messages: [{ role: 'user', content: prompt }],
-    stream: Boolean(o.stream),
-    ...(o.model ? { model: o.model } : {}),
-  };
   const res = await fetch(`${baseUrl}/v1/chat/completions`, {
     method: 'POST',
     headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
-    body: JSON.stringify(payload),
+    body: JSON.stringify({ messages: [{ role: 'user', content: prompt }], stream: Boolean(o.stream) }),
     signal: AbortSignal.timeout(130_000),
     redirect: 'error',
   });
@@ -401,10 +316,10 @@ async function setupCommand(db, args) {
     hostArg = args[0].trim();
     flagArgs = args.slice(1);
   }
-  const o = options(flagArgs, ['name', 'container', 'model', 'persona', 'out'], ['tunnel']);
+  const o = options(flagArgs, ['name', 'model', 'persona', 'out'], ['tunnel']);
   const existing = db.findByFolder(process.cwd());
   const appName = name(o.name || existing?.name || defaultFolderName());
-  const ws = await resolveContainer(o.container);
+  const ws = await resolveFolderContainer();
 
   let model = o.model || existing?.model || '';
   let hostname = hostArg || existing?.hostname || '';
@@ -416,7 +331,7 @@ async function setupCommand(db, args) {
       const m = (await rl.question(`Model (provider/model)${model ? ` [${model}]` : ''}: `)).trim();
       if (m) model = m;
       if (!hostArg) {
-        const h = (await rl.question(`Hostname (optional, Enter for local/quick tunnel)${hostname ? ` [${hostname}]` : ''}: `)).trim();
+        const h = (await rl.question(`Hostname (optional, Enter for localhost only)${hostname ? ` [${hostname}]` : ''}: `)).trim();
         hostname = h;
         useTunnel = Boolean(h || useTunnel);
       }
@@ -439,62 +354,54 @@ async function setupCommand(db, args) {
     ...(o.persona !== undefined ? { persona: o.persona } : existing?.persona ? { persona: existing.persona } : {}),
   };
 
-  let createdToken = '';
   if (db.get(appName)) {
     db.update(appName, { ...policy, keyFile });
-    console.log(`Updated app '${appName}' (${ws.name}, ${model}). Existing key kept.`);
+    console.log(`Updated API '${appName}' (${ws.name}, ${model}). Existing key kept.`);
   } else {
-    createdToken = createKey(db, appName, keyFile, policy);
-    console.log(`Configured app '${appName}' (${ws.name}, ${model}).`);
+    const createdToken = createKey(db, appName, keyFile, policy);
+    console.log(`Configured API '${appName}' (${ws.name}, ${model}).`);
     console.log(`  key file: ${shortPath(keyFile)}`);
     console.log(`  api key:  ${createdToken}`);
     console.log('  (shown once — keep it private and outside source control)');
   }
   if (hostname) console.log(`  host:     https://${hostname.replace(/^https?:\/\//i, '')}/v1`);
-  console.log('\nNext: hihi app on');
+  return db.get(appName);
 }
 
-async function onCommand(db, args) {
-  let explicit = '';
-  let flagArgs = args;
-  if (args[0] && !args[0].startsWith('-')) {
-    explicit = args[0];
-    flagArgs = args.slice(1);
-  }
-  const o = options(flagArgs, [], ['no-tunnel']);
-  const entry = resolveApp(db, explicit);
-  const ws = await findWorkspace(entry.container, undefined, { fresh: true });
-  if (ws.id !== entry.target) {
-    db.update(entry.name, { target: ws.id });
+async function startCommand(db, args) {
+  const o = options(args, ['model', 'persona'], []);
+  let entry = db.findByFolder(process.cwd());
+  if (!entry) {
+    entry = await setupCommand(db, [
+      ...(o.model ? ['--model', o.model] : []),
+      ...(o.persona ? ['--persona', o.persona] : []),
+    ]);
+  } else {
+    const ws = await findWorkspace(entry.container, undefined, { fresh: true });
+    const patch = {};
+    if (ws.id !== entry.target) patch.target = ws.id;
+    if (o.model) {
+      if (!MODEL_RE.test(o.model)) fail('Provide --model provider/model.');
+      patch.model = o.model;
+    }
+    if (o.persona !== undefined) {
+      if (Buffer.byteLength(o.persona) > 1024) fail('Persona exceeds 1024 bytes.');
+      patch.persona = o.persona;
+    }
+    if (Object.keys(patch).length) {
+      db.update(entry.name, patch);
+      entry = db.get(entry.name);
+    }
   }
   await ensureHub();
-
-  let quickUrl = '';
-  if (!o['no-tunnel'] && !entry.hostname && entry.tunnel !== false) {
-    quickUrl = await startQuickTunnel(entry.name);
-    db.update(entry.name, { quickUrl: quickUrl || '' });
-  } else if (o['no-tunnel']) {
-    stopQuickTunnel(entry.name);
-    db.update(entry.name, { quickUrl: '' });
-  }
-
   const keyFile = entry.keyFile || managedKeyFile(entry.name);
-  console.log(`[hihi-app] ${entry.name} is on`);
+  console.log(`[hihi-api] ${entry.name} ready`);
   console.log(`  local:    http://127.0.0.1:${port}/v1`);
   if (entry.hostname) console.log(`  host:     https://${entry.hostname.replace(/^https?:\/\//i, '')}/v1`);
   else if (cfUrl && entry.tunnel) console.log(`  tunnel:   ${cfUrl}/v1`);
-  if (quickUrl) console.log(`  quick:    ${quickUrl}/v1`);
   console.log(`  model:    ${entry.model}`);
-  console.log(`  mode:     ${entry.mode || 'https'} (/v1/chat/completions)`);
   console.log(`  key file: ${shortPath(keyFile)}`);
-  console.log(`\nTry: hihi app ask ${entry.name} "Hello"`);
-}
-
-function offCommand(db, args) {
-  const entry = resolveApp(db, args[0]);
-  stopQuickTunnel(entry.name);
-  db.update(entry.name, { quickUrl: '' });
-  console.log(`[hihi-app] ${entry.name} is off (key kept).`);
+  console.log(`\nTry: hihi api ask "Hello"`);
 }
 
 function listCommand(db, args) {
@@ -505,12 +412,12 @@ function listCommand(db, args) {
     return;
   }
   if (!rows.length) {
-    console.log('No apps configured. Run hihi app setup in a project folder.');
+    console.log('No API keys configured. Run hihi api in a project folder.');
     return;
   }
   console.log(`${'NAME'.padEnd(16)} ${'MODEL'.padEnd(28)} ${'CONTAINER'.padEnd(16)} ${'MODE'.padEnd(8)} FOLDER`);
   for (const r of rows) {
-    const mode = r.quickUrl ? 'quick' : r.hostname ? 'tunnel' : r.tunnel ? 'tunnel' : 'local';
+    const mode = r.hostname ? 'tunnel' : r.tunnel ? 'tunnel' : 'local';
     console.log(
       `${r.name.padEnd(16)} ${String(r.model || '').padEnd(28)} ${String(r.container || '').padEnd(16)} ${mode.padEnd(8)} ${shortPath(r.folder || '')}`
     );
@@ -518,18 +425,19 @@ function listCommand(db, args) {
 }
 
 async function main([cmd, ...args]) {
-  if (!cmd || ['help', '--help', '-h'].includes(cmd)) return help();
+  if (cmd === 'help' || cmd === '--help' || cmd === '-h') return help();
   if (cmd === 'docs' && !args.length) {
     return process.stdout.write(fs.readFileSync(new URL('APPS.md', import.meta.url)));
   }
   if (!workspace && (!stateDir || !Number.isInteger(port) || port < 1 || port > 65535)) {
-    fail('Run through hihi app with a valid port.');
+    fail('Run through hihi api with a valid port.');
   }
   if (workspace) {
+    if (!cmd) return help();
     if (cmd === 'ask') return askCommand(null, args);
-    if (cmd !== 'dev') fail('Persistent App operations run on the host.');
+    if (cmd !== 'dev') fail('Persistent API operations run on the host.');
     const split = args.indexOf('--');
-    if (split < 0 || !args[split + 1]) fail('Usage: hihi app dev --model PROVIDER/MODEL -- COMMAND [ARGS...]');
+    if (split < 0 || !args[split + 1]) fail('Usage: hihi api dev --model PROVIDER/MODEL -- COMMAND [ARGS...]');
     const o = options(args.slice(0, split), ['model', 'persona'], []);
     if (!MODEL_RE.test(o.model || '')) fail('Provide --model provider/model.');
     if (o.persona && Buffer.byteLength(o.persona) > 1024) fail('Persona exceeds 1024 bytes.');
@@ -538,36 +446,22 @@ async function main([cmd, ...args]) {
 
   const db = openAppStore(stateDir, true);
   try {
-    if (cmd === 'setup') return await setupCommand(db, args);
-    if (cmd === 'on') return await onCommand(db, args);
-    if (cmd === 'off') return offCommand(db, args);
+    if (!cmd || cmd.startsWith('-')) return await startCommand(db, cmd ? [cmd, ...args] : args);
+    if (cmd === 'setup') return void (await setupCommand(db, args));
     if (cmd === 'ask') return await askCommand(db, args);
     if (cmd === 'ls' || cmd === 'list') return listCommand(db, args);
     if (cmd === 'key') {
       const explicit = args[0] && !args[0].startsWith('-') ? args[0] : '';
-      const o = options(explicit ? args.slice(1) : args, [], ['show']);
+      const o = options(explicit ? args.slice(1) : args, [], ['path']);
       const entry = resolveApp(db, explicit);
       const kf = entry.keyFile || managedKeyFile(entry.name);
-      if (o.show) console.log(readKey(kf));
-      else console.log(kf);
-      return;
-    }
-    if (cmd === 'pair') {
-      const device = name(args[0]);
-      const o = options(args.slice(1), ['container', 'model', 'out', 'persona'], ['tunnel']);
-      if (!MODEL_RE.test(o.model || '')) fail('Provide --model provider/model.');
-      if (o.persona && Buffer.byteLength(o.persona) > 1024) fail('Persona exceeds 1024 bytes.');
-      const ws = await resolveContainer(o.container);
-      const kf = o.out || managedKeyFile(device);
-      createKey(db, device, kf, { container: ws.name, target: ws.id, model: o.model, persona: o.persona, tunnel: Boolean(o.tunnel) });
-      console.log(`Paired ${device}. Keep the key outside workspaces and source control.`);
+      console.log(o.path ? kf : readKey(kf));
       return;
     }
     if (cmd === 'revoke') {
-      if (args.length > 1) fail('Usage: hihi app revoke [NAME|--all]');
+      if (args.length > 1) fail('Usage: hihi setup api revoke [name|--all]');
       if (args[0] === '--all') {
         for (const row of db.list()) {
-          stopQuickTunnel(row.name);
           const mkf = managedKeyFile(row.name);
           if (fs.existsSync(mkf)) fs.rmSync(mkf, { force: true });
         }
@@ -575,19 +469,18 @@ async function main([cmd, ...args]) {
         return;
       }
       const entry = resolveApp(db, args[0]);
-      stopQuickTunnel(entry.name);
       const mkf = managedKeyFile(entry.name);
       if (fs.existsSync(mkf)) fs.rmSync(mkf, { force: true });
       console.log(`Revoked ${db.revoke(entry.name)} key(s).`);
       return;
     }
-    fail('Invalid command. See hihi app help.');
+    fail('Invalid command. See hihi api help.');
   } finally {
     db.close();
   }
 }
 
 main(process.argv.slice(2)).catch((err) => {
-  console.error(err instanceof AppError ? err.message : 'App command failed. Check the Hub, container and private key path.');
+  console.error(err instanceof AppError ? err.message : 'API command failed. Check the Hub, container and private key path.');
   process.exitCode = 1;
 });
