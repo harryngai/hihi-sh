@@ -14,8 +14,8 @@ updated: 2026.12.25
 ### Added
 
 - Shared `remote/sandbox.mjs` core for HTTP helpers, JSON-formatted Docker workspace verification with immutable container IDs, and the Pi RPC bridge.
-- OpenAI-compatible **Completion** option on the same Remote Hub (`GET /v1/models`, `POST /v1/chat/completions`, streaming SSE with 15-second keepalive) with scoped, revocable Bearer keys bound to a container and exact `provider/model`.
-- `hihi app` CLI with coloured, grouped help: `pair`, `list`, `revoke`, `ask` and `docs` on the host, plus `dev`, `ask` and `docs` inside the CLI image (`/opt/hihi/app/`).
+- OpenAI-compatible **Completion** option on the same Remote Hub (`GET /v1/models`, `POST /v1/chat/completions`, streaming SSE with 15-second keepalive) with scoped, revocable Bearer keys stored in `keys.json` (mode `0600`, no SQLite warning).
+- `hihi app` CLI with coloured, grouped help and per-folder `setup`, `on`, `off`, `ask`, `ls`, `key`, `revoke` and `docs` on the host (mirroring `hihi remote`), plus `dev`, `ask` and `docs` inside the CLI image (`/opt/hihi/app/`).
 - Hub version reporting in `/_local/health` and `/api/sessions` with a restart warning in `hihi ls` when the running Hub differs from the installed version.
 
 ### Changed

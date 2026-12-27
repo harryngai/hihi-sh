@@ -2,7 +2,7 @@
 # ---
 # name: remote.sh
 # description: Remote Hub controller for hihi --remote (Mode 1 LAN + Mode 2 Cloudflare).
-# version: 2.0.0
+# version: 2.1.0
 # updated: 2026.12.25
 # ---
 set -euo pipefail
@@ -460,7 +460,7 @@ revoke_sessions() {
     elif hub_process_running; then
         die "cannot revoke while hub is unreachable"
     else
-        if [ -f "$STATE_DIR/apps/v1.sqlite" ]; then
+        if [ -f "$STATE_DIR/apps/keys.json" ]; then
             HIHI_STATE_DIR="$STATE_DIR" node "$REMOTE_DIR/app-cli.mjs" revoke --all
         fi
         rm -f "$STATE_DIR/remote.json"

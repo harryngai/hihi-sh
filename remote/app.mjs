@@ -1,7 +1,7 @@
 // ---
 // name: app.mjs
-// description: Completion option for the hihi Hub: scoped Bearer keys and OpenAI-compatible /v1/ routes.
-// version: 2.0.0
+// description: Completion option for the hihi Hub: scoped Bearer keys (keys.json) and OpenAI-compatible /v1/ routes.
+// version: 2.1.0
 // updated: 2026.12.25
 // ---
 import { createHash, randomUUID } from 'node:crypto';
@@ -17,67 +17,142 @@ const MAX_PER_MINUTE = 12;
 const DEADLINE_MS = 120_000;
 const KEEPALIVE_MS = 15_000;
 const BEARER_RE = /^Bearer (hihi_v1_[A-Za-z0-9_-]{43})$/;
+const QUICK_HOST_RE = /^https:\/\/[a-z0-9-]+\.trycloudflare\.com$/i;
 const ALLOWED_ROLES = new Set(['system', 'user', 'assistant']);
-const ALLOWED_FIELDS = new Set(['model', 'messages', 'stream', 'temperature', 'max_tokens', 'max_completion_tokens', 'top_p', 'stop', 'user', 'n', 'stream_options']);
+const ALLOWED_FIELDS = new Set(['model', 'messages', 'stream', 'n']);
 
 const digest = (token) => createHash('sha256').update(token).digest('hex');
 
 export const appBearer = (req) => /^Bearer[ \t]+hihi_v1_/i.test(String(req.headers.authorization || ''));
 
+function privateDir(stateDir) {
+  const dir = path.join(stateDir, 'apps');
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const st = fs.lstatSync(dir);
+  if (!st.isDirectory() || st.uid !== process.getuid() || (st.mode & 0o077)) {
+    throw new Error('Unsafe App storage permissions');
+  }
+  return dir;
+}
+
 function privateFile(stateDir, create) {
   const dir = path.join(stateDir, 'apps');
-  const file = path.join(dir, 'v1.sqlite');
+  const file = path.join(dir, 'keys.json');
   if (!create && !fs.existsSync(file)) return null;
-  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
-  for (const target of [dir, file]) {
-    const st = fs.lstatSync(target, { throwIfNoEntry: false });
-    if (!st && target === file) continue;
-    if (!(target === dir ? st.isDirectory() : st.isFile()) || st.uid !== process.getuid() || (st.mode & 0o077)) {
-      throw new Error('Unsafe App storage permissions');
-    }
+  privateDir(stateDir);
+  const st = fs.lstatSync(file, { throwIfNoEntry: false });
+  if (st && (!st.isFile() || st.uid !== process.getuid() || (st.mode & 0o077))) {
+    throw new Error('Unsafe App storage permissions');
   }
   return file;
 }
 
-// Dev uses :memory: with the exact same schema so no temporary DB or history hits disk.
-export function openAppStore(stateDir, create = false) {
-  const file = stateDir === ':memory:' ? stateDir : privateFile(stateDir, create);
-  if (!file) return null;
-  const { DatabaseSync } = process.getBuiltinModule('node:sqlite');
-  const db = new DatabaseSync(file);
-  if (file !== ':memory:') fs.chmodSync(file, 0o600);
-  db.exec(`PRAGMA busy_timeout=1000;
-    CREATE TABLE IF NOT EXISTS devices (
-      name TEXT PRIMARY KEY,
-      id TEXT UNIQUE NOT NULL,
-      digest TEXT UNIQUE NOT NULL,
-      policy TEXT NOT NULL
-    );`);
+function writeJsonAtomic(file, value) {
+  const tmp = `${file}.${process.pid}.${randomUUID().slice(0, 8)}.tmp`;
+  fs.writeFileSync(tmp, JSON.stringify(value, null, 2) + '\n', { mode: 0o600 });
+  fs.renameSync(tmp, file);
+}
 
-  const run = (sql, ...args) => db.prepare(sql).run(...args).changes;
-  const get = (sql, ...args) => db.prepare(sql).get(...args);
-  const all = (sql, ...args) => db.prepare(sql).all(...args);
+// Dev uses :memory: so no temporary keys or metadata ever hit disk.
+export function openAppStore(stateDir, create = false) {
+  const memory = stateDir === ':memory:';
+  let memData = {};
+
+  function readAll() {
+    if (memory) return memData;
+    const file = privateFile(stateDir, false);
+    if (!file) return {};
+    try {
+      const parsed = JSON.parse(fs.readFileSync(file, 'utf8'));
+      return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+    } catch {
+      return {};
+    }
+  }
+
+  function writeAll(data) {
+    if (memory) {
+      memData = data;
+      return;
+    }
+    const file = privateFile(stateDir, true);
+    writeJsonAtomic(file, data);
+  }
+
+  if (!memory && create) privateDir(stateDir);
 
   return {
     pair(name, token, policy) {
       if (!validName(name)) return false;
-      const stored = { capabilities: ['completion'], ...policy };
-      return Boolean(run('INSERT OR IGNORE INTO devices(name,id,digest,policy) VALUES(?,?,?,?)', name, randomUUID(), digest(token), JSON.stringify(stored)));
+      const data = readAll();
+      if (Object.hasOwn(data, name)) return false;
+      data[name] = {
+        id: randomUUID(),
+        digest: digest(token),
+        capabilities: ['completion'],
+        mode: 'https',
+        ...policy,
+      };
+      writeAll(data);
+      return true;
+    },
+    update(name, patch) {
+      const data = readAll();
+      if (!Object.hasOwn(data, name)) return false;
+      data[name] = { ...data[name], ...patch };
+      writeAll(data);
+      return true;
+    },
+    get(name) {
+      const data = readAll();
+      if (!Object.hasOwn(data, name)) return null;
+      const { digest: _d, ...rest } = data[name];
+      return { name, ...rest };
+    },
+    findByFolder(folder) {
+      if (!folder) return null;
+      const data = readAll();
+      for (const [name, row] of Object.entries(data)) {
+        if (row.folder === folder) {
+          const { digest: _d, ...rest } = row;
+          return { name, ...rest };
+        }
+      }
+      return null;
     },
     authenticate(token) {
-      const row = get('SELECT id,name,policy FROM devices WHERE digest=?', digest(token));
-      return row ? { id: row.id, name: row.name, ...JSON.parse(row.policy) } : null;
+      const target = digest(token);
+      const data = readAll();
+      for (const [name, row] of Object.entries(data)) {
+        if (row.digest === target) {
+          const { digest: _d, ...rest } = row;
+          return { name, ...rest };
+        }
+      }
+      return null;
     },
     list() {
-      return all('SELECT name,id,policy FROM devices ORDER BY name').map((row) => {
-        const { target, persona, ...pub } = JSON.parse(row.policy);
-        return { name: row.name, id: row.id, ...pub };
-      });
+      const data = readAll();
+      return Object.keys(data)
+        .sort()
+        .map((name) => {
+          const { digest: _d, target: _t, persona: _p, ...pub } = data[name];
+          return { name, ...pub };
+        });
     },
     revoke(name) {
-      return name === '--all' ? run('DELETE FROM devices') : run('DELETE FROM devices WHERE name=?', name);
+      const data = readAll();
+      if (name === '--all') {
+        const count = Object.keys(data).length;
+        if (count) writeAll({});
+        return count;
+      }
+      if (!Object.hasOwn(data, name)) return 0;
+      delete data[name];
+      writeAll(data);
+      return 1;
     },
-    close: () => db.close(),
+    close() {},
   };
 }
 
@@ -91,15 +166,21 @@ function sseWrite(res, data) {
 }
 
 function parseCompletionRequest(body, device) {
-  if (!body || typeof body !== 'object' || Array.isArray(body)) return { status: 400, code: 'invalid_request', message: 'Expected a JSON object.' };
+  if (!body || typeof body !== 'object' || Array.isArray(body)) {
+    return { status: 400, code: 'invalid_request', message: 'Expected a JSON object.' };
+  }
   for (const key of Object.keys(body)) {
     if (!ALLOWED_FIELDS.has(key)) {
       return { status: 400, code: 'unsupported_parameter', message: `Unsupported parameter: ${key}` };
     }
   }
-  if (body.n !== undefined && body.n !== 1) return { status: 400, code: 'unsupported_parameter', message: 'Only n=1 is supported.' };
+  if (body.n !== undefined && body.n !== 1) {
+    return { status: 400, code: 'unsupported_parameter', message: 'Only n=1 is supported.' };
+  }
   const stream = body.stream ?? false;
-  if (typeof stream !== 'boolean') return { status: 400, code: 'invalid_request', message: 'stream must be a boolean.' };
+  if (typeof stream !== 'boolean') {
+    return { status: 400, code: 'invalid_request', message: 'stream must be a boolean.' };
+  }
   if (body.model !== undefined) {
     if (typeof body.model !== 'string' || (body.model !== device.model && body.model !== device.name && body.model !== 'default')) {
       return { status: 403, code: 'model_not_allowed', message: 'Requested model is not authorised for this key.' };
@@ -128,8 +209,8 @@ function parseCompletionRequest(body, device) {
 
 export function createCompletionHandler(stateDir, { tunnel = '', workspacePi = false } = {}) {
   let db = null;
-  const active = new Map(); // requestId -> { deviceId, controller }
-  const rates = new Map();  // deviceId -> number[] timestamps
+  const active = new Map();
+  const rates = new Map();
   const storage = () => (db ??= openAppStore(stateDir, false));
 
   function abortDevice(deviceId) {
@@ -158,21 +239,20 @@ export function createCompletionHandler(stateDir, { tunnel = '', workspacePi = f
     res.setHeader('Cache-Control', 'no-store');
     res.setHeader('X-Content-Type-Options', 'nosniff');
     const h = req.headers;
-    const named =
-      Boolean(tunnel) &&
-      loopback(req) &&
-      `https://${h.host}` === tunnel &&
-      Boolean(h['cf-ray']) &&
-      Boolean(h['cf-connecting-ip']) &&
-      h['x-forwarded-proto'] === 'https';
+    const reqOrigin = `https://${h.host}`;
+    const cfProxied = loopback(req) && Boolean(h['cf-ray']) && Boolean(h['cf-connecting-ip']) && h['x-forwarded-proto'] === 'https';
+    const named = Boolean(tunnel) && cfProxied && reqOrigin === tunnel;
+    const quick = cfProxied && QUICK_HOST_RE.test(reqOrigin);
 
     // Reject browser Origin headers so long-lived Bearer keys are never embedded in frontend code.
-    if (h.origin !== undefined || !(named || isDirectLocalhost(req))) {
-      return apiError(res, 403, 'secure_transport_required', 'Use direct localhost or a configured named HTTPS tunnel.');
+    if (h.origin !== undefined || !(named || quick || isDirectLocalhost(req))) {
+      return apiError(res, 403, 'secure_transport_required', 'Use direct localhost or an authorised HTTPS tunnel.');
     }
     const token = BEARER_RE.exec(String(h.authorization || ''))?.[1];
     const device = token && storage()?.authenticate(token);
-    if (!device || (named && !device.tunnel) || !(device.capabilities || ['completion']).includes('completion')) {
+    const namedOk = named && Boolean(device?.tunnel);
+    const quickOk = quick && Boolean(device?.quickUrl) && device.quickUrl === reqOrigin;
+    if (!device || ((named || quick) && !(namedOk || quickOk)) || !(device.capabilities || ['completion']).includes('completion')) {
       return apiError(res, 401, 'unauthorized', 'Invalid or unauthorised API key.');
     }
 
@@ -246,8 +326,6 @@ export function createCompletionHandler(stateDir, { tunnel = '', workspacePi = f
       keepalive.unref?.();
     };
 
-    if (parsed.stream) ensureStream();
-
     try {
       const text = await completePi({
         id: device.target,
@@ -272,6 +350,7 @@ export function createCompletionHandler(stateDir, { tunnel = '', workspacePi = f
       });
       if (controller.signal.aborted || res.destroyed) return;
       if (parsed.stream) {
+        ensureStream();
         sseWrite(res, {
           id: reqId,
           object: 'chat.completion.chunk',

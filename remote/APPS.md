@@ -1,7 +1,7 @@
 ---
 name: hihi Apps
-description: OpenAI-compatible /v1/ completions served by the hihi Hub through sandboxed Pi.
-version: 2.0.0
+description: Per-folder setup/on/off/ask for OpenAI-compatible /v1/ completions via sandboxed Pi.
+version: 2.1.0
 updated: 2026.12.25
 ---
 
@@ -18,64 +18,39 @@ One hihi Hub exposes standard capabilities as separate options:
 
 Every App key grants **Completion only**. It cannot open Remote WebSocket sessions, read or write workspace files, run shell commands, or access Voice.
 
-## Issue and revoke keys (host)
+## Per-folder quick start (host)
 
-Keys are bound to a running `hihi --remote pi` container ID and an exact `provider/model`. Only the SHA-256 hash is stored under `~/.local/state/hihi/apps/v1.sqlite` (mode `0600`).
-
-```sh
-mkdir -p -m 700 "$HOME/.config/hihi-keys"
-hihi app pair my-app --container hihi-cli-12345 \
-  --model provider/model \
-  --out "$HOME/.config/hihi-keys/my-app.key"
-```
-
-Add `--persona "Short system instructions"` to set default instructions, or `--tunnel` to allow access through a configured named HTTPS Cloudflare Tunnel (with `HIHI_REMOTE_LAN=0` and Remote auth enabled).
-
-Manage keys:
+Just like `hihi remote`, configure and run each app from its project folder. Keys and configuration stay outside the folder under `~/.local/state/hihi/apps/` (`keys.json` and `keys/<name>.key`, mode `0600`) so nothing secret lands in Git.
 
 ```sh
-hihi app list
-hihi app revoke my-app
-hihi app revoke --all
+cd ~/projects/my-app
+hihi app setup       # choose model and optional hostname (auto-picks container if only one runs)
+hihi app on          # ensures Hub is running, starts quick trycloudflare tunnel if available, prints URL
+hihi app ask "Hello" # test using the folder's saved key
+hihi app off         # stops the quick tunnel (keeps the key)
 ```
 
-`hihi remote off` stops the Hub and keeps App keys. `hihi remote revoke` revokes both browser pairings and App keys. Re-pair after replacing the target container.
+Other host commands:
+
+```sh
+hihi app ls                 # list configured apps (use --json for machine output)
+hihi app key [NAME]         # print key file path (add --show to print the raw key)
+hihi app revoke [NAME|--all]# revoke key(s) and remove managed key files
+hihi app pair NAME [opts]   # script-friendly setup (--model, --container, --out, --tunnel, --persona)
+```
+
+`hihi app on --no-tunnel` keeps access on localhost only. `hihi remote off` keeps App keys. `hihi remote revoke` revokes both browser pairings and App keys.
 
 ## Call `/v1/chat/completions`
 
-Use any standard HTTP client or OpenAI-compatible SDK. Set `baseURL` to `http://127.0.0.1:8765/v1` (local) or `https://<your-tunnel-host>/v1` (named tunnel).
+Use any standard HTTP client or OpenAI-compatible SDK with `baseURL` set to `http://127.0.0.1:8765/v1` (or the printed tunnel URL + `/v1`):
 
 ```sh
-KEY=$(cat "$HOME/.config/hihi-keys/my-app.key")
+KEY=$(hihi app key --show)
 curl -sS http://127.0.0.1:8765/v1/chat/completions \
   -H "Authorization: Bearer $KEY" \
   -H "Content-Type: application/json" \
   -d '{"messages":[{"role":"user","content":"Hello"}]}'
-```
-
-Or with the built-in helper:
-
-```sh
-echo "Hello" | hihi app ask --key-file "$HOME/.config/hihi-keys/my-app.key"
-echo "Hello" | hihi app ask --key-file "$HOME/.config/hihi-keys/my-app.key" --stream
-```
-
-With Node.js `fetch`:
-
-```js
-const res = await fetch(`${process.env.HIHI_APP_URL}/v1/chat/completions`, {
-  method: 'POST',
-  headers: {
-    Authorization: `Bearer ${apiKey}`,
-    'Content-Type': 'application/json',
-  },
-  body: JSON.stringify({
-    messages: [{ role: 'user', content: 'Hello' }],
-    stream: false,
-  }),
-});
-const data = await res.json();
-console.log(data.choices[0].message.content);
 ```
 
 ## Develop inside a workspace
@@ -92,7 +67,8 @@ echo "Hello" | hihi app dev --model provider/model -- hihi app ask
 
 - App requests run in `/tmp` with `--no-session --no-tools --no-mcp --no-extensions --no-prompt-templates --no-skills --no-themes --no-context-files --no-approve --offline`.
 - Requests carrying a browser `Origin` header are rejected (`403`). Keep keys on your backend or device, never in browser code.
-- `model` in the request body must match the key's bound `provider/model`, key name, or `"default"`. Unsupported fields such as `tools`, `tool_choice`, or `functions` return `400`.
+- `model` in the request body must match the key's bound `provider/model`, key name, or `"default"`. Unsupported parameters (such as `tools`, `functions`, `temperature`, `max_tokens`) return `400`.
 - Limits: 64 KiB JSON body, 32 messages / 32 KiB total text, 1 active request per key, 4 globally, 12 requests/minute per key, 120-second deadline. Disconnecting aborts the running Pi task.
 - Streaming (`stream: true`) emits standard SSE `chat.completion.chunk` events with 15-second `: keepalive` comments for Cloudflare compatibility.
+- Quick `trycloudflare.com` URLs are pinned to the exact URL started by `hihi app on` and cleared immediately on `hihi app off`.
 - No automatic model fallback. Provider terms, quotas and billing still apply.

@@ -2,7 +2,7 @@
 # ---
 # name: hihi
 # description: Disposable Docker sandbox launcher for CLI agents behind Surfshark WireGuard.
-# version: 2.0.0
+# version: 2.1.0
 # updated: 2026.12.25
 # ---
 set -euo pipefail
@@ -1083,6 +1083,7 @@ if [ "$mode" = app ]; then
         ask) app_env=(HIHI_APP_URL="${HIHI_APP_URL:-}" HIHI_APP_KEY_FILE="${HIHI_APP_KEY_FILE:-}") ;;
     esac
     exec env -i PATH="$PATH" HOME="$HOME" HIHI_OWNER="$owner" HIHI_STATE_DIR="$STATE_DIR" \
+        HIHI_SHARE_DIR="$SHARE_DIR" HIHI_CF_URL="${HIHI_CF_URL:-}" \
         HIHI_REMOTE_PORT="${HIHI_REMOTE_PORT:-8765}" ${app_env[@]:+"${app_env[@]}"} \
         node "$app_dir/app-cli.mjs" ${cli_args[@]:+"${cli_args[@]}"}
 fi

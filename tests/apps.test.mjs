@@ -1,7 +1,7 @@
 // ---
 // name: apps.test.mjs
-// description: Offline checks for the Completion option (/v1/), credential isolation, Hub version reporting and workspace dev.
-// version: 2.0.0
+// description: Offline checks for per-folder hihi app setup/on/off/ask, /v1/ completions, keys.json and credential isolation.
+// version: 2.1.0
 // updated: 2026.12.25
 // ---
 import assert from 'node:assert/strict';
@@ -22,12 +22,12 @@ const testTimeout = { timeout: 15000 };
 const keyFile = (root, name) => join(root, `${name}.key`);
 const execFileAsync = promisify(execFile);
 
-function runCli(home, args, { input = '', fixture = false, env: extraEnv = {} } = {}) {
-  const env = { HOME: home, PATH: process.env.PATH, HIHI_REMOTE_PORT: '8765', XDG_STATE_HOME: home, ...extraEnv };
+function runCli(home, args, { input = '', fixture = false, cwd = home, port = '8765', env: extraEnv = {} } = {}) {
+  const env = { HOME: home, PATH: process.env.PATH, HIHI_REMOTE_PORT: String(port), XDG_STATE_HOME: home, ...extraEnv };
   if (fixture) Object.assign(env, { HIHI_STATE_DIR: home, HIHI_OWNER: 'fixture', PATH: home });
   return new Promise((resolve, reject) => {
-    const p = execFile(fixture ? process.execPath : launcher, [fixture ? appCli : 'app', ...args], { env, cwd: home, timeout: 10000 }, (err, stdout, stderr) =>
-      err ? reject(Object.assign(err, { stdout, stderr })) : resolve(stdout)
+    const p = execFile(fixture ? process.execPath : launcher, [fixture ? appCli : 'app', ...args], { env, cwd, timeout: 10000 }, (err, stdout, stderr) =>
+      err ? reject(Object.assign(err, { stdout, stderr })) : resolve({ stdout, stderr })
     );
     p.stdin.on('error', () => {});
     p.stdin.end(input);
@@ -38,10 +38,12 @@ async function setup(t) {
   const hub = await startHub({ tunnel: 'https://apps.example.test' });
   t.after(hub.stop);
   const home = dirname(hub.workspace);
-  const cli = (args, opts) => runCli(home, args, { fixture: true, ...opts });
+  const port = new URL(hub.origin).port;
+  const cli = (args, opts) => runCli(home, args, { fixture: true, port, ...opts });
   async function pair(name, ...flags) {
-    const out = await cli(['pair', name, '--out', keyFile(home, name), '--container', 'hihi-cli-00001', '--model', 'offline/mock', ...flags]);
-    assert.doesNotMatch(out, /hihi_v1_/);
+    const { stdout, stderr } = await cli(['pair', name, '--out', keyFile(home, name), '--container', 'hihi-cli-00001', '--model', 'offline/mock', ...flags]);
+    assert.doesNotMatch(stdout, /hihi_v1_/);
+    assert.doesNotMatch(stderr, /ExperimentalWarning|SQLite/i);
     const key = fs.readFileSync(keyFile(home, name), 'utf8').trim();
     const call = (path, data, headers = {}) =>
       fetch(hub.origin + path, {
@@ -52,22 +54,82 @@ async function setup(t) {
       });
     return { key, call };
   }
-  return { home, hub, cli, pair };
+  return { home, hub, port, cli, pair };
+}
+
+function rawGet(origin, path, headers) {
+  return new Promise((resolve, reject) => {
+    const u = new URL(origin);
+    const req = http.request({ hostname: u.hostname, port: u.port, path, method: 'GET', headers }, (res) => {
+      res.resume();
+      res.on('end', () => resolve(res.statusCode));
+    });
+    req.on('error', reject);
+    req.end();
+  });
 }
 
 test('App help stays plain in pipes and shows only commands available in this environment', async (t) => {
   const home = fs.mkdtempSync(join(tmpdir(), 'hihi-help-'));
   t.after(() => fs.rmSync(home, { force: true, recursive: true }));
-  const host = await runCli(home, []);
-  assert.match(host, /pair NAME --container C --model P\/M/);
-  assert.match(host, /--key-file FILE/);
-  assert.doesNotMatch(host, /\x1b|\bdev\b|--host-services/);
+  const { stdout: host } = await runCli(home, []);
+  assert.match(host, /setup \[host\]/);
+  assert.match(host, /on \[NAME\]/);
+  assert.match(host, /off \[NAME\]/);
+  assert.doesNotMatch(host, /\x1b|\bdev\b/);
   const { stdout } = await execFileAsync(process.execPath, [appCli, '-h'], {
     env: { HOME: home, HIHI_CONTAINER: 'fixture', COLUMNS: '40' },
   });
   assert.match(stdout, /dev --model P\/M/);
-  assert.doesNotMatch(stdout, /\x1b|--key-file|--container|\b(pair|serve|revoke)\b/);
+  assert.doesNotMatch(stdout, /\x1b|--key-file|--container|\b(setup|pair|revoke)\b/);
   assert.ok(stdout.split('\n').every((line) => line.length < 40));
+});
+
+test('per-folder setup, on, ask, ls, key, off and revoke work without SQLite warnings', testTimeout, async (t) => {
+  const { home, hub, cli } = await setup(t);
+  const project = join(home, 'my-pet');
+  fs.mkdirSync(project);
+
+  const s = await cli(['setup', '--container', 'hihi-cli-00001', '--model', 'offline/mock'], { cwd: project });
+  assert.match(s.stdout, /Configured app 'my-pet'/);
+  assert.match(s.stdout, /hihi_v1_/);
+  assert.doesNotMatch(s.stderr, /ExperimentalWarning|SQLite/i);
+  assert.deepEqual(fs.readdirSync(project), []); // Nothing secret written inside project folder.
+  assert.equal(fs.statSync(join(home, 'apps', 'keys.json')).mode & 0o777, 0o600);
+  assert.equal(fs.statSync(join(home, 'apps', 'keys', 'my-pet.key')).mode & 0o777, 0o600);
+
+  const on = await cli(['on', '--no-tunnel'], { cwd: project });
+  assert.match(on.stdout, /my-pet is on/);
+  assert.match(on.stdout, /http:\/\/127\.0\.0\.1:/);
+
+  const ask = await cli(['ask', 'Hello from folder'], { cwd: project });
+  assert.equal(ask.stdout.trim(), 'Pi answer');
+
+  const ls = await cli(['ls'], { cwd: project });
+  assert.match(ls.stdout, /^NAME\s+MODEL\s+CONTAINER\s+MODE\s+FOLDER/m);
+  assert.match(ls.stdout, /my-pet\s+offline\/mock\s+hihi-cli-00001\s+local/);
+  assert.doesNotMatch(ls.stdout, /hihi_v1_|digest|target/);
+
+  const keyPath = (await cli(['key'], { cwd: project })).stdout.trim();
+  assert.equal(keyPath, join(home, 'apps', 'keys', 'my-pet.key'));
+  const rawKey = (await cli(['key', '--show'], { cwd: project })).stdout.trim();
+  assert.match(rawKey, /^hihi_v1_[A-Za-z0-9_-]{43}$/);
+
+  const off = await cli(['off'], { cwd: project });
+  assert.match(off.stdout, /my-pet is off \(key kept\)/);
+
+  // Pinning quickUrl only authorises that exact trycloudflare hostname.
+  const keysPath = join(home, 'apps', 'keys.json');
+  const keys = JSON.parse(fs.readFileSync(keysPath, 'utf8'));
+  keys['my-pet'].quickUrl = 'https://exact-demo.trycloudflare.com';
+  fs.writeFileSync(keysPath, JSON.stringify(keys));
+  const cfHeaders = (Host) => ({ Authorization: `Bearer ${rawKey}`, Host, 'CF-Ray': 'abc', 'CF-Connecting-IP': '1.2.3.4', 'X-Forwarded-Proto': 'https' });
+  assert.equal(await rawGet(hub.origin, '/v1/models', cfHeaders('other-demo.trycloudflare.com')), 401);
+  assert.equal(await rawGet(hub.origin, '/v1/models', cfHeaders('exact-demo.trycloudflare.com')), 200);
+
+  await cli(['revoke'], { cwd: project });
+  assert.equal(fs.existsSync(keyPath), false);
+  assert.equal(await rawGet(hub.origin, '/v1/models', { Authorization: `Bearer ${rawKey}` }), 401);
 });
 
 test('Hub exposes its version and isolates Remote cookies from App Bearer keys', testTimeout, async (t) => {
@@ -78,9 +140,9 @@ test('Hub exposes its version and isolates Remote cookies from App Bearer keys',
   const cookie = await hub.pair();
   const app = await pair('desk');
   assert.equal(fs.statSync(keyFile(home, 'desk')).mode & 0o777, 0o600);
-  assert.equal(fs.statSync(join(home, 'apps', 'v1.sqlite')).mode & 0o777, 0o600);
+  assert.equal(fs.statSync(join(home, 'apps', 'keys.json')).mode & 0o777, 0o600);
 
-  const list = await cli(['list']);
+  const { stdout: list } = await cli(['ls', '--json']);
   assert.match(list, /"name":"desk"/);
   assert.doesNotMatch(list, /hihi_v1_|digest|target|persona/);
 
@@ -94,35 +156,11 @@ test('Hub exposes its version and isolates Remote cookies from App Bearer keys',
   const wsUrl = hub.origin.replace('http:', 'ws:') + '/ws?container=hihi-cli-00001';
   await once(new WebSocket(wsUrl, { headers: { cookie, Authorization: `Bearer ${app.key}` } }), 'error');
 
-  // Named tunnel requires explicit --tunnel opt-in. Use http.request so Host is actually sent.
-  const tunnelGet = (key) =>
-    new Promise((resolve, reject) => {
-      const u = new URL(hub.origin);
-      const req = http.request(
-        {
-          hostname: u.hostname,
-          port: u.port,
-          path: '/v1/models',
-          method: 'GET',
-          headers: {
-            Authorization: `Bearer ${key}`,
-            Host: 'apps.example.test',
-            'CF-Ray': 'abc',
-            'CF-Connecting-IP': '1.2.3.4',
-            'X-Forwarded-Proto': 'https',
-          },
-        },
-        (res) => {
-          res.resume();
-          res.on('end', () => resolve(res.statusCode));
-        }
-      );
-      req.on('error', reject);
-      req.end();
-    });
-  assert.equal(await tunnelGet(app.key), 401);
+  // Named tunnel requires explicit --tunnel opt-in.
+  const tunnelHeaders = (key) => ({ Authorization: `Bearer ${key}`, Host: 'apps.example.test', 'CF-Ray': 'abc', 'CF-Connecting-IP': '1.2.3.4', 'X-Forwarded-Proto': 'https' });
+  assert.equal(await rawGet(hub.origin, '/v1/models', tunnelHeaders(app.key)), 401);
   const remoteApp = await pair('cloud', '--tunnel');
-  assert.equal(await tunnelGet(remoteApp.key), 200);
+  assert.equal(await rawGet(hub.origin, '/v1/models', tunnelHeaders(remoteApp.key)), 200);
 });
 
 test('OpenAI-compatible /v1/ supports models, non-stream, SSE stream, strict validation and isolation', testTimeout, async (t) => {
@@ -138,14 +176,15 @@ test('OpenAI-compatible /v1/ supports models, non-stream, SSE stream, strict val
 
   const app = await pair('pet', '--persona', 'Be brief.');
 
-  // GET /v1/models returns only the bound model.
   const models = await (await app.call('/v1/models')).json();
   assert.deepEqual(models, { object: 'list', data: [{ id: 'offline/mock', object: 'model', created: 0, owned_by: 'hihi' }] });
 
-  // Validation and policy checks.
+  // Validation and policy checks (reject silently-ignored params too).
   assert.equal((await app.call('/v1/chat/completions', { model: 'other/model', messages: [{ role: 'user', content: 'hi' }] })).status, 403);
   assert.equal((await app.call('/v1/chat/completions', { messages: [{ role: 'user', content: 'hi' }], tools: [] })).status, 400);
   assert.equal((await app.call('/v1/chat/completions', { messages: [{ role: 'user', content: 'hi' }], functions: [] })).status, 400);
+  assert.equal((await app.call('/v1/chat/completions', { messages: [{ role: 'user', content: 'hi' }], temperature: 0.2 })).status, 400);
+  assert.equal((await app.call('/v1/chat/completions', { messages: [{ role: 'user', content: 'hi' }], max_tokens: 100 })).status, 400);
   assert.equal((await app.call('/v1/chat/completions', { messages: [{ role: 'user', content: 'hi' }], n: 2 })).status, 400);
   assert.equal((await app.call('/v1/chat/completions', { messages: [] })).status, 400);
 
@@ -186,12 +225,12 @@ test('OpenAI-compatible /v1/ supports models, non-stream, SSE stream, strict val
   assert.match(sseText, /"finish_reason":"stop"/);
   assert.match(sseText, /data: \[DONE\]/);
 
-  // Replaced container fails closed.
+  // Replaced container fails closed with HTTP 409 even when stream: true (deferred SSE headers).
   fs.writeFileSync(join(home, 'replaced'), '');
   assert.equal((await app.call('/v1/chat/completions', { messages: [{ role: 'user', content: 'after replace' }] })).status, 409);
+  assert.equal((await app.call('/v1/chat/completions', { messages: [{ role: 'user', content: 'after replace' }], stream: true })).status, 409);
   fs.unlinkSync(join(home, 'replaced'));
 
-  // Revoke works and blocks subsequent calls.
   await cli(['revoke', 'pet']);
   assert.equal((await app.call('/v1/models')).status, 401);
 });
@@ -205,8 +244,8 @@ test('workspace dev runs restricted Pi directly, passes /v1/ env and cleans up t
   const run = (...args) => execFileAsync(process.execPath, [appCli, ...args], { cwd: project, env, timeout: 8000 });
 
   assert.match((await run('docs')).stdout, /\/v1\/chat\/completions/);
-  await assert.rejects(run('pair', 'a'), /host/);
-  await assert.rejects(run('list'), /host/);
+  await assert.rejects(run('setup'), /host/);
+  await assert.rejects(run('ls'), /host/);
 
   const childCode = `
     const { execFileSync } = require('node:child_process');
@@ -218,7 +257,6 @@ test('workspace dev runs restricted Pi directly, passes /v1/ env and cleans up t
   const { stdout } = await run('dev', '--model', 'offline/mock', '--', 'node', '-e', childCode);
   assert.ok(stdout.startsWith('/tmp/hihi-app-') && !fs.existsSync(stdout));
 
-  // Child failure propagates exit code and still removes key file.
   const p = spawn(process.execPath, [appCli, 'dev', '--model', 'offline/mock', '--', 'node', '-e', 'console.log(process.env.HIHI_APP_KEY_FILE); process.exit(23)'], {
     env, cwd: project,
   });
