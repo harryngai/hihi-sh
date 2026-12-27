@@ -1,7 +1,7 @@
 // ---
 // name: apps.test.mjs
 // description: Offline checks for hihi api / hihi setup api, /v1/ completions, keys.json and credential isolation.
-// version: 2.3.1
+// version: 2.3.2
 // updated: 2026.12.25
 // ---
 import assert from 'node:assert/strict';
@@ -166,11 +166,19 @@ test('Hub exposes its version and isolates Remote cookies from App Bearer keys',
   const wsUrl = hub.origin.replace('http:', 'ws:') + '/ws?container=hihi-cli-00001';
   await once(new WebSocket(wsUrl, { headers: { cookie, Authorization: `Bearer ${app.key}` } }), 'error');
 
-  // Named tunnel requires explicit --tunnel opt-in.
-  const tunnelHeaders = (key) => ({ Authorization: `Bearer ${key}`, Host: 'apps.example.test', 'CF-Ray': 'abc', 'CF-Connecting-IP': '1.2.3.4', 'X-Forwarded-Proto': 'https' });
+  // Named tunnel requires explicit --tunnel opt-in. Use http.request so Host is actually sent.
+  const tunnelHeaders = (key, Host = 'apps.example.test') => ({ Authorization: `Bearer ${key}`, Host, 'CF-Ray': 'abc', 'CF-Connecting-IP': '1.2.3.4', 'X-Forwarded-Proto': 'https' });
   assert.equal(await rawGet(hub.origin, '/v1/models', tunnelHeaders(app.key)), 401);
   const remoteApp = await pair('cloud', '--tunnel');
   assert.equal(await rawGet(hub.origin, '/v1/models', tunnelHeaders(remoteApp.key)), 200);
+
+  // Hub's active trycloudflare.com URL (cf.url) is reused only for keys with --tunnel.
+  const cfUrlFile = join(home, 'cf.url');
+  fs.writeFileSync(cfUrlFile, 'https://hub-demo.trycloudflare.com\n');
+  assert.equal(await rawGet(hub.origin, '/v1/models', tunnelHeaders(app.key, 'hub-demo.trycloudflare.com')), 401);
+  assert.equal(await rawGet(hub.origin, '/v1/models', tunnelHeaders(remoteApp.key, 'hub-demo.trycloudflare.com')), 200);
+  assert.equal(await rawGet(hub.origin, '/v1/models', tunnelHeaders(remoteApp.key, 'other-demo.trycloudflare.com')), 401);
+  fs.unlinkSync(cfUrlFile);
 });
 
 test('OpenAI-compatible /v1/ supports models, non-stream, SSE stream, strict validation and isolation', testTimeout, async (t) => {

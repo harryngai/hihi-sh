@@ -1,7 +1,7 @@
 // ---
 // name: app.mjs
 // description: Completion option for the hihi Hub: scoped Bearer keys (keys.json) and OpenAI-compatible /v1/ routes.
-// version: 2.2.0
+// version: 2.3.2
 // updated: 2026.12.25
 // ---
 import { createHash, randomUUID } from 'node:crypto';
@@ -207,6 +207,16 @@ function parseCompletionRequest(body, device) {
   return { messages, stream };
 }
 
+function activeHubQuickUrl(stateDir) {
+  if (!stateDir || stateDir === ':memory:') return '';
+  try {
+    const raw = fs.readFileSync(path.join(stateDir, 'cf.url'), 'utf8').trim().replace(/\/+$/, '').toLowerCase();
+    return QUICK_HOST_RE.test(raw) ? raw : '';
+  } catch {
+    return '';
+  }
+}
+
 export function createCompletionHandler(stateDir, { tunnel = '', workspacePi = false } = {}) {
   let db = null;
   const active = new Map();
@@ -251,8 +261,9 @@ export function createCompletionHandler(stateDir, { tunnel = '', workspacePi = f
     const token = BEARER_RE.exec(String(h.authorization || ''))?.[1];
     const device = token && storage()?.authenticate(token);
     const deviceHost = device?.hostname ? `https://${String(device.hostname).replace(/^https?:\/\//i, '').replace(/\/+$/, '').toLowerCase()}` : '';
+    const hubQuick = quick ? activeHubQuickUrl(stateDir) : '';
     const namedOk = (namedGlobal && Boolean(device?.tunnel)) || (cfProxied && Boolean(deviceHost) && reqOrigin === deviceHost);
-    const quickOk = quick && Boolean(device?.quickUrl) && device.quickUrl.toLowerCase() === reqOrigin;
+    const quickOk = quick && ((Boolean(device?.quickUrl) && device.quickUrl.toLowerCase() === reqOrigin) || (Boolean(device?.tunnel) && hubQuick === reqOrigin));
     if (!device || (cfProxied && !(namedOk || quickOk)) || !(device.capabilities || ['completion']).includes('completion')) {
       return apiError(res, 401, 'unauthorized', 'Invalid or unauthorised API key.');
     }

@@ -1,7 +1,7 @@
 // ---
 // name: app-cli.mjs
 // description: Per-folder /v1/ completions CLI (hihi api & hihi setup api) and workspace dev.
-// version: 2.3.1
+// version: 2.3.2
 // updated: 2026.12.25
 // ---
 import { execFile, spawn } from 'node:child_process';
@@ -397,10 +397,17 @@ async function startCommand(db, args) {
   }
   await ensureHub();
   const keyFile = entry.keyFile || managedKeyFile(entry.name);
+  let activeQuick = '';
+  try {
+    const raw = fs.readFileSync(path.join(stateDir, 'cf.url'), 'utf8').trim().replace(/\/+$/, '');
+    if (/^https:\/\/[a-z0-9-]+\.trycloudflare\.com$/i.test(raw)) activeQuick = raw;
+  } catch {}
   console.log(`\n${paint(35, '[hihi-api]')} ${paint(32, entry.name)} ready`);
   console.log(`  ${paint(34, 'local')}     ${paint(36, `http://127.0.0.1:${port}/v1`)}`);
   if (entry.hostname) console.log(`  ${paint(34, 'host')}      ${paint(36, `https://${entry.hostname.replace(/^https?:\/\//i, '')}/v1`)}`);
   else if (cfUrl && entry.tunnel) console.log(`  ${paint(34, 'tunnel')}    ${paint(36, `${cfUrl}/v1`)}`);
+  else if (activeQuick && entry.tunnel) console.log(`  ${paint(34, 'tunnel')}    ${paint(36, `${activeQuick}/v1`)}`);
+  else if (activeQuick && !entry.tunnel) console.log(`  ${paint(34, 'tunnel')}    off (run ${paint(32, 'hihi setup api --tunnel')} to reuse ${activeQuick})`);
   console.log(`  ${paint(34, 'model')}     ${entry.model}`);
   console.log(`  ${paint(34, 'key file')}  ${shortPath(keyFile)}`);
   console.log(`\nTry: ${paint(32, 'hihi api ask "Hello"')}\n`);
