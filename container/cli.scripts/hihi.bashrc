@@ -1,11 +1,13 @@
 # ---
 # name: hihi.bashrc
 # description: Interactive bashrc for hihi CLI container.
-# version: "1.23.0"
-# updated: "2026.12.25"
+# version: "1.23.1"
+# updated: "2026.12.28"
 # ---
 [[ $- == *i* ]] || return 0
 [ -d "$HOME/.local/bin" ] && case ":$PATH:" in *":$HOME/.local/bin:"*) ;; *) export PATH="$HOME/.local/bin:$PATH" ;; esac
+# A workspace may contain the host launcher in ~/.local/bin.
+hihi() { /usr/local/bin/hihi "$@"; }
 export CLICOLOR=1 LESS='-R'
 export GCC_COLORS='error=01;31:warning=01;35:note=01;36:caret=01;32:locus=01:quote=01'
 export LS_COLORS='di=1;34:ln=1;36:so=1;35:pi=33:ex=1;32:bd=1;33:cd=1;33:su=37;41:sg=30;43:tw=30;42:ow=34;42'
