@@ -1,8 +1,8 @@
 /**
  * ---
  * name: agy
- * description: Delegate heavy research, multimodal, or multi-step tasks from Pi to the optional agy CLI via stream-json.
- * version: "1.2.0"
+ * description: Delegate tasks or route sticky /agy sessions directly to the official agy CLI via stream-json with step tracking and token usage logging.
+ * version: "1.3.0"
  * updated: "2026.12.28"
  * ---
  */
@@ -10,17 +10,20 @@
 import { spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 
 const DEFAULT_TIMEOUT_SECONDS = 300;
 const MAX_TIMEOUT_SECONDS = 1800;
 const MAX_RESPONSE_CHARS = 24000;
 const MAX_STDERR_CHARS = 2000;
-const UPDATE_THROTTLE_MS = 1000;
+const MAX_STEP_SUMMARY = 20;
+const UPDATE_THROTTLE_MS = 800;
+const MODELS_TIMEOUT_MS = 15000;
 
 const AGY_EFFORTS = ["none", "low", "medium", "high", "xhigh", "max"] as const;
-const MODELS_TIMEOUT_MS = 15000;
+type AgyEffort = (typeof AGY_EFFORTS)[number];
+type AgyMode = "plan" | "execute";
 
 interface AgyUsage {
 	input_tokens?: number;
@@ -28,6 +31,13 @@ interface AgyUsage {
 	thinking_tokens?: number;
 	cache_read_tokens?: number;
 	total_tokens?: number;
+}
+
+interface AgyStep {
+	index: number;
+	type: string;
+	state: string;
+	duration_seconds?: number;
 }
 
 interface AgyResult {
@@ -38,6 +48,30 @@ interface AgyResult {
 	num_turns?: number;
 	usage?: AgyUsage;
 	error?: string;
+}
+
+interface AgySessionState {
+	sticky: boolean;
+	mode: AgyMode;
+	model?: string;
+	effort?: AgyEffort;
+	conversation_id?: string;
+	busy: boolean;
+}
+
+interface AgyRunOutcome {
+	text: string;
+	isError: boolean;
+	details: {
+		mode: AgyMode;
+		exitCode: number | null;
+		status: string;
+		conversation_id?: string;
+		duration_seconds?: number;
+		num_turns?: number;
+		usage?: AgyUsage;
+		steps: AgyStep[];
+	};
 }
 
 function findAgyBinary(): string | undefined {
@@ -105,10 +139,35 @@ function truncateText(text: string, limit: number): string {
 	return `${text.slice(0, limit)}\n\n[truncated ${text.length - limit} chars]`;
 }
 
-function formatResult(res: AgyResult, fallbackText: string): string {
+function fmtDur(seconds?: number): string {
+	if (typeof seconds !== "number" || !Number.isFinite(seconds)) return "";
+	return seconds < 10 ? `${seconds.toFixed(1)}s` : `${Math.round(seconds)}s`;
+}
+
+function formatStepsSummary(steps: AgyStep[]): string {
+	const interesting = steps.filter((s) => s.type !== "user_input");
+	if (!interesting.length) return "";
+	const tail = interesting.slice(-MAX_STEP_SUMMARY);
+	const parts = tail.map((s) => {
+		const dur = fmtDur(s.duration_seconds);
+		return `#${s.index} ${s.type}${dur ? ` (${dur})` : ""}`;
+	});
+	const prefix = interesting.length > tail.length ? `... (${interesting.length - tail.length} earlier), ` : "";
+	return `steps: ${prefix}${parts.join(" -> ")}`;
+}
+
+function formatResult(res: AgyResult, fallbackText: string, steps: AgyStep[]): string {
 	const lines: string[] = [];
-	if (res.status) lines.push(`status: ${res.status}`);
-	if (res.conversation_id) lines.push(`conversation_id: ${res.conversation_id}`);
+	const meta: string[] = [];
+	if (res.status) meta.push(`status: ${res.status}`);
+	if (res.conversation_id) meta.push(`conversation_id: ${res.conversation_id}`);
+	if (typeof res.num_turns === "number") meta.push(`turns: ${res.num_turns}`);
+	const dur = fmtDur(res.duration_seconds);
+	if (dur) meta.push(`time: ${dur}`);
+	if (typeof res.usage?.total_tokens === "number") meta.push(`tokens: ${res.usage.total_tokens}`);
+	if (meta.length) lines.push(meta.join(" | "));
+	const stepsLine = formatStepsSummary(steps);
+	if (stepsLine) lines.push(stepsLine);
 	if (res.error) lines.push(`error: ${res.error}`);
 	const body = (res.response ?? fallbackText).trim();
 	if (body) {
@@ -188,9 +247,409 @@ function listAgyModels(agyBin: string, signal?: AbortSignal): Promise<{ text: st
 	});
 }
 
+function runAgy(
+	agyBin: string,
+	opts: {
+		prompt: string;
+		mode: AgyMode;
+		conversation_id?: string;
+		model?: string;
+		effort?: AgyEffort;
+		timeout_seconds: number;
+		signal?: AbortSignal;
+		onProgress?: (summary: string, conversationId?: string, steps?: AgyStep[]) => void;
+	},
+): Promise<AgyRunOutcome> {
+	const args = ["-p", opts.prompt, "--output-format", "stream-json"];
+	if (opts.mode === "plan") {
+		args.push("--mode", "plan");
+	} else {
+		args.push("--dangerously-skip-permissions");
+	}
+	if (opts.conversation_id) args.push("--conversation", opts.conversation_id);
+	if (opts.model) args.push("--model", opts.model);
+	if (opts.effort) args.push("--effort", opts.effort);
+	args.push("--print-timeout", `${opts.timeout_seconds}s`);
+
+	return new Promise((resolve) => {
+		const child = spawn(agyBin, args, {
+			stdio: ["ignore", "pipe", "pipe"],
+			env: { ...process.env, HIHI_AGY_SUBPROCESS: "1" },
+		});
+
+		let stdoutBuf = "";
+		let stderrTail = "";
+		let streamedText = "";
+		let lastUpdateAt = 0;
+		const finalResult: AgyResult = {};
+		const stepMap = new Map<number, AgyStep>();
+		let settled = false;
+		let killTimer: ReturnType<typeof setTimeout> | undefined;
+
+		const getSteps = () => Array.from(stepMap.values()).sort((a, b) => a.index - b.index);
+
+		const emitProgress = (summary: string, force = false) => {
+			if (!opts.onProgress) return;
+			const now = Date.now();
+			if (!force && now - lastUpdateAt < UPDATE_THROTTLE_MS) return;
+			lastUpdateAt = now;
+			opts.onProgress(summary, finalResult.conversation_id, getSteps());
+		};
+
+		const stopChild = () => {
+			if (child.killed || settled) return;
+			try {
+				child.kill("SIGTERM");
+			} catch {
+				return;
+			}
+			killTimer = setTimeout(() => {
+				if (!settled) {
+					try {
+						child.kill("SIGKILL");
+					} catch {
+						// Process already exited
+					}
+				}
+			}, 3000);
+			killTimer.unref?.();
+		};
+
+		const onAbort = () => stopChild();
+		if (opts.signal?.aborted) {
+			stopChild();
+		} else {
+			opts.signal?.addEventListener("abort", onAbort, { once: true });
+		}
+
+		const handleLine = (line: string) => {
+			const trimmed = line.trim();
+			if (!trimmed) return;
+			let evt: Record<string, unknown>;
+			try {
+				evt = JSON.parse(trimmed) as Record<string, unknown>;
+			} catch {
+				return;
+			}
+			if (typeof evt.conversation_id === "string" && evt.conversation_id) {
+				finalResult.conversation_id = evt.conversation_id;
+			}
+			if (evt.event === "step_update" && evt.step_update && typeof evt.step_update === "object") {
+				const su = evt.step_update as Record<string, unknown>;
+				if (typeof su.conversation_id === "string" && su.conversation_id) {
+					finalResult.conversation_id = su.conversation_id;
+				}
+				const idx = typeof su.step_index === "number" ? su.step_index : undefined;
+				const stepType = typeof su.step_type === "string" ? su.step_type : "step";
+				const stepState = typeof su.state === "string" ? su.state : "";
+				const stepDur = typeof su.duration_seconds === "number" ? su.duration_seconds : undefined;
+				if (idx !== undefined) {
+					const prev = stepMap.get(idx);
+					stepMap.set(idx, {
+						index: idx,
+						type: stepType || prev?.type || "step",
+						state: stepState || prev?.state || "",
+						duration_seconds: stepDur ?? prev?.duration_seconds,
+					});
+				}
+				if (typeof su.text_delta === "string") {
+					streamedText += su.text_delta;
+					emitProgress(`agy (${opts.mode}) step #${idx ?? "?"} writing...`);
+				} else if (stepType !== "user_input") {
+					const dur = fmtDur(stepDur);
+					emitProgress(
+						`agy (${opts.mode}) step #${idx ?? "?"} ${stepType}${stepState ? ` (${stepState}${dur ? ` ${dur}` : ""})` : ""}`,
+						stepState === "DONE",
+					);
+				}
+				return;
+			}
+			if (evt.event === "result" && evt.result && typeof evt.result === "object") {
+				const r = evt.result as Record<string, unknown>;
+				if (typeof r.conversation_id === "string" && r.conversation_id) {
+					finalResult.conversation_id = r.conversation_id;
+				}
+				if (typeof r.response === "string") finalResult.response = r.response;
+				if (typeof r.status === "string") finalResult.status = r.status;
+				if (typeof r.error === "string") finalResult.error = r.error;
+				if (typeof r.duration_seconds === "number") finalResult.duration_seconds = r.duration_seconds;
+				if (typeof r.num_turns === "number") finalResult.num_turns = r.num_turns;
+				if (r.usage && typeof r.usage === "object") finalResult.usage = r.usage as AgyUsage;
+				return;
+			}
+			if (typeof evt.text_delta === "string") {
+				streamedText += evt.text_delta;
+				emitProgress(`agy (${opts.mode}) working...`);
+			}
+			if (typeof evt.response === "string") finalResult.response = evt.response;
+			if (typeof evt.status === "string") finalResult.status = evt.status;
+			if (typeof evt.error === "string") finalResult.error = evt.error;
+			if (typeof evt.duration_seconds === "number") finalResult.duration_seconds = evt.duration_seconds;
+			if (typeof evt.num_turns === "number") finalResult.num_turns = evt.num_turns;
+			if (evt.usage && typeof evt.usage === "object") finalResult.usage = evt.usage as AgyUsage;
+		};
+
+		child.stdout.setEncoding("utf8");
+		child.stdout.on("data", (chunk: string) => {
+			stdoutBuf += chunk;
+			let idx = stdoutBuf.indexOf("\n");
+			while (idx !== -1) {
+				handleLine(stdoutBuf.slice(0, idx));
+				stdoutBuf = stdoutBuf.slice(idx + 1);
+				idx = stdoutBuf.indexOf("\n");
+			}
+		});
+
+		child.stderr.setEncoding("utf8");
+		child.stderr.on("data", (chunk: string) => {
+			stderrTail = (stderrTail + chunk).slice(-MAX_STDERR_CHARS);
+		});
+
+		const finish = (code: number | null, err?: Error) => {
+			if (settled) return;
+			settled = true;
+			if (killTimer) clearTimeout(killTimer);
+			opts.signal?.removeEventListener("abort", onAbort);
+			if (stdoutBuf.trim()) handleLine(stdoutBuf);
+			const steps = getSteps();
+
+			if (opts.signal?.aborted) {
+				resolve({
+					text: "status: CANCELED\nagy task was interrupted.",
+					isError: true,
+					details: {
+						mode: opts.mode,
+						exitCode: code,
+						status: "CANCELED",
+						conversation_id: finalResult.conversation_id,
+						steps,
+					},
+				});
+				return;
+			}
+			if (err) {
+				resolve({
+					text: `Failed to run agy: ${err.message}`,
+					isError: true,
+					details: { mode: opts.mode, exitCode: null, status: "ERROR", steps },
+				});
+				return;
+			}
+
+			const ok = code === 0 && (!finalResult.status || finalResult.status === "SUCCESS");
+			if (finalResult.usage) {
+				appendAgyUsage(opts.model || "default", finalResult.usage);
+			}
+			let text = formatResult(finalResult, streamedText, steps);
+			if (!ok && stderrTail.trim()) {
+				text = `${text}\n\nstderr:\n${stderrTail.trim()}`;
+			}
+			resolve({
+				text,
+				isError: !ok,
+				details: {
+					mode: opts.mode,
+					exitCode: code,
+					status: finalResult.status ?? (ok ? "SUCCESS" : "ERROR"),
+					conversation_id: finalResult.conversation_id,
+					duration_seconds: finalResult.duration_seconds,
+					num_turns: finalResult.num_turns,
+					usage: finalResult.usage,
+					steps,
+				},
+			});
+		};
+
+		child.on("error", (err) => finish(null, err));
+		child.on("close", (code) => finish(code));
+	});
+}
+
+function formatState(state: AgySessionState): string {
+	return [
+		`agy sticky: ${state.sticky ? "on" : "off"}`,
+		`mode: ${state.mode}`,
+		`model: ${state.model ?? "default"}`,
+		`effort: ${state.effort ?? "default"}`,
+		`conversation_id: ${state.conversation_id ?? "none"}`,
+	].join("\n");
+}
+
+function helpText(): string {
+	return [
+		"/agy                       Show current status",
+		"/agy on                    Route plain messages directly to agy (0 Pi tokens)",
+		"/agy off                   Return to normal Pi chat",
+		"/agy <prompt>              Send one prompt directly to agy (0 Pi tokens)",
+		"/agy mode [plan|execute]   Show or set mode (default: plan)",
+		"/agy model [id|default]    Show or set default model",
+		"/agy effort [level|default] Show or set effort (none|low|medium|high|xhigh|max)",
+		"/agy models                List live available models from agy",
+		"/agy new                   Reset conversation_id for a fresh agy session",
+		"/agy help                  Show this help",
+	].join("\n");
+}
+
 export default function (pi: ExtensionAPI) {
 	const agyBin = findAgyBinary();
 	if (!agyBin) return;
+
+	const state: AgySessionState = {
+		sticky: false,
+		mode: "plan",
+		busy: false,
+	};
+
+	const updateStatus = (ctx: ExtensionContext, text?: string) => {
+		try {
+			if (text) ctx.ui.setStatus("agy", text);
+			else if (state.sticky) ctx.ui.setStatus("agy", `agy:ON (${state.mode}${state.model ? ` · ${state.model}` : ""})`);
+			else ctx.ui.setStatus("agy", undefined);
+		} catch {
+			// UI status may be unavailable in non-interactive modes
+		}
+	};
+
+	const notify = (ctx: ExtensionContext, message: string, level: "info" | "warning" | "error" = "info") => {
+		try {
+			ctx.ui.notify(message, level);
+		} catch {
+			// Ignore if UI notify is unavailable
+		}
+	};
+
+	const sendDirect = (content: string, details: Record<string, unknown> = {}) => {
+		pi.sendMessage(
+			{
+				customType: "agy",
+				content,
+				display: true,
+				details,
+			},
+			{ triggerTurn: false },
+		);
+	};
+
+	const runDirectPrompt = async (prompt: string, ctx: ExtensionContext) => {
+		if (state.busy) {
+			notify(ctx, "agy is already running a request.", "warning");
+			return;
+		}
+		state.busy = true;
+		updateStatus(ctx, `agy (${state.mode}) starting...`);
+		try {
+			const res = await runAgy(agyBin, {
+				prompt,
+				mode: state.mode,
+				conversation_id: state.conversation_id,
+				model: state.model,
+				effort: state.effort,
+				timeout_seconds: DEFAULT_TIMEOUT_SECONDS,
+				onProgress: (summary) => updateStatus(ctx, summary),
+			});
+			if (res.details.conversation_id) {
+				state.conversation_id = res.details.conversation_id;
+			}
+			sendDirect(res.text, res.details);
+		} finally {
+			state.busy = false;
+			updateStatus(ctx);
+		}
+	};
+
+	pi.registerCommand("agy", {
+		description: "Direct agy mode (on|off|mode|model|effort|models|new|help|<prompt>)",
+		handler: async (args, ctx) => {
+			const trimmed = (args || "").trim();
+			if (!trimmed) {
+				sendDirect(formatState(state));
+				return;
+			}
+			const [sub, ...rest] = trimmed.split(/\s+/);
+			const arg = rest.join(" ").trim();
+
+			if (sub === "help") {
+				sendDirect(helpText());
+				return;
+			}
+			if (sub === "on") {
+				state.sticky = true;
+				updateStatus(ctx);
+				notify(ctx, `agy sticky mode ON (${state.mode}) · send /agy off to return to Pi`, "info");
+				return;
+			}
+			if (sub === "off") {
+				state.sticky = false;
+				updateStatus(ctx);
+				notify(ctx, "agy sticky mode OFF · back to Pi", "info");
+				return;
+			}
+			if (sub === "new") {
+				state.conversation_id = undefined;
+				notify(ctx, "agy conversation reset", "info");
+				return;
+			}
+			if (sub === "mode") {
+				if (!arg) {
+					notify(ctx, `agy mode: ${state.mode}`, "info");
+					return;
+				}
+				if (arg !== "plan" && arg !== "execute") {
+					notify(ctx, "Usage: /agy mode [plan|execute]", "warning");
+					return;
+				}
+				state.mode = arg;
+				updateStatus(ctx);
+				notify(ctx, `agy mode set to ${state.mode}`, "info");
+				return;
+			}
+			if (sub === "model") {
+				if (!arg) {
+					notify(ctx, `agy model: ${state.model ?? "default"}`, "info");
+					return;
+				}
+				state.model = arg === "default" ? undefined : arg;
+				updateStatus(ctx);
+				notify(ctx, `agy model set to ${state.model ?? "default"}`, "info");
+				return;
+			}
+			if (sub === "effort") {
+				if (!arg) {
+					notify(ctx, `agy effort: ${state.effort ?? "default"}`, "info");
+					return;
+				}
+				if (arg === "default") {
+					state.effort = undefined;
+					notify(ctx, "agy effort set to default", "info");
+					return;
+				}
+				if (!(AGY_EFFORTS as readonly string[]).includes(arg)) {
+					notify(ctx, `Usage: /agy effort [${AGY_EFFORTS.join("|")}|default]`, "warning");
+					return;
+				}
+				state.effort = arg as AgyEffort;
+				notify(ctx, `agy effort set to ${state.effort}`, "info");
+				return;
+			}
+			if (sub === "models") {
+				const res = await listAgyModels(agyBin);
+				sendDirect(res.text, { isError: res.isError });
+				return;
+			}
+
+			await runDirectPrompt(trimmed, ctx);
+		},
+	});
+
+	pi.on("input", async (event, ctx) => {
+		if (!state.sticky) return { action: "continue" };
+		if (event.source === "extension") return { action: "continue" };
+		const trimmed = event.text.trim();
+		if (!trimmed || trimmed.startsWith("/")) return { action: "continue" };
+		sendDirect(`> ${trimmed}`, { role: "prompt" });
+		void runDirectPrompt(trimmed, ctx);
+		return { action: "handled" };
+	});
 
 	pi.registerTool({
 		name: "agy_models",
@@ -235,196 +694,30 @@ export default function (pi: ExtensionAPI) {
 			{ additionalProperties: false },
 		),
 		async execute(_toolCallId, params, signal, onUpdate) {
-			const mode = params.mode ?? "plan";
-			const timeoutSeconds = params.timeout_seconds ?? DEFAULT_TIMEOUT_SECONDS;
-			const args = ["-p", params.prompt, "--output-format", "stream-json"];
-
-			if (mode === "plan") {
-				args.push("--mode", "plan");
-			} else {
-				args.push("--dangerously-skip-permissions");
-			}
-			if (params.conversation_id) {
-				args.push("--conversation", params.conversation_id);
-			}
-			if (params.model) {
-				args.push("--model", params.model);
-			}
-			if (params.effort) {
-				args.push("--effort", params.effort);
-			}
-			args.push("--print-timeout", `${timeoutSeconds}s`);
-
-			return await new Promise((resolve) => {
-				const child = spawn(agyBin, args, {
-					stdio: ["ignore", "pipe", "pipe"],
-					env: { ...process.env, HIHI_AGY_SUBPROCESS: "1" },
-				});
-
-				let stdoutBuf = "";
-				let stderrTail = "";
-				let streamedText = "";
-				let lastUpdateAt = 0;
-				let finalResult: AgyResult = {};
-				let settled = false;
-				let killTimer: ReturnType<typeof setTimeout> | undefined;
-
-				const emitUpdate = (summary: string, force = false) => {
-					if (!onUpdate) return;
-					const now = Date.now();
-					if (!force && now - lastUpdateAt < UPDATE_THROTTLE_MS) return;
-					lastUpdateAt = now;
-					onUpdate({
+			const res = await runAgy(agyBin, {
+				prompt: params.prompt,
+				mode: params.mode ?? state.mode,
+				conversation_id: params.conversation_id,
+				model: params.model ?? state.model,
+				effort: params.effort ?? state.effort,
+				timeout_seconds: params.timeout_seconds ?? DEFAULT_TIMEOUT_SECONDS,
+				signal,
+				onProgress: (summary, conversation_id, steps) => {
+					onUpdate?.({
 						content: [{ type: "text", text: summary }],
 						details: {
-							mode,
-							conversation_id: finalResult.conversation_id,
+							mode: params.mode ?? state.mode,
+							conversation_id,
+							steps: steps ?? [],
 						},
 					});
-				};
-
-				const stopChild = () => {
-					if (child.killed || settled) return;
-					try {
-						child.kill("SIGTERM");
-					} catch {
-						return;
-					}
-					killTimer = setTimeout(() => {
-						if (!settled) {
-							try {
-								child.kill("SIGKILL");
-							} catch {
-								// Process already exited
-							}
-						}
-					}, 3000);
-					killTimer.unref?.();
-				};
-
-				const onAbort = () => stopChild();
-				if (signal?.aborted) {
-					stopChild();
-				} else {
-					signal?.addEventListener("abort", onAbort, { once: true });
-				}
-
-				const handleLine = (line: string) => {
-					const trimmed = line.trim();
-					if (!trimmed) return;
-					let evt: Record<string, unknown>;
-					try {
-						evt = JSON.parse(trimmed) as Record<string, unknown>;
-					} catch {
-						return;
-					}
-					if (typeof evt.conversation_id === "string" && evt.conversation_id) {
-						finalResult.conversation_id = evt.conversation_id;
-					}
-					if (evt.event === "step_update" && evt.step_update && typeof evt.step_update === "object") {
-						const su = evt.step_update as Record<string, unknown>;
-						if (typeof su.conversation_id === "string" && su.conversation_id) {
-							finalResult.conversation_id = su.conversation_id;
-						}
-						if (typeof su.text_delta === "string") {
-							streamedText += su.text_delta;
-							emitUpdate(`agy (${mode}) working...`);
-						} else if (typeof su.step_type === "string" && su.step_type !== "user_input" && su.step_type !== "agent_response") {
-							emitUpdate(`agy (${mode}) · ${su.step_type}`);
-						}
-						return;
-					}
-					if (evt.event === "result" && evt.result && typeof evt.result === "object") {
-						const r = evt.result as Record<string, unknown>;
-						if (typeof r.conversation_id === "string" && r.conversation_id) {
-							finalResult.conversation_id = r.conversation_id;
-						}
-						if (typeof r.response === "string") finalResult.response = r.response;
-						if (typeof r.status === "string") finalResult.status = r.status;
-						if (typeof r.error === "string") finalResult.error = r.error;
-						if (typeof r.duration_seconds === "number") finalResult.duration_seconds = r.duration_seconds;
-						if (typeof r.num_turns === "number") finalResult.num_turns = r.num_turns;
-						if (r.usage && typeof r.usage === "object") finalResult.usage = r.usage as AgyUsage;
-						return;
-					}
-					if (typeof evt.text_delta === "string") {
-						streamedText += evt.text_delta;
-						emitUpdate(`agy (${mode}) working...`);
-					}
-					if (typeof evt.response === "string") finalResult.response = evt.response;
-					if (typeof evt.status === "string") finalResult.status = evt.status;
-					if (typeof evt.error === "string") finalResult.error = evt.error;
-					if (typeof evt.duration_seconds === "number") finalResult.duration_seconds = evt.duration_seconds;
-					if (typeof evt.num_turns === "number") finalResult.num_turns = evt.num_turns;
-					if (evt.usage && typeof evt.usage === "object") finalResult.usage = evt.usage as AgyUsage;
-				};
-
-				child.stdout.setEncoding("utf8");
-				child.stdout.on("data", (chunk: string) => {
-					stdoutBuf += chunk;
-					let idx = stdoutBuf.indexOf("\n");
-					while (idx !== -1) {
-						handleLine(stdoutBuf.slice(0, idx));
-						stdoutBuf = stdoutBuf.slice(idx + 1);
-						idx = stdoutBuf.indexOf("\n");
-					}
-				});
-
-				child.stderr.setEncoding("utf8");
-				child.stderr.on("data", (chunk: string) => {
-					stderrTail = (stderrTail + chunk).slice(-MAX_STDERR_CHARS);
-				});
-
-				const finish = (code: number | null, err?: Error) => {
-					if (settled) return;
-					settled = true;
-					if (killTimer) clearTimeout(killTimer);
-					signal?.removeEventListener("abort", onAbort);
-					if (stdoutBuf.trim()) handleLine(stdoutBuf);
-
-					if (signal?.aborted) {
-						resolve({
-							content: [{ type: "text", text: "status: CANCELED\nagy task was interrupted." }],
-							details: { mode, status: "CANCELED", conversation_id: finalResult.conversation_id },
-							isError: true,
-						});
-						return;
-					}
-					if (err) {
-						resolve({
-							content: [{ type: "text", text: `Failed to run agy: ${err.message}` }],
-							details: { mode, status: "ERROR" },
-							isError: true,
-						});
-						return;
-					}
-
-					const ok = code === 0 && (!finalResult.status || finalResult.status === "SUCCESS");
-					if (finalResult.usage) {
-						appendAgyUsage(params.model || "default", finalResult.usage);
-					}
-					let text = formatResult(finalResult, streamedText);
-					if (!ok && stderrTail.trim()) {
-						text = `${text}\n\nstderr:\n${stderrTail.trim()}`;
-					}
-					resolve({
-						content: [{ type: "text", text }],
-						details: {
-							mode,
-							exitCode: code,
-							status: finalResult.status ?? (ok ? "SUCCESS" : "ERROR"),
-							conversation_id: finalResult.conversation_id,
-							duration_seconds: finalResult.duration_seconds,
-							num_turns: finalResult.num_turns,
-							usage: finalResult.usage,
-						},
-						isError: !ok,
-					});
-				};
-
-				child.on("error", (err) => finish(null, err));
-				child.on("close", (code) => finish(code));
+				},
 			});
+			return {
+				content: [{ type: "text", text: res.text }],
+				details: res.details,
+				isError: res.isError,
+			};
 		},
 	});
 }

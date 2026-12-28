@@ -1,13 +1,15 @@
 ---
 name: hihi CLI changelog
 description: User-facing changes to hihi CLI.
-version: "2.6.5"
+version: "2.6.6"
 updated: 2026.12.28
 ---
 
 # hihi CLI changelog
 
 ## Unreleased
+
+- Add `/agy` command (`on`, `off`, `mode`, `model`, `effort`, `models`, `new`, `help`, and one-shot `<prompt>`) plus `step_update` live progress and step summaries in `agents/extensions/agy.ts` (0 Pi tokens in direct/sticky mode).
 
 - Add `agents/extensions/usage.ts` (and `agy` tool logging in `agy.ts`) to record token usage metadata (no prompts or replies) to both global `~/.local/state/hihi/usage/usage.jsonl` and per-project `.hihi/usage.jsonl`, plus `hihi usage [--project <name>] [--json]` on the host.
 
