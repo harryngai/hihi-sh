@@ -1,7 +1,7 @@
 // ---
 // name: remote-schedules.test.mjs
 // description: Offline checks for /chat entry, remote Bad Gateway drop, /schedule UI/API and hihi-schedule proposals.
-// version: 1.4.0
+// version: 1.5.0
 // updated: 2026.12.28
 // ---
 import assert from 'node:assert/strict';
@@ -176,6 +176,34 @@ cat "$1" > "${cronFile}"
 
   const got = await call('GET', '/api/schedules/get?id=digest');
   assert.equal(got.data.prompt.trim(), 'Summarize changes.');
+
+  // Cross-project schedule ID collision must be rejected (409) without overwriting.
+  const otherProj = join(root, 'other-project');
+  fs.mkdirSync(otherProj);
+  const reqOther = {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    iterator: async function* () {
+      yield Buffer.from(JSON.stringify({ id: 'digest', schedule: 'daily', project: otherProj, prompt: 'Overwrite!' }));
+    },
+  };
+  let clashStatus = 200;
+  let clashBody = '';
+  await handleScheduleRequest(
+    reqOther,
+    { writeHead(code) { clashStatus = code; }, end(data) { clashBody = String(data || ''); } },
+    new URL('http://localhost/api/schedules/save'),
+    {
+      listWorkspaces: async () => [
+        { name: 'hihi-cli-00001', workspace: proj, title: 'project', workspaceDisplay: '~/project' },
+        { name: 'hihi-cli-00002', workspace: otherProj, title: 'other', workspaceDisplay: '~/other-project' },
+      ],
+      jsonRes,
+      readJsonBody,
+    }
+  );
+  assert.equal(clashStatus, 409, clashBody);
+  assert.equal((await call('GET', '/api/schedules/get?id=digest')).data.prompt.trim(), 'Summarize changes.');
 
   assert.equal((await call('POST', '/api/schedules/action', { action: 'pause', id: 'digest' })).status, 200);
   assert.doesNotMatch(fs.readFileSync(cronFile, 'utf8'), /hihi-schedule:digest/);

@@ -1,7 +1,7 @@
 // ---
 // name: schedules.mjs
 // description: Authenticated Remote API bridge to host schedule/schedule.sh (launchd / cron).
-// version: 1.4.0
+// version: 1.5.0
 // updated: 2026.12.28
 // ---
 import { execFile, spawn } from 'node:child_process';
@@ -244,6 +244,9 @@ export async function handleScheduleRequest(req, res, url, { listWorkspaces, jso
     if (out === null) return jsonRes(res, 400, { error: 'Output path must be relative to the project without "..".' });
 
     const existing = id ? readConf(id) : null;
+    if (existing && existing.project && existing.project !== project) {
+      return jsonRes(res, 409, { error: `Schedule ID '${id}' already belongs to another project.` });
+    }
     const active = await listWorkspaces();
     const allowedProjects = new Set(active.map((w) => w.workspace));
     if (existing?.project) allowedProjects.add(existing.project);
