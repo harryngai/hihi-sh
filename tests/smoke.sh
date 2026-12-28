@@ -2,7 +2,7 @@
 # ---
 # name: smoke.sh
 # description: Syntax and sandboxed smoke tests for hihi and schedule.sh.
-# version: 2.4.0
+# version: 2.4.1
 # updated: 2026.12.28
 # ---
 set -euo pipefail
@@ -161,9 +161,15 @@ ok "scheduler lifecycle, live progress, exact IDs, registration rollback, busy l
 cat > "$TMP/bin/docker" <<'EOF'
 #!/usr/bin/env bash
 case "$1 $2" in
-    "image inspect") exit 1 ;;
+    "image inspect")
+        if [ "${!#}" = hihi-cli:latest ] && [ -n "${TEST_NPM_CACHE:-}" ]; then
+            printf 'sha256:%064d|%s|%064d|%s\n' 1 "$HIHI_OWNER" 1 "$TEST_NPM_CACHE"
+        else
+            exit 1
+        fi ;;
     "build "*)
         : > "$HOME/build-attempt"
+        printf '%s\n' "$@" > "$HOME/build-args"
         ctx=${!#}
         if [ -s "$ctx/cli.Dockerfile" ] && [ -s "$ctx/app-cli.mjs" ]; then
             HIHI_CONTAINER=fixture node "$ctx/app-cli.mjs" help >"$HOME/api-help"
@@ -202,8 +208,15 @@ chmod +x "$TMP/bin/docker"
     if "$ROOT_DIR/hihi" pi </dev/null >/dev/null 2>"$TMP/error"; then fail 'ignored launch build failure'; fi
     [ -f "$HOME/build-attempt" ] || fail 'empty project [run] blocked launch'
     grep -Fq 'building hihi-cli:latest' "$TMP/error" || fail 'workspace replaced shared base'
+    grep -Eq '^PKG_BUST=hihi-[0-9]+-[0-9]+-[0-9]+$' "$HOME/build-args" || fail 'shared CLI reused the legacy npm cache key'
+    # A changed input must rebuild using the generation from the refreshed image.
+    if TEST_NPM_CACHE=hihi-123-45-6 HIHI_AUTO_BUILD=1 "$ROOT_DIR/hihi" pi </dev/null >/dev/null 2>"$TMP/error"; then
+        fail 'ignored shared rebuild failure'
+    fi
+    grep -Fxq 'PKG_BUST=hihi-123-45-6' "$HOME/build-args" || fail 'normal rebuild dropped refreshed npm cache key'
+    grep -Fxq 'hihi.npm-cache=hihi-123-45-6' "$HOME/build-args" || fail 'normal rebuild did not carry the generation forward'
 )
-ok "project build command checks and failed update recovery"
+ok "project build command checks, failed update recovery and shared npm cache reuse"
 
 # The shared CLI image supplies the App tools. No App mount, credentials or server at launch.
 grep -F 'OpenAI /v1/' "$HOME/api-help" >/dev/null || fail 'API help missing from CLI build'
