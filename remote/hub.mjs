@@ -1,8 +1,8 @@
 // ---
 // name: hub.mjs
 // description: Zero-dependency HTTP/WebSocket Remote Hub for hihi --remote containers.
-// version: 2.2.0
-// updated: 2026.12.25
+// version: 2.4.0
+// updated: 2026.12.28
 // ---
 
 import http from 'node:http';
@@ -16,6 +16,7 @@ import { fileURLToPath } from 'node:url';
 import { buildMatrix } from './qr.mjs';
 import { appBearer, createCompletionHandler } from '../hub/app.mjs';
 import { attachWsDecoder, findWorkspace, isDirectLocalhost, jsonRes, MAX_RPC_BYTES, MAX_WS_PAYLOAD, openPi, readJsonBody, requestBytes, workspaces, wsSend } from '../hub/sandbox.mjs';
+import { handleScheduleRequest } from './schedules.mjs';
 import { bindVoice, voiceRequest, voiceTarget, listen } from './voice-relay.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -27,6 +28,7 @@ const STATE_DIR = process.env.HIHI_STATE_DIR || path.join(process.env.HOME || '/
 const STATE_FILE = path.join(STATE_DIR, 'remote.json');
 const LOG_FILE = path.join(STATE_DIR, 'remote.log');
 const UI_FILE = path.join(__dirname, 'ui.html');
+const SCHEDULE_UI_FILE = path.join(__dirname, 'schedule.html');
 const AUTH_MODE = (process.env.HIHI_REMOTE_AUTH || 'auto').toLowerCase();
 const RAW_CF_URL = (process.env.HIHI_CF_URL || '').trim().replace(/^["']|["']$/g, '').replace(/\/+$/, '');
 const CF_URL = RAW_CF_URL ? (/^https?:\/\//i.test(RAW_CF_URL) ? RAW_CF_URL : `https://${RAW_CF_URL}`) : '';
@@ -619,7 +621,7 @@ const ICON_VER = crypto.createHash('sha256').update(ICON_PNG).update(ICON_SVG).d
 const MANIFEST_JSON = JSON.stringify({
   name: 'hihi remote',
   short_name: 'hihi',
-  start_url: '/',
+  start_url: '/chat',
   display: 'standalone',
   background_color: '#0d1117',
   theme_color: '#0d1117',
@@ -839,7 +841,7 @@ async function handleRequest(req, res, url) {
     saveState(state);
     logEvent(`pair ok (${clientInfo(req)})`);
     res.writeHead(302, {
-      Location: '/',
+      Location: '/chat',
       'Set-Cookie': issueSessionCookie(req, did),
     });
     res.end();
@@ -935,6 +937,28 @@ async function handleRequest(req, res, url) {
     if (!authed) return jsonRes(res, 401, { error: 'unauthorized' });
     if (!voiceOrigin(req)) return jsonRes(res, 403, { error: 'Voice requires a secure paired origin.' });
     return voiceRequest(req, res, url, authed.did, jsonRes);
+  }
+
+  if (url.pathname.startsWith('/api/schedules')) {
+    if (!authed) return jsonRes(res, 401, { error: 'unauthorized' });
+    return handleScheduleRequest(req, res, url, { listWorkspaces: listRemoteContainers, jsonRes, readJsonBody });
+  }
+
+  if (url.pathname === '/schedule' || url.pathname === '/schedule/') {
+    if (!authed) {
+      res.writeHead(302, { Location: '/chat', 'Cache-Control': 'no-store' });
+      res.end();
+      return;
+    }
+    try {
+      const html = await fs.promises.readFile(SCHEDULE_UI_FILE, 'utf8');
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'X-Frame-Options': 'DENY' });
+      res.end(html);
+    } catch {
+      res.writeHead(500, { 'Content-Type': 'text/plain' });
+      res.end('Missing schedule.html');
+    }
+    return;
   }
 
   if (url.pathname === '/api/sessions') {
@@ -1225,12 +1249,23 @@ async function handleRequest(req, res, url) {
   }
 
   if (url.pathname === '/') {
+    if (isDirectLocalhost(req)) {
+      res.writeHead(302, { Location: '/chat', 'Cache-Control': 'no-store' });
+      res.end();
+      return;
+    }
+    // Drop unlinked root requests so Cloudflare returns 502 Bad Gateway.
+    req.socket.destroy();
+    return;
+  }
+
+  if (url.pathname === '/chat' || url.pathname === '/chat/') {
     if (!authed) {
       const canPasskey = isFixedDomainRequest(req) && (state.passkeys || []).length > 0;
       res.writeHead(401, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
       res.end(`<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><title>hihi remote</title>
 <style>*{box-sizing:border-box}body{font-family:system-ui,sans-serif;background:#0d1117;color:#e6edf3;display:grid;place-items:center;min-height:100dvh;margin:0;padding:24px;text-align:center}code{background:#161b22;padding:3px 7px;border-radius:6px}.pk-btn{margin-top:14px;background:#c084fc;color:#0d1117;border:none;border-radius:8px;padding:10px 18px;font-size:15px;font-weight:600;cursor:pointer}#pkErr{color:#f85149;font-size:13px;margin-top:8px}</style>
-<div><h2>hihi remote</h2><p>${canPasskey ? 'Device not paired. Sign in with Passkey or scan the QR code from <code>hihi remote on</code>.' : 'Device not paired. Run <code>hihi remote on</code> and scan the QR code.'}</p>${canPasskey ? `<button id="pkBtn" class="pk-btn">Sign in with Passkey</button><p id="pkErr"></p>
+<div><h2>hihi remote</h2><p>${canPasskey ? 'Device not paired. Sign in with Passkey or scan the QR code from <code>hihi start</code>.' : 'Device not paired. Run <code>hihi start</code> and scan the QR code.'}</p>${canPasskey ? `<button id="pkBtn" class="pk-btn">Sign in with Passkey</button><p id="pkErr"></p>
 <script>
 const b64uToBuf = s => Uint8Array.from(atob(s.replace(/-/g,'+').replace(/_/g,'/')), c => c.charCodeAt(0));
 const bufToB64u = b => btoa(String.fromCharCode(...new Uint8Array(b))).replace(/\\+/g,'-').replace(/\\//g,'_').replace(/=+$/,'');
@@ -1273,8 +1308,12 @@ document.getElementById('pkBtn').onclick = async () => {
     return;
   }
 
-  res.writeHead(404, { 'Content-Type': 'text/plain' });
-  res.end('Not found');
+  if (isDirectLocalhost(req)) {
+    res.writeHead(404, { 'Content-Type': 'text/plain' });
+    res.end('Not found');
+    return;
+  }
+  req.socket.destroy();
 }
 
 server.on('upgrade', (req, socket, head) => {

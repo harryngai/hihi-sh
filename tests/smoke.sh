@@ -2,8 +2,8 @@
 # ---
 # name: smoke.sh
 # description: Syntax and sandboxed smoke tests for hihi and schedule.sh.
-# version: 2.3.4
-# updated: 2026.12.25
+# version: 2.4.0
+# updated: 2026.12.28
 # ---
 set -euo pipefail
 
@@ -20,14 +20,15 @@ done
 sh -n "$ROOT_DIR/container/cli.scripts/hihi" || fail "sh -n container/cli.scripts/hihi"
 sh -n "$ROOT_DIR/container/browser.scripts/entrypoint.sh" || fail "sh -n container/browser.scripts/entrypoint.sh"
 node --check "$ROOT_DIR/container/cli.scripts/hihi-cdp" || fail "node --check container/cli.scripts/hihi-cdp"
+node --check "$ROOT_DIR/container/cli.scripts/hihi-schedule" || fail "node --check container/cli.scripts/hihi-schedule"
 for f in "$ROOT_DIR/remote/"*.mjs "$ROOT_DIR/hub/"*.mjs; do
     node --check "$f" || fail "node --check $f"
 done
 awk '/^#!\/bin\/sh/{p=1} /^HIHI_EOF$/{p=0} p' "$ROOT_DIR/container/vpn.Dockerfile" | sh -n
 ok "syntax checks (bash, sh, node, gateway)"
 
-node --test "$ROOT_DIR/tests/remote-ui.test.mjs" "$ROOT_DIR/tests/remote-voice.test.mjs" || fail "offline Remote chat and voice"
-ok "Remote chat and paired voice (mock browser, Docker, Pi and Gemini)"
+node --test "$ROOT_DIR/tests/remote-ui.test.mjs" "$ROOT_DIR/tests/remote-voice.test.mjs" "$ROOT_DIR/tests/remote-schedules.test.mjs" || fail "offline Remote chat, voice and schedules"
+ok "Remote chat, paired voice and schedules (mock browser, Docker, Pi, Gemini and crontab)"
 
 node --test "$ROOT_DIR/tests/apps.test.mjs" || fail "App Completion API"
 ok "App Completion API (/v1/), credential isolation, restricted Pi and workspace dev (offline)"

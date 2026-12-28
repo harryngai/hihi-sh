@@ -1,0 +1,201 @@
+// ---
+// name: remote-schedules.test.mjs
+// description: Offline checks for /chat entry, remote Bad Gateway drop, /schedule UI/API and hihi-schedule proposals.
+// version: 1.0.0
+// updated: 2026.12.28
+// ---
+import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
+import fs from 'node:fs';
+import http from 'node:http';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
+import test from 'node:test';
+import { startHub } from './fixtures/remote-hub.mjs';
+
+const execFileAsync = promisify(execFile);
+const helper = fileURLToPath(new URL('../container/cli.scripts/hihi-schedule', import.meta.url));
+const schedulesMod = fileURLToPath(new URL('../remote/schedules.mjs', import.meta.url));
+
+function rawGet(origin, path, headers = {}) {
+  return new Promise((resolve, reject) => {
+    const u = new URL(origin);
+    const req = http.request({ hostname: u.hostname, port: u.port, path, method: 'GET', headers }, (res) => {
+      let body = '';
+      res.on('data', (c) => (body += c));
+      res.on('end', () => resolve({ status: res.statusCode, headers: res.headers, body }));
+    });
+    req.on('error', reject);
+    req.end();
+  });
+}
+
+test('Remote drops / and unknown paths for proxied traffic while serving /chat and /schedule', async (t) => {
+  const hub = await startHub({ tunnel: 'https://remote.example.test' });
+  t.after(hub.stop);
+
+  // Direct localhost / redirects to /chat; unauthenticated /chat returns 401.
+  const localRoot = await rawGet(hub.origin, '/');
+  assert.equal(localRoot.status, 302);
+  assert.equal(localRoot.headers.location, '/chat');
+  assert.equal((await rawGet(hub.origin, '/chat')).status, 401);
+
+  // Manifest starts at /chat.
+  const manifest = await rawGet(hub.origin, '/manifest.webmanifest');
+  assert.equal(manifest.status, 200);
+  assert.equal(JSON.parse(manifest.body).start_url, '/chat');
+
+  // Unauthenticated /schedule redirects to /chat; /api/schedules returns 401.
+  const unauthSched = await rawGet(hub.origin, '/schedule');
+  assert.equal(unauthSched.status, 302);
+  assert.equal(unauthSched.headers.location, '/chat');
+  assert.equal((await rawGet(hub.origin, '/api/schedules')).status, 401);
+
+  // Proxied (Cloudflare) requests to / and unknown paths drop the socket (Bad Gateway at edge).
+  const cfHeaders = { Host: 'remote.example.test', 'CF-Ray': 'abc', 'CF-Connecting-IP': '1.2.3.4', 'X-Forwarded-Proto': 'https' };
+  await assert.rejects(() => rawGet(hub.origin, '/', cfHeaders));
+  await assert.rejects(() => rawGet(hub.origin, '/does-not-exist', cfHeaders));
+
+  // Pairing redirects to /chat and unlocks /chat and /schedule.
+  const cookie = await hub.pair();
+  const chat = await rawGet(hub.origin, '/chat', { cookie });
+  assert.equal(chat.status, 200);
+  assert.match(chat.body, /attachScheduleProposals/);
+  assert.match(chat.body, /href="\/schedule"/);
+
+  const sched = await rawGet(hub.origin, '/schedule', { cookie });
+  assert.equal(sched.status, 200);
+  assert.match(sched.body, /hihi · schedules/);
+
+  // /api/schedules returns tasks and active workspaces.
+  const listRes = await rawGet(hub.origin, '/api/schedules', { cookie });
+  assert.equal(listRes.status, 200);
+  const data = JSON.parse(listRes.body);
+  assert.deepEqual(data.tasks, []);
+  assert.ok(data.workspaces.some((w) => w.workspace === hub.workspace));
+
+  // Rejects saving a schedule for an arbitrary host path not tied to an active workspace.
+  const badSave = await fetch(hub.origin + '/api/schedules/save', {
+    method: 'POST',
+    headers: { cookie, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ id: 'evil', schedule: 'daily', project: '/tmp', prompt: 'hi' }),
+  });
+  assert.equal(badSave.status, 403);
+});
+
+test('schedules.mjs manages add, pause, resume, logs and rm through real schedule.sh', async (t) => {
+  const root = fs.mkdtempSync(join(tmpdir(), 'hihi-sched-api-'));
+  t.after(() => fs.rmSync(root, { force: true, recursive: true }));
+  const binDir = join(root, 'bin');
+  const proj = join(root, 'project');
+  const cfgDir = join(root, 'cfg');
+  const stateDir = join(root, 'state');
+  fs.mkdirSync(binDir);
+  fs.mkdirSync(proj);
+  const cronFile = join(root, 'crontab.txt');
+  const execBin = join(root, 'exec-bin');
+  // /tmp may be mounted noexec; invoke real schedule.sh via process.env overrides and fake PATH in /home/hihi/.cache only if needed.
+  const cacheBin = fs.mkdtempSync('/home/hihi/.cache/hihi-sched-bin.');
+  t.after(() => fs.rmSync(cacheBin, { force: true, recursive: true }));
+  fs.writeFileSync(join(cacheBin, 'uname'), '#!/bin/sh\necho Linux\n', { mode: 0o755 });
+  fs.writeFileSync(
+    join(cacheBin, 'crontab'),
+    `#!/usr/bin/env bash
+if [ "\${1:-}" = "-l" ]; then
+  if [ -f "${cronFile}" ]; then cat "${cronFile}"; else echo 'no crontab for test' >&2; exit 1; fi
+  exit 0
+fi
+cat "$1" > "${cronFile}"
+`,
+    { mode: 0o755 }
+  );
+  fs.writeFileSync(join(cacheBin, 'hihi'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+  void binDir;
+  void execBin;
+
+  const oldEnv = { ...process.env };
+  process.env.PATH = `${cacheBin}:${oldEnv.PATH}`;
+  process.env.HIHI_CFG_DIR = cfgDir;
+  process.env.HIHI_STATE_DIR = stateDir;
+  process.env.HIHI_BIN = join(cacheBin, 'hihi');
+  t.after(() => {
+    for (const k of ['PATH', 'HIHI_CFG_DIR', 'HIHI_STATE_DIR', 'HIHI_BIN']) {
+      if (oldEnv[k] === undefined) delete process.env[k];
+      else process.env[k] = oldEnv[k];
+    }
+  });
+
+  const { handleScheduleRequest } = await import(`${schedulesMod}?t=${Date.now()}`);
+  const { jsonRes, readJsonBody } = await import('../hub/sandbox.mjs');
+  const call = async (method, urlPath, body) => {
+    const req = {
+      method,
+      headers: { 'content-type': 'application/json' },
+      iterator: async function* () {
+        if (body !== undefined) yield Buffer.from(JSON.stringify(body));
+      },
+    };
+    let status = 200;
+    let payload = '';
+    const res = {
+      writeHead(code) { status = code; },
+      end(data) { payload = String(data || ''); },
+    };
+    await handleScheduleRequest(req, res, new URL('http://localhost' + urlPath), {
+      listWorkspaces: async () => [{ name: 'hihi-cli-00001', workspace: proj, title: 'project', workspaceDisplay: '~/project' }],
+      jsonRes,
+      readJsonBody,
+    });
+    return { status, data: JSON.parse(payload) };
+  };
+
+  const saved = await call('POST', '/api/schedules/save', {
+    id: 'digest',
+    schedule: 'daily',
+    project: proj,
+    model: 'openai-codex/gpt-6.3-astra',
+    out: 'reports/%Y%m%d.md',
+    prompt: 'Summarize changes.',
+  });
+  assert.equal(saved.status, 200, JSON.stringify(saved.data));
+  assert.equal(saved.data.id, 'digest');
+  assert.match(fs.readFileSync(cronFile, 'utf8'), /hihi-schedule:digest/);
+
+  const list1 = await call('GET', '/api/schedules');
+  assert.equal(list1.data.tasks.length, 1);
+  assert.equal(list1.data.tasks[0].enabled, true);
+
+  const got = await call('GET', '/api/schedules/get?id=digest');
+  assert.equal(got.data.prompt.trim(), 'Summarize changes.');
+
+  assert.equal((await call('POST', '/api/schedules/action', { action: 'pause', id: 'digest' })).status, 200);
+  assert.doesNotMatch(fs.readFileSync(cronFile, 'utf8'), /hihi-schedule:digest/);
+  assert.equal((await call('GET', '/api/schedules')).data.tasks[0].enabled, false);
+
+  assert.equal((await call('POST', '/api/schedules/action', { action: 'resume', id: 'digest' })).status, 200);
+  assert.match(fs.readFileSync(cronFile, 'utf8'), /hihi-schedule:digest/);
+  assert.equal((await call('GET', '/api/schedules')).data.tasks[0].enabled, true);
+
+  assert.equal((await call('POST', '/api/schedules/action', { action: 'rm', id: 'digest' })).status, 200);
+  assert.equal((await call('GET', '/api/schedules')).data.tasks.length, 0);
+});
+
+test('hihi-schedule emits a validated proposal block for Remote approval', async () => {
+  const { stdout } = await execFileAsync(process.execPath, [helper, '0 9 * * 1-5', 'Check status', '--name', 'morning-check', '--model', 'openai/gpt-5-mini', '--out', 'reports/%Y%m%d.md', '--notify']);
+  const m = stdout.match(/```hihi-schedule\n([\s\S]+?)\n```/);
+  assert.ok(m, stdout);
+  const parsed = JSON.parse(m[1]);
+  assert.deepEqual(parsed, {
+    id: 'morning-check',
+    schedule: '0 9 * * 1-5',
+    prompt: 'Check status',
+    model: 'openai/gpt-5-mini',
+    out: 'reports/%Y%m%d.md',
+    notify: true,
+  });
+  await assert.rejects(() => execFileAsync(process.execPath, [helper, 'bad-cron', 'hi']));
+  await assert.rejects(() => execFileAsync(process.execPath, [helper, 'daily', 'hi', '--name', 'bad/name']));
+  assert.equal(dirname(helper).endsWith('container/cli.scripts'), true);
+});

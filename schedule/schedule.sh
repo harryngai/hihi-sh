@@ -2,8 +2,8 @@
 # ---
 # name: schedule.sh
 # description: Host-side scheduler for hihi (launchd on macOS, cron on Linux).
-# version: 1.23.0
-# updated: 2026.12.25
+# version: 1.24.0
+# updated: 2026.12.28
 # ---
 set -euo pipefail
 umask 077
@@ -108,6 +108,8 @@ usage() {
     printf '  \033[1;32m%-17s\033[0m %-29s %s\n' "hihi schedule run" "<id> [--debug]" "Run now and show progress"
     printf '  \033[1;32m%-18s\033[0m %-28s %s\n' "hihi schedule logs" "<id> [-n N] [-f] [--debug]" "Show or follow progress without running the task"
     printf '  \033[1;32m%-16s\033[0m %-30s %s\n' "hihi schedule rm" "<id>" "Remove a scheduled task"
+    printf '  \033[1;32m%-17s\033[0m %-29s %s\n' "hihi schedule pause" "<id>" "Pause OS registration without deleting"
+    printf '  \033[1;32m%-18s\033[0m %-28s %s\n' "hihi schedule resume" "<id>" "Re-enable a paused schedule"
     printf '  \033[1;32m%-18s\033[0m %-28s %s\n\n' "hihi schedule sync" "" "Re-register all saved schedules"
     printf '\033[1;36mSchedule formats:\033[0m\n'
     printf '  %-47s %s\n' "hourly | daily | weekly" "Every hour (:00), midnight (00:00), or Sun 00:00"
@@ -670,6 +672,7 @@ cmd_ls() {
         read_sched_conf "$f" || continue
         cnt=$((cnt + 1))
         os_st=$(is_os_job_loaded "$SCHED_ID")
+        if [ "$SCHED_ENABLED" = "0" ]; then os_st="paused"; fi
         printf '  \033[1;36m%-22s\033[0m %-16s OS: %-8s  ' "$SCHED_ID" "$SCHED_SCHEDULE" "$os_st"
         show_run "$SCHED_STATE_DIR/$SCHED_ID"
         printf '    \033[2m%s  ->  %s%s%s\033[0m\n' "$(short_path "$SCHED_PROJECT")" "$(short_path "$SCHED_PROMPT")" "${SCHED_MODEL:+  [model: $SCHED_MODEL]}" "${SCHED_OUT:+  [out: $(short_path "$SCHED_OUT")]}"
@@ -689,6 +692,43 @@ cmd_rm() {
     remove_os_job "$id"
     rm -f "$cfg_file" "$SCHED_CFG_DIR/${id}.prompt.md"
     printf '\033[1;35m[hihi]\033[0m removed schedule %s\n\n' "$id"
+}
+
+cmd_toggle() {
+    local target="$1"
+    shift
+    [ $# -eq 1 ] || die "Usage: hihi schedule $([ "$target" = 1 ] && echo resume || echo pause) <id>"
+    local id="$1"
+    validate_id "$id"
+    local cfg_file="$SCHED_CFG_DIR/${id}.conf"
+    [ -f "$cfg_file" ] && [ ! -L "$cfg_file" ] || die "schedule not found: $id"
+    begin_edit
+    lock_task "$id"
+    read_sched_conf "$cfg_file" || die "invalid schedule config: $cfg_file"
+    cat > "$work/config" <<EOF
+ID=$SCHED_ID
+SCHEDULE=$SCHED_SCHEDULE
+PROJECT_DIR=$SCHED_PROJECT
+PROMPT_FILE=$SCHED_PROMPT
+VPN=$SCHED_VPN
+MODEL=$SCHED_MODEL
+OUT=$SCHED_OUT
+NOTIFY=$SCHED_NOTIFY
+ENABLED=$target
+CREATED=$SCHED_CREATED
+EOF
+    cp -p "$cfg_file" "$work/$id.conf"
+    rollback="$cfg_file"
+    mv -f "$work/config" "$cfg_file"
+    if [ "$target" = "1" ]; then
+        install_os_job "$id" "$SCHED_SCHEDULE"
+        rollback=""
+        printf '\033[1;32m[hihi]\033[0m resumed schedule %s (%s)\n\n' "$id" "$SCHED_SCHEDULE"
+    else
+        remove_os_job "$id"
+        rollback=""
+        printf '\033[1;33m[hihi]\033[0m paused schedule %s\n\n' "$id"
+    fi
 }
 
 # Only filter the display. Also recognise verbose rows from before the debug
@@ -914,6 +954,8 @@ main() {
         ls|list) shift; cmd_ls "$@" ;;
         add) shift; cmd_add "$@" ;;
         rm|remove|del) shift; cmd_rm "$@" ;;
+        pause) shift; cmd_toggle 0 "$@" ;;
+        resume) shift; cmd_toggle 1 "$@" ;;
         logs|log) shift; cmd_logs "$@" ;;
         sync) shift; cmd_sync "$@" ;;
         run) shift; cmd_run 1 "$@" ;;

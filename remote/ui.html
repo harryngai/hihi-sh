@@ -1,7 +1,7 @@
 <!--
 name: ui.html
 description: Mobile-first Pi Chat Web App for hihi --remote.
-version: 1.23.1
+version: 2.4.0
 updated: 2026.12.28
 -->
 <!doctype html>
@@ -199,6 +199,13 @@ updated: 2026.12.28
     user-select: none; -webkit-user-select: none;
   }
   #pickBar .btn { flex: 1; height: 40px; padding: 0 5px; }
+  .sched-card {
+    margin: 8px 0; padding: 10px 12px; border: 1px solid var(--border); border-inline-start: 3px solid var(--accent);
+    border-radius: 10px; background: var(--surface2); display: grid; gap: 6px; font-size: 13px;
+  }
+  .sched-card .sched-meta { color: var(--muted); font-family: var(--mono); font-size: 12px; overflow-wrap: anywhere; }
+  .sched-card .sched-prompt { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 6em; overflow: auto; }
+  .sched-card .sched-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
   #quoteBar:not([hidden]) {
     flex: none; display: flex; align-items: center; gap: 6px; margin: 0 12px 7px;
   }
@@ -597,6 +604,7 @@ updated: 2026.12.28
       </div>
       <hr class="menu-sep">
       <button id="passkeyBtn" class="menu-item" style="display:none"><span>Register Passkey</span><span id="passkeyBadge" style="color:var(--accent)"></span></button>
+      <a href="/schedule" class="menu-item" style="text-decoration:none;color:inherit"><span>Schedules</span><span>⏱</span></a>
       <button id="refreshBtn" class="menu-item"><span>Refresh</span><span>↻</span></button>
     </div>
   </header>
@@ -1286,6 +1294,57 @@ updated: 2026.12.28
     sources.set(row, source);
     typeset(row);
     if (highlights.some(h => h.id === id)) paint(row.firstElementChild);
+    if (role === 'assistant') attachScheduleProposals(row);
+  }
+
+  function attachScheduleProposals(row) {
+    for (const pre of row.querySelectorAll('pre')) {
+      const lang = pre.querySelector('.code-lang')?.textContent?.trim();
+      if (lang !== 'hihi-schedule') continue;
+      let spec;
+      try { spec = JSON.parse(pre.querySelector('code')?.textContent || ''); } catch { continue; }
+      if (!spec || typeof spec.schedule !== 'string' || typeof spec.prompt !== 'string') continue;
+      const card = document.createElement('div');
+      card.className = 'sched-card';
+      const title = document.createElement('strong');
+      title.textContent = spec.id ? `Schedule proposal: ${spec.id}` : 'Schedule proposal';
+      const meta = document.createElement('div');
+      meta.className = 'sched-meta';
+      meta.textContent = [spec.schedule, spec.model, spec.out].filter(Boolean).join(' · ');
+      const body = document.createElement('div');
+      body.className = 'sched-prompt';
+      body.textContent = spec.prompt;
+      const actions = document.createElement('div');
+      actions.className = 'sched-actions';
+      const approve = document.createElement('button');
+      approve.type = 'button';
+      approve.className = 'btn primary';
+      approve.textContent = 'Approve & save';
+      const status = document.createElement('span');
+      status.className = 'sched-meta';
+      approve.onclick = async () => {
+        const project = sessions.find(s => s.name === currentContainer)?.workspace || '';
+        if (!project) { status.textContent = 'No active workspace.'; return; }
+        approve.disabled = true;
+        try {
+          const res = await fetch('/api/schedules/save', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ ...spec, project }),
+          });
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+          approve.textContent = 'Saved';
+          status.textContent = data.id ? `Scheduled: ${data.id}` : 'Saved';
+        } catch (err) {
+          approve.disabled = false;
+          status.textContent = err.message || 'Failed';
+        }
+      };
+      actions.append(approve, status);
+      card.append(title, meta, body, actions);
+      pre.replaceWith(card);
+    }
   }
 
   function notice(text) {

@@ -1,0 +1,412 @@
+<!--
+name: schedule.html
+description: Mobile-friendly schedule viewer and editor for hihi Remote (/schedule).
+version: 1.0.0
+updated: 2026.12.28
+-->
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="theme-color" content="#0d1117">
+  <link rel="icon" type="image/svg+xml" href="/icon.svg">
+  <title>hihi · schedules</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #0d1117;
+      --surface: #161b22;
+      --surface2: #21262d;
+      --border: #30363d;
+      --text: #e6edf3;
+      --muted: #8b949e;
+      --ok: #3fb950;
+      --warn: #d29922;
+      --err: #f85149;
+      --accent: #c084fc;
+      --mono: ui-monospace, SFMono-Regular, Menlo, monospace;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 16px 14px calc(28px + env(safe-area-inset-bottom));
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+    }
+    .wrap { max-width: 720px; margin: 0 auto; }
+    header {
+      display: flex; align-items: center; justify-content: space-between;
+      gap: 10px; margin-bottom: 14px; flex-wrap: wrap;
+    }
+    .brand { display: flex; align-items: center; gap: 8px; font-size: 18px; font-weight: 700; }
+    .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--accent); flex: none; }
+    .hdr-actions { display: flex; gap: 7px; flex-wrap: wrap; }
+    .btn {
+      appearance: none; border: 1px solid var(--border); background: var(--surface);
+      color: var(--text); border-radius: 8px; height: 36px; padding: 0 11px;
+      display: inline-flex; align-items: center; justify-content: center;
+      font-size: 13px; line-height: 1; cursor: pointer; text-decoration: none; white-space: nowrap;
+    }
+    .btn:hover { background: var(--surface2); }
+    .btn:disabled { opacity: .5; cursor: not-allowed; }
+    .btn.primary { border-color: var(--accent); color: var(--accent); }
+    .btn.danger { border-color: rgba(248, 81, 73, .5); color: var(--err); }
+    .meta-bar {
+      font-size: 12px; color: var(--muted); margin-bottom: 14px;
+      display: flex; justify-content: space-between; gap: 8px;
+    }
+    .empty {
+      background: var(--surface); border: 1px solid var(--border); border-radius: 12px;
+      padding: 24px; text-align: center; color: var(--muted); font-size: 14px; line-height: 1.6;
+    }
+    .list { display: grid; gap: 12px; }
+    .card {
+      background: var(--surface); border: 1px solid var(--border); border-radius: 12px;
+      padding: 14px; display: grid; gap: 9px;
+    }
+    .row { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+    .title { font-size: 15px; font-weight: 600; font-family: var(--mono); word-break: break-all; }
+    .pill {
+      font-size: 11.5px; font-weight: 600; padding: 3px 8px; border-radius: 999px;
+      background: var(--surface2); color: var(--muted); font-family: var(--mono);
+    }
+    .pill.ok { color: var(--ok); border: 1px solid rgba(63, 185, 80, .35); }
+    .pill.running { color: var(--accent); border: 1px solid rgba(192, 132, 252, .45); }
+    .pill.paused { color: var(--warn); border: 1px solid rgba(210, 153, 34, .4); }
+    .pill.err { color: var(--err); border: 1px solid rgba(248, 81, 73, .45); }
+    .info { font-size: 12.5px; color: var(--muted); display: grid; gap: 4px; font-family: var(--mono); word-break: break-all; }
+    .actions { display: flex; flex-wrap: wrap; gap: 7px; }
+    .toast {
+      position: fixed; left: 50%; bottom: calc(18px + env(safe-area-inset-bottom));
+      transform: translateX(-50%); background: var(--surface2); border: 1px solid var(--border);
+      color: var(--text); padding: 8px 14px; border-radius: 999px; font-size: 13px; z-index: 40;
+    }
+    dialog {
+      width: min(680px, calc(100% - 20px)); max-height: 86dvh;
+      background: var(--surface); color: var(--text); border: 1px solid var(--border);
+      border-radius: 14px; padding: 0;
+    }
+    dialog::backdrop { background: rgba(0, 0, 0, .65); }
+    .dlg-hdr {
+      display: flex; justify-content: space-between; align-items: center; gap: 8px;
+      padding: 12px 14px; border-bottom: 1px solid var(--border);
+      font-family: var(--mono); font-size: 13.5px;
+    }
+    .dlg-body { padding: 14px; display: grid; gap: 12px; max-height: 70dvh; overflow: auto; }
+    .field { display: grid; gap: 5px; font-size: 12.5px; color: var(--muted); }
+    .field input, .field select, .field textarea {
+      width: 100%; box-sizing: border-box; padding: 0 10px; height: 36px;
+      border-radius: 8px; border: 1px solid var(--border); background: var(--bg);
+      color: var(--text); font-family: var(--mono); font-size: 13px;
+    }
+    .field textarea { height: auto; min-height: 120px; padding: 10px; resize: vertical; line-height: 1.45; }
+    .field input:disabled, .field select:disabled { opacity: .5; cursor: not-allowed; }
+    .check { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--text); }
+    .log-box {
+      margin: 0; padding: 12px; background: var(--bg); border-radius: 8px;
+      font-family: var(--mono); font-size: 12px; line-height: 1.45;
+      white-space: pre-wrap; overflow-wrap: anywhere; max-height: 58dvh; overflow: auto;
+    }
+    .dlg-actions { display: flex; justify-content: flex-end; gap: 8px; flex-wrap: wrap; }
+    .err-text { color: var(--err); font-size: 12.5px; margin: 0; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <div class="brand"><span class="dot"></span><span>hihi · schedules</span></div>
+      <div class="hdr-actions">
+        <a class="btn" href="/chat">Chat</a>
+        <button type="button" class="btn primary" id="newBtn">+ New</button>
+        <button type="button" class="btn" id="syncBtn">Sync</button>
+        <button type="button" class="btn" id="refreshBtn">↻</button>
+      </div>
+    </header>
+    <div class="meta-bar">
+      <span id="summary">Loading…</span>
+      <span>Host scheduler (launchd / cron)</span>
+    </div>
+    <div id="content"></div>
+  </div>
+
+  <dialog id="editDlg">
+    <div class="dlg-hdr">
+      <span id="editTitle">New schedule</span>
+      <button type="button" class="btn" id="editClose">Close</button>
+    </div>
+    <form class="dlg-body" id="editForm">
+      <label class="field">ID (letters, digits, _ or -; optional for new)
+        <input id="fId" maxlength="48" placeholder="daily-digest">
+      </label>
+      <label class="field">Schedule (hourly | daily | weekly | 30m | 5-field cron)
+        <input id="fSchedule" required placeholder="0 9 * * 1-5">
+      </label>
+      <label class="field">Workspace project
+        <select id="fProject" required></select>
+      </label>
+      <label class="field">Model (optional, provider/model)
+        <input id="fModel" placeholder="default">
+      </label>
+      <label class="field">Output file (optional, relative to project; supports %Y%m%d)
+        <input id="fOut" placeholder="reports/%Y%m%d.md">
+      </label>
+      <label class="check"><input type="checkbox" id="fNotify"> Desktop notification on completion</label>
+      <label class="field">Prompt
+        <textarea id="fPrompt" required placeholder="Summarize today's changes."></textarea>
+      </label>
+      <p class="err-text" id="editErr" hidden></p>
+      <div class="dlg-actions">
+        <button type="button" class="btn" id="editCancel">Cancel</button>
+        <button type="submit" class="btn primary" id="editSave">Save</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="logDlg">
+    <div class="dlg-hdr">
+      <span id="logTitle">Logs</span>
+      <div class="hdr-actions">
+        <label class="check" style="font-size:12px"><input type="checkbox" id="logDebug"> Debug</label>
+        <button type="button" class="btn" id="logRefresh">↻</button>
+        <button type="button" class="btn" id="logClose">Close</button>
+      </div>
+    </div>
+    <div class="dlg-body">
+      <pre class="log-box" id="logText">Loading…</pre>
+    </div>
+  </dialog>
+
+  <div class="toast" id="toast" hidden></div>
+
+<script>
+const byId = (id) => document.getElementById(id);
+let workspaces = [];
+let activeLogId = '';
+let toastTimer;
+
+function toast(msg) {
+  const el = byId('toast');
+  el.textContent = msg;
+  el.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { el.hidden = true; }, 2600);
+}
+
+async function api(url, body) {
+  const res = await fetch(url, body === undefined
+    ? { cache: 'no-store' }
+    : { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  if (res.status === 401) { location.href = '/chat'; throw new Error('unauthorized'); }
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+  return data;
+}
+
+function statusPill(t) {
+  const span = document.createElement('span');
+  span.className = 'pill';
+  if (t.running) { span.classList.add('running'); span.textContent = 'running'; }
+  else if (!t.enabled) { span.classList.add('paused'); span.textContent = 'paused'; }
+  else if (t.lastExit === 0) { span.classList.add('ok'); span.textContent = 'ok'; }
+  else if (t.lastExit !== null) { span.classList.add('err'); span.textContent = `exit ${t.lastExit}`; }
+  else { span.textContent = 'scheduled'; }
+  return span;
+}
+
+function makeBtn(label, cls, onclick) {
+  const b = document.createElement('button');
+  b.type = 'button';
+  b.className = 'btn' + (cls ? ' ' + cls : '');
+  b.textContent = label;
+  b.onclick = onclick;
+  return b;
+}
+
+function render(tasks) {
+  byId('summary').textContent = `${tasks.length} schedule${tasks.length === 1 ? '' : 's'}`;
+  const host = byId('content');
+  host.replaceChildren();
+  if (!tasks.length) {
+    const empty = document.createElement('div');
+    empty.className = 'empty';
+    empty.textContent = 'No schedules yet. Tap + New or ask Pi in Chat to propose one.';
+    host.appendChild(empty);
+    return;
+  }
+  const list = document.createElement('div');
+  list.className = 'list';
+  for (const t of tasks) {
+    const card = document.createElement('div');
+    card.className = 'card';
+
+    const top = document.createElement('div');
+    top.className = 'row';
+    const title = document.createElement('span');
+    title.className = 'title';
+    title.textContent = t.id;
+    top.append(title, statusPill(t));
+
+    const info = document.createElement('div');
+    info.className = 'info';
+    const lines = [
+      `when: ${t.schedule}`,
+      `project: ${t.project}`,
+      t.model ? `model: ${t.model}` : '',
+      t.out ? `out: ${t.out}` : '',
+      t.lastRun ? `last: ${t.lastRun}${t.durationSec !== null ? ` (${t.durationSec}s)` : ''}` : '',
+    ].filter(Boolean);
+    for (const line of lines) {
+      const div = document.createElement('div');
+      div.textContent = line;
+      info.appendChild(div);
+    }
+
+    const actions = document.createElement('div');
+    actions.className = 'actions';
+    actions.append(
+      makeBtn('Run', 'primary', async () => {
+        try { await api('/api/schedules/action', { action: 'run', id: t.id }); toast(`Started ${t.id}`); load(); }
+        catch (e) { toast(e.message); }
+      }),
+      makeBtn('Edit', '', () => openEdit(t.id)),
+      makeBtn('Logs', '', () => openLogs(t.id)),
+      makeBtn(t.enabled ? 'Pause' : 'Resume', '', async () => {
+        try {
+          await api('/api/schedules/action', { action: t.enabled ? 'pause' : 'resume', id: t.id });
+          toast(t.enabled ? `Paused ${t.id}` : `Resumed ${t.id}`);
+          load();
+        } catch (e) { toast(e.message); }
+      }),
+      makeBtn('Remove', 'danger', async () => {
+        if (!confirm(`Remove schedule "${t.id}"?`)) return;
+        try { await api('/api/schedules/action', { action: 'rm', id: t.id }); toast(`Removed ${t.id}`); load(); }
+        catch (e) { toast(e.message); }
+      }),
+    );
+
+    card.append(top, info, actions);
+    list.appendChild(card);
+  }
+  host.appendChild(list);
+}
+
+async function load() {
+  try {
+    const data = await api('/api/schedules');
+    workspaces = data.workspaces || [];
+    render(data.tasks || []);
+  } catch (e) {
+    if (e.message !== 'unauthorized') byId('summary').textContent = e.message;
+  }
+}
+
+function populateProjects(selected) {
+  const sel = byId('fProject');
+  sel.replaceChildren();
+  const seen = new Set();
+  const add = (val, label) => {
+    if (!val || seen.has(val)) return;
+    seen.add(val);
+    const opt = document.createElement('option');
+    opt.value = val;
+    opt.textContent = label || val;
+    sel.appendChild(opt);
+  };
+  if (selected) add(selected, selected);
+  for (const w of workspaces) add(w.workspace, w.workspaceDisplay || w.workspace);
+  if (selected) sel.value = selected;
+}
+
+async function openEdit(id) {
+  byId('editErr').hidden = true;
+  if (!id) {
+    byId('editTitle').textContent = 'New schedule';
+    byId('fId').value = '';
+    byId('fId').disabled = false;
+    byId('fSchedule').value = 'daily';
+    populateProjects(workspaces[0]?.workspace || '');
+    byId('fProject').disabled = false;
+    byId('fModel').value = '';
+    byId('fOut').value = '';
+    byId('fNotify').checked = false;
+    byId('fPrompt').value = '';
+    byId('editDlg').showModal();
+    return;
+  }
+  try {
+    const t = await api('/api/schedules/get?id=' + encodeURIComponent(id));
+    byId('editTitle').textContent = `Edit ${t.id}`;
+    byId('fId').value = t.id;
+    byId('fId').disabled = true;
+    byId('fSchedule').value = t.schedule || '';
+    populateProjects(t.project || '');
+    byId('fProject').disabled = true;
+    byId('fModel').value = t.model || '';
+    byId('fOut').value = t.out || '';
+    byId('fNotify').checked = Boolean(t.notify);
+    byId('fPrompt').value = t.prompt || '';
+    byId('editDlg').showModal();
+  } catch (e) { toast(e.message); }
+}
+
+byId('editForm').onsubmit = async (e) => {
+  e.preventDefault();
+  const errEl = byId('editErr');
+  errEl.hidden = true;
+  byId('editSave').disabled = true;
+  try {
+    await api('/api/schedules/save', {
+      id: byId('fId').value.trim(),
+      schedule: byId('fSchedule').value.trim(),
+      project: byId('fProject').value,
+      model: byId('fModel').value.trim(),
+      out: byId('fOut').value.trim(),
+      notify: byId('fNotify').checked,
+      prompt: byId('fPrompt').value,
+    });
+    byId('editDlg').close();
+    toast('Saved');
+    load();
+  } catch (err) {
+    errEl.textContent = err.message;
+    errEl.hidden = false;
+  } finally {
+    byId('editSave').disabled = false;
+  }
+};
+
+async function refreshLogs() {
+  if (!activeLogId) return;
+  const debug = byId('logDebug').checked ? '1' : '0';
+  try {
+    const data = await api(`/api/schedules/logs?id=${encodeURIComponent(activeLogId)}&debug=${debug}`);
+    byId('logText').textContent = data.text || 'No logs yet.';
+  } catch (e) {
+    byId('logText').textContent = e.message;
+  }
+}
+
+function openLogs(id) {
+  activeLogId = id;
+  byId('logTitle').textContent = `Logs · ${id}`;
+  byId('logText').textContent = 'Loading…';
+  byId('logDlg').showModal();
+  refreshLogs();
+}
+
+byId('newBtn').onclick = () => openEdit('');
+byId('syncBtn').onclick = async () => {
+  try { await api('/api/schedules/action', { action: 'sync' }); toast('Synced'); load(); }
+  catch (e) { toast(e.message); }
+};
+byId('refreshBtn').onclick = load;
+byId('editClose').onclick = byId('editCancel').onclick = () => byId('editDlg').close();
+byId('logClose').onclick = () => byId('logDlg').close();
+byId('logRefresh').onclick = byId('logDebug').onchange = refreshLogs;
+
+load();
+</script>
+</body>
+</html>

@@ -1,0 +1,79 @@
+#!/usr/bin/env node
+// ---
+// name: hihi-schedule
+// description: Validate and emit a schedule proposal block inside a hihi container for Remote approval.
+// version: 1.0.0
+// updated: 2026.12.28
+// ---
+import fs from 'node:fs';
+import path from 'node:path';
+
+const USAGE = `Usage: hihi-schedule <schedule> <file|"prompt"> [--name <id>] [--model <P/M>] [--out <file>] [--notify]
+
+Emits a hihi-schedule proposal block for approval in Remote /chat.
+Host schedules are never modified directly from inside Docker.`;
+
+const args = process.argv.slice(2);
+if (!args.length || args[0] === '-h' || args[0] === '--help' || args[0] === 'help') {
+  console.log(USAGE);
+  process.exit(0);
+}
+if (args[0] === 'add') args.shift();
+
+const pos = [];
+const opts = { name: '', model: '', out: '', notify: false };
+for (let i = 0; i < args.length; i++) {
+  const a = args[i];
+  if (['--name', '--model', '--out'].includes(a)) {
+    const v = args[++i];
+    if (!v) {
+      console.error(`${a} requires a value`);
+      process.exit(1);
+    }
+    opts[a.slice(2)] = v;
+  } else if (a === '--notify') {
+    opts.notify = true;
+  } else if (a.startsWith('--')) {
+    console.error(`Unknown option: ${a}`);
+    process.exit(1);
+  } else {
+    pos.push(a);
+  }
+}
+
+const schedule = (pos[0] || '').trim();
+const source = pos[1] || '';
+if (!schedule || !source) {
+  console.error(USAGE);
+  process.exit(1);
+}
+if (!/^(hourly|daily|weekly|[1-9]\d{0,4}[mhMH]|\S+\s+\S+\s+\S+\s+\S+\s+\S+)$/.test(schedule)) {
+  console.error(`Invalid schedule '${schedule}' (use hourly|daily|weekly, <N>m|<N>h, or 5-field cron).`);
+  process.exit(1);
+}
+if (opts.name && !/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,47}$/.test(opts.name)) {
+  console.error(`Invalid --name '${opts.name}' (use letters, digits, _ or -).`);
+  process.exit(1);
+}
+
+let prompt = source;
+const resolved = path.resolve(source);
+if (fs.existsSync(resolved) && fs.statSync(resolved).isFile()) {
+  prompt = fs.readFileSync(resolved, 'utf8');
+}
+if (!prompt.trim() || Buffer.byteLength(prompt) > 128 * 1024) {
+  console.error('Prompt must be non-empty and at most 128 KiB.');
+  process.exit(1);
+}
+
+const proposal = {
+  ...(opts.name ? { id: opts.name } : {}),
+  schedule,
+  prompt: prompt.trim(),
+  ...(opts.model ? { model: opts.model } : {}),
+  ...(opts.out ? { out: opts.out } : {}),
+  ...(opts.notify ? { notify: true } : {}),
+};
+
+console.log('Include this block in your reply so the user can approve it in Remote /chat:');
+console.log('```hihi-schedule\n' + JSON.stringify(proposal, null, 2) + '\n```');

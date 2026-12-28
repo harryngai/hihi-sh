@@ -2,8 +2,8 @@
 # ---
 # name: hihi
 # description: Disposable Docker sandbox launcher for CLI agents behind Surfshark WireGuard.
-# version: 2.3.5
-# updated: 2026.12.25
+# version: 2.4.0
+# updated: 2026.12.28
 # ---
 set -euo pipefail
 umask 077
@@ -199,6 +199,11 @@ validate_tree() {
     # Older recovery snapshots may predate math or voice support.
     if grep -Fq '/temml.min.js' "$base/remote/ui.html"; then
         for f in temml.min.js temml.LICENSE; do
+            [ -s "$base/remote/$f" ] || die "incomplete installation: remote/$f"
+        done
+    fi
+    if grep -q 'schedules.mjs' "$base/remote/hub.mjs"; then
+        for f in schedules.mjs schedule.html; do
             [ -s "$base/remote/$f" ] || die "incomplete installation: remote/$f"
         done
     fi

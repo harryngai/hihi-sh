@@ -1,8 +1,8 @@
 # ---
 # name: cli.Dockerfile
 # description: Minimal Node/Debian (bookworm-slim) CLI container with pi, colorful bashrc, and status tool.
-# version: 2.3.4
-# updated: 2026.12.25
+# version: 2.4.0
+# updated: 2026.12.28
 # ---
 ARG HIHI_BASE=core
 FROM node:22-bookworm-slim AS core
@@ -44,6 +44,7 @@ RUN if [ -s /tmp/pkg.pip ]; then \
 # @INCLUDE_SCRIPT cli.scripts/hihi.bashrc -> /etc/hihi.bashrc 0644
 # @INCLUDE_SCRIPT cli.scripts/hihi -> /usr/local/bin/hihi 0755
 # @INCLUDE_SCRIPT cli.scripts/hihi-cdp -> /usr/local/bin/hihi-cdp 0755
+# @INCLUDE_SCRIPT cli.scripts/hihi-schedule -> /usr/local/bin/hihi-schedule 0755
 
 # COPY can apply the file mode to newly created directories as well.
 COPY --chmod=0444 sandbox.mjs app.mjs app-cli.mjs /opt/hihi/app/

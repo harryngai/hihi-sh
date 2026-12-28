@@ -1,8 +1,8 @@
 ---
 name: hihi-environment
 description: Working inside hihi, including Remote files, storage, configuration, agents, host scheduling and Pi model selection.
-version: "2.3.4"
-updated: "2026.12.25"
+version: "2.4.0"
+updated: "2026.12.28"
 ---
 
 # Working inside hihi
@@ -73,6 +73,8 @@ A higher layer replaces a whole same-named skill or extension entry, not just ma
 ## Schedule
 
 `hihi schedule` runs on the **host** using launchd (macOS) or cron (Linux). Do not install a scheduler or start a polling loop inside Docker.
+
+Inside Docker, you can run `hihi-schedule <schedule> <file|"prompt"> [--name <id>] [--model <P/M>] [--out <file>] [--notify]` to validate and print a fenced ```` ```hihi-schedule ```` JSON proposal block. Include that block in your reply so the user can approve and register it from Remote `/chat` (or manage all tasks in `/schedule`). Host schedules are never modified directly from inside the container.
 
 The task saves the host workspace path, not a copy of its settings. Both automatic and manual runs start a fresh container there using the current Default, User and Project configuration, including `.hihi/hihi.conf`.
 
