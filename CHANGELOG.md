@@ -1,7 +1,7 @@
 ---
 name: hihi CLI changelog
 description: User-facing changes to hihi CLI.
-version: "2.6.1"
+version: "2.6.2"
 updated: 2026.12.28
 ---
 
@@ -11,6 +11,7 @@ updated: 2026.12.28
 
 - Move Remote chat UI to `/chat` (with PWA `start_url` and `/pair` redirect updated). Proxied requests to `/` and unknown paths drop the connection (Cloudflare `502 Bad Gateway`), while direct localhost `/` redirects to `/chat`.
 - Add `/schedule` web UI and authenticated `/api/schedules*` endpoints backed directly by `schedule/schedule.sh` (view, create, edit, linked Provider/Model dropdowns with full `pi --list-models` output, run, logs, pause, resume, remove and sync). Add `pause` and `resume` subcommands to `hihi schedule`.
+- Add a **Markdown** toggle (saved in `localStorage`) to the `/schedule` Logs dialog with HTML-escaped rendering for headings, lists, quotes, code blocks, tables and `http(s)` links.
 - Add **Effort** (`--thinking`) selector to `/schedule`, `hihi schedule` CLI and container proposal blocks, and remove redundant `(optional)` labels where `default` is offered.
 - Isolate Remote `PiSession` instances per browser tab (`tab` ID in `sessionStorage`, with 10-minute idle cleanup) so multiple tabs on the same container can view different histories independently.
 - Standardize `hihi stop`: `stop` / `stop hub` stops only the Hub and tunnels; `stop <id>` / `stop remote` / `stop containers` stop matching container(s) while keeping the Hub; `stop all` stops all containers and the Hub (preserving pairings and API keys).

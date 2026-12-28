@@ -1,7 +1,7 @@
 <!--
 name: schedule.html
 description: Mobile-friendly schedule viewer and editor for hihi Remote (/schedule).
-version: 1.6.0
+version: 1.7.0
 updated: 2026.12.28
 -->
 <!doctype html>
@@ -111,6 +111,22 @@ updated: 2026.12.28
       font-family: var(--mono); font-size: 12px; line-height: 1.45;
       white-space: pre-wrap; overflow-wrap: anywhere; max-height: 58dvh; overflow: auto;
     }
+    .log-md {
+      margin: 0; padding: 12px; background: var(--bg); border-radius: 8px;
+      font-size: 13.5px; line-height: 1.55; overflow-wrap: anywhere; max-height: 58dvh; overflow: auto;
+    }
+    .log-md h1, .log-md h2, .log-md h3, .log-md h4 { margin: 12px 0 6px; line-height: 1.3; }
+    .log-md h1:first-child, .log-md h2:first-child, .log-md h3:first-child, .log-md p:first-child { margin-top: 0; }
+    .log-md p { margin: 6px 0; }
+    .log-md ul { margin: 6px 0; padding-left: 20px; }
+    .log-md blockquote { margin: 6px 0; padding-left: 10px; border-left: 3px solid var(--border); color: var(--muted); }
+    .log-md pre { margin: 8px 0; padding: 10px; background: var(--surface); border: 1px solid var(--border); border-radius: 8px; overflow-x: auto; font-family: var(--mono); font-size: 12px; }
+    .log-md code { font-family: var(--mono); font-size: 12px; background: var(--surface2); padding: 1px 4px; border-radius: 4px; }
+    .log-md pre code { background: none; padding: 0; }
+    .log-md table { border-collapse: collapse; margin: 8px 0; width: 100%; font-size: 12.5px; }
+    .log-md th, .log-md td { border: 1px solid var(--border); padding: 5px 8px; text-align: left; }
+    .log-md th { background: var(--surface); }
+    .log-md a { color: var(--accent); }
     .dlg-actions { display: flex; justify-content: flex-end; gap: 8px; flex-wrap: wrap; }
     .err-text { color: var(--err); font-size: 12.5px; margin: 0; }
   </style>
@@ -184,6 +200,7 @@ updated: 2026.12.28
     <div class="dlg-hdr">
       <span id="logTitle">Logs</span>
       <div class="hdr-actions">
+        <label class="check" style="font-size:12px"><input type="checkbox" id="logMd"> Markdown</label>
         <label class="check" style="font-size:12px"><input type="checkbox" id="logDebug"> Debug</label>
         <button type="button" class="btn" id="logRefresh">↻</button>
         <button type="button" class="btn" id="logClose">Close</button>
@@ -191,6 +208,7 @@ updated: 2026.12.28
     </div>
     <div class="dlg-body">
       <pre class="log-box" id="logText">Loading…</pre>
+      <div class="log-md" id="logMdView" hidden></div>
     </div>
   </dialog>
 
@@ -466,24 +484,110 @@ byId('editForm').onsubmit = async (e) => {
   }
 };
 
+let activeLogRaw = '';
+try { byId('logMd').checked = localStorage.getItem('hihi_sched_log_md') === '1'; } catch {}
+
+function escHtml(s) {
+  return String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
+
+function renderInlineMd(s) {
+  const code = [];
+  let out = escHtml(s).replace(/`([^`\n]+)`/g, (_, c) => '\x00C' + (code.push('<code>' + c + '</code>') - 1) + '\x00');
+  out = out
+    .replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>')
+    .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
+    .replace(/(^|[^*])\*([^*\n]+)\*/g, '$1<em>$2</em>');
+  return out.replace(/\x00C(\d+)\x00/g, (_, i) => code[Number(i)]);
+}
+
+function renderSafeMd(raw) {
+  const blocks = [];
+  const src = String(raw || '').replace(/\x00/g, '').replace(/\r\n?/g, '\n')
+    .replace(/```[^\n]*\n([\s\S]*?)(?:```|$)/g, (_, code) => {
+      blocks.push('<pre><code>' + escHtml(code) + '</code></pre>');
+      return '\n\x00B' + (blocks.length - 1) + '\x00\n';
+    });
+  const lines = src.split('\n');
+  const out = [];
+  let i = 0;
+  while (i < lines.length) {
+    const line = lines[i];
+    if (!line.trim()) { i++; continue; }
+    const blk = /^\x00B(\d+)\x00$/.exec(line.trim());
+    if (blk) { out.push(blocks[Number(blk[1])]); i++; continue; }
+    const h = /^(#{1,4})\s+(.*)$/.exec(line);
+    if (h) { out.push(`<h${h[1].length}>${renderInlineMd(h[2])}</h${h[1].length}>`); i++; continue; }
+    if (line.includes('|') && i + 1 < lines.length && /^\s*\|?[\s:-]+\|[\s|:-]*$/.test(lines[i + 1])) {
+      const cells = (r) => r.trim().replace(/^\||\|$/g, '').split('|').map((c) => c.trim());
+      const ths = cells(line).map((c) => `<th>${renderInlineMd(c)}</th>`).join('');
+      i += 2;
+      const trs = [];
+      while (i < lines.length && lines[i].includes('|') && lines[i].trim()) {
+        trs.push('<tr>' + cells(lines[i]).map((c) => `<td>${renderInlineMd(c)}</td>`).join('') + '</tr>');
+        i++;
+      }
+      out.push(`<table><thead><tr>${ths}</tr></thead><tbody>${trs.join('')}</tbody></table>`);
+      continue;
+    }
+    if (/^\s*[-*]\s+/.test(line)) {
+      const items = [];
+      while (i < lines.length && /^\s*[-*]\s+/.test(lines[i])) {
+        items.push(`<li>${renderInlineMd(lines[i].replace(/^\s*[-*]\s+/, ''))}</li>`);
+        i++;
+      }
+      out.push(`<ul>${items.join('')}</ul>`);
+      continue;
+    }
+    if (/^>\s?/.test(line)) {
+      const q = [];
+      while (i < lines.length && /^>\s?/.test(lines[i])) { q.push(renderInlineMd(lines[i].replace(/^>\s?/, ''))); i++; }
+      out.push(`<blockquote>${q.join('<br>')}</blockquote>`);
+      continue;
+    }
+    const p = [];
+    while (i < lines.length && lines[i].trim() && !/^\x00B\d+\x00$/.test(lines[i].trim()) && !/^(#{1,4}\s|\s*[-*]\s+|>\s?)/.test(lines[i])) {
+      p.push(renderInlineMd(lines[i]));
+      i++;
+    }
+    out.push(`<p>${p.join('<br>')}</p>`);
+  }
+  return out.join('');
+}
+
+function paintLogView() {
+  const md = byId('logMd').checked;
+  byId('logText').hidden = md;
+  byId('logMdView').hidden = !md;
+  if (md) byId('logMdView').innerHTML = renderSafeMd(activeLogRaw);
+  else byId('logText').textContent = activeLogRaw;
+}
+
 async function refreshLogs() {
   if (!activeLogId) return;
   const debug = byId('logDebug').checked ? '1' : '0';
   try {
     const data = await api(`/api/schedules/logs?id=${encodeURIComponent(activeLogId)}&debug=${debug}`);
-    byId('logText').textContent = data.text || 'No logs yet.';
+    activeLogRaw = data.text || 'No logs yet.';
   } catch (e) {
-    byId('logText').textContent = e.message;
+    activeLogRaw = e.message;
   }
+  paintLogView();
 }
 
 function openLogs(id) {
   activeLogId = id;
   byId('logTitle').textContent = `Logs · ${id}`;
-  byId('logText').textContent = 'Loading…';
+  activeLogRaw = 'Loading…';
+  paintLogView();
   byId('logDlg').showModal();
   refreshLogs();
 }
+
+byId('logMd').onchange = () => {
+  try { localStorage.setItem('hihi_sched_log_md', byId('logMd').checked ? '1' : '0'); } catch {}
+  paintLogView();
+};
 
 byId('newBtn').onclick = () => openEdit('');
 byId('syncBtn').onclick = async () => {
