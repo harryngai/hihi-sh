@@ -1,7 +1,7 @@
 <!--
 name: ui.html
 description: Mobile-first Pi Chat Web App for hihi --remote.
-version: 2.7.9
+version: 2.7.10
 updated: 2026.12.28
 -->
 <!doctype html>
@@ -1705,6 +1705,20 @@ updated: 2026.12.28
     addMessage('error', `<strong>Error:</strong> ${esc(detail || 'Pi could not complete the request.')}`);
   }
 
+  function renderCustomMessage(m, live = false) {
+    if (!m || m.display === false) return;
+    const txt = extractText(m.content);
+    if (!txt || !txt.trim()) return;
+    if (m.customType === 'agy' && m.details && m.details.role === 'prompt') {
+      if (live) return;
+      textMessage('user', txt.replace(/^>\s?/, ''));
+      return;
+    }
+    const empty = chat.querySelector('.empty');
+    if (empty) empty.remove();
+    textMessage('assistant', txt, m.timestamp);
+  }
+
   function renderFullHistory(messages) {
     // Reconnecting (even from another tab) can replay the current chat.
     const readingTop = jumpLatest.hidden ? null : chat.scrollTop;
@@ -1734,6 +1748,8 @@ updated: 2026.12.28
           }
         }
         showAssistantError(m);
+      } else if (m.role === 'custom') {
+        renderCustomMessage(m, false);
       }
     }
     if (readingTop === null) showLatest();
@@ -2131,6 +2147,10 @@ updated: 2026.12.28
           scheduleStreamRender();
         }
       }
+      return;
+    }
+    if (ev.type === 'message_end' && ev.message && ev.message.role === 'custom') {
+      renderCustomMessage(ev.message, true);
       return;
     }
     if (ev.type === 'message_end' && ev.message && ev.message.role === 'assistant') {
