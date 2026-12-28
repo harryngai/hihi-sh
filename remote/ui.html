@@ -1,7 +1,7 @@
 <!--
 name: ui.html
 description: Mobile-first Pi Chat Web App for hihi --remote.
-version: 2.7.0
+version: 2.7.1
 updated: 2026.12.28
 -->
 <!doctype html>
@@ -140,25 +140,12 @@ updated: 2026.12.28
   }
   .subbar span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   #workspacePath { flex: 1; min-width: 0; cursor: pointer; }
-  .agy-bar {
-    display: flex; align-items: center; gap: 6px; padding: 5px 12px 2px;
-    flex-wrap: wrap; font-size: 12px;
+  .agy-pill-btn {
+    border: 1px solid var(--border); background: var(--surface); color: var(--muted);
+    border-radius: 999px; padding: 4px 10px; font-size: 12px; font-weight: 600; cursor: pointer;
   }
-  .agy-bar .agy-seg {
-    display: inline-flex; border: 1px solid var(--border); border-radius: 999px;
-    overflow: hidden; background: var(--surface);
-  }
-  .agy-bar .agy-pill {
-    border: 0; background: transparent; color: var(--muted);
-    padding: 3px 9px; font-size: 11px; font-weight: 600; cursor: pointer;
-  }
-  .agy-bar .agy-pill.active-pi { background: var(--surface2); color: var(--text); }
-  .agy-bar .agy-pill.active-agy { background: rgba(192,132,252,0.2); color: #c084fc; }
-  .agy-bar .agy-act {
-    border: 1px solid var(--border); background: var(--surface); color: var(--text);
-    border-radius: 999px; padding: 3px 9px; font-size: 11px; cursor: pointer;
-  }
-  .agy-bar .agy-act:hover { border-color: #c084fc; color: #c084fc; }
+  .agy-pill-btn.active { border-color: #c084fc; background: rgba(192,132,252,0.2); color: #c084fc; }
+  .agy-pill-btn:hover { border-color: #c084fc; color: var(--text); }
   .run-status {
     display: flex; flex: none; align-items: center; justify-content: space-between;
     flex-wrap: wrap; column-gap: 10px; margin: 0 16px; font-size: 12px;
@@ -641,15 +628,6 @@ updated: 2026.12.28
     File paths for your next chat message · × cancels or detaches without deleting
     <div id="importList"></div>
   </div>
-  <div id="agyBar" class="agy-bar" role="group" aria-label="agy controls">
-    <div class="agy-seg">
-      <button type="button" id="agyOffBtn" class="agy-pill active-pi">Pi</button>
-      <button type="button" id="agyOnBtn" class="agy-pill">agy</button>
-    </div>
-    <button type="button" id="agyModeBtn" class="agy-act" title="Pick agy mode (plan/execute)">mode</button>
-    <button type="button" id="agyModelBtn" class="agy-act" title="Pick agy model">model</button>
-    <button type="button" id="agyNewBtn" class="agy-act" title="Start a fresh agy conversation">new</button>
-  </div>
   <div class="run-status">
     <button type="button" id="contextUsage" hidden></button>
     <span id="statusText" role="status"></span>
@@ -872,6 +850,17 @@ updated: 2026.12.28
       <div class="effort-row">
         <span class="effort-lbl">Effort</span>
         <div id="effortPills" class="provider-pills"></div>
+      </div>
+      <div id="agyModalRow" class="effort-row" hidden>
+        <span class="effort-lbl">agy</span>
+        <div class="provider-pills">
+          <button type="button" id="agyOffBtn" class="agy-pill-btn active">Pi</button>
+          <button type="button" id="agyOnBtn" class="agy-pill-btn">agy</button>
+          <button type="button" id="agyModePlanBtn" class="agy-pill-btn">plan</button>
+          <button type="button" id="agyModeExecBtn" class="agy-pill-btn">execute</button>
+          <button type="button" id="agyModelBtn" class="agy-pill-btn">model</button>
+          <button type="button" id="agyNewBtn" class="agy-pill-btn">new</button>
+        </div>
       </div>
     </div>
     <div id="modelList" class="modal-list"></div>
@@ -2360,6 +2349,7 @@ updated: 2026.12.28
     ws.commandError = false;
     ws.send(JSON.stringify({ id: ws.commandRequest, type: 'get_commands' }));
     if (!commandMenu.hidden) renderCommands();
+    syncAgyModal();
   }
 
   function receiveCommands(ev) {
@@ -2377,6 +2367,7 @@ updated: 2026.12.28
       }
     }
     if (!commandMenu.hidden) renderCommands();
+    syncAgyModal();
   }
 
   function parseCommand(text) {
@@ -2522,28 +2513,37 @@ updated: 2026.12.28
     if (includeFiles) clearImports();
   }
 
-  // agy quick controls (sends official /agy extension commands over the active session)
-  (function initAgyBar() {
+  // agy controls live inside the Select Model modal and only appear when /agy is loaded.
+  const agyModalRow = document.getElementById('agyModalRow');
+  let agySticky = false;
+  function syncAgyModal() {
+    if (!agyModalRow) return;
+    const loaded = Boolean(ws && ws.commands && ws.commands.has('agy'));
+    agyModalRow.hidden = !loaded;
+  }
+  (function initAgyModal() {
     const offBtn = document.getElementById('agyOffBtn');
     const onBtn = document.getElementById('agyOnBtn');
-    const modeBtn = document.getElementById('agyModeBtn');
+    const planBtn = document.getElementById('agyModePlanBtn');
+    const execBtn = document.getElementById('agyModeExecBtn');
     const modelBtn = document.getElementById('agyModelBtn');
     const newBtn = document.getElementById('agyNewBtn');
-    if (!offBtn || !onBtn || !modeBtn || !modelBtn || !newBtn) return;
+    if (!offBtn || !onBtn || !planBtn || !execBtn || !modelBtn || !newBtn) return;
 
-    let sticky = false;
-    const sync = () => {
-      offBtn.className = 'agy-pill' + (!sticky ? ' active-pi' : '');
-      onBtn.className = 'agy-pill' + (sticky ? ' active-agy' : '');
+    const syncSticky = () => {
+      offBtn.classList.toggle('active', !agySticky);
+      onBtn.classList.toggle('active', agySticky);
     };
     const sendCmd = (cmd) => {
       if (!ws || ws.readyState !== 1) return notice('Connect to a chat session first.');
-      const id = `agy-${Date.now()}`;
-      ws.send(JSON.stringify({ id, type: 'prompt', message: cmd, streamingBehavior: 'followUp' }));
+      if (!ws.commands || !ws.commands.has('agy')) return notice('agy extension is not loaded. Restart this Remote container.');
+      modelModal.classList.remove('open');
+      ws.send(JSON.stringify({ id: `agy-${Date.now()}`, type: 'prompt', message: cmd, streamingBehavior: 'followUp' }));
     };
-    offBtn.addEventListener('click', () => { sticky = false; sync(); sendCmd('/agy off'); });
-    onBtn.addEventListener('click', () => { sticky = true; sync(); sendCmd('/agy on'); });
-    modeBtn.addEventListener('click', () => sendCmd('/agy mode'));
+    offBtn.addEventListener('click', () => { agySticky = false; syncSticky(); sendCmd('/agy off'); });
+    onBtn.addEventListener('click', () => { agySticky = true; syncSticky(); sendCmd('/agy on'); });
+    planBtn.addEventListener('click', () => sendCmd('/agy mode plan'));
+    execBtn.addEventListener('click', () => sendCmd('/agy mode execute'));
     modelBtn.addEventListener('click', () => sendCmd('/agy model'));
     newBtn.addEventListener('click', () => sendCmd('/agy new'));
   })();

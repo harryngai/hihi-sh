@@ -1,13 +1,15 @@
 ---
 name: hihi CLI changelog
 description: User-facing changes to hihi CLI.
-version: "2.6.13"
+version: "2.6.14"
 updated: 2026.12.28
 ---
 
 # hihi CLI changelog
 
 ## Unreleased
+
+- Move Remote `agy` controls (`Pi`/`agy`, `plan`/`execute`, `model`, `new`) into the existing **Select Model** modal and show them only when the `/agy` extension command is loaded in the active session.
 
 - Scope `hihi usage` and `hihi usage reset` to the current workspace folder by default, adding `all` (`hihi usage all`, `hihi usage reset all`) for global scope.
 
