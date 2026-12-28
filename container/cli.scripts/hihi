@@ -2,8 +2,8 @@
 # ---
 # name: hihi-container-cli
 # description: Container-side status and VPN control helper for hihi.
-# version: "2.3.0"
-# updated: "2026.12.25"
+# version: "2.5.0"
+# updated: "2026.12.28"
 # ---
 set -eu
 
@@ -91,6 +91,16 @@ if [ "${1:-}" = api ]; then
     exec node /opt/hihi/app/app-cli.mjs "$@"
 fi
 
+if [ "${1:-}" = cdp ]; then
+    shift
+    exec node /opt/hihi/bin/hihi-cdp "$@"
+fi
+
+if [ "${1:-}" = schedule ]; then
+    shift
+    exec node /opt/hihi/bin/hihi-schedule "$@"
+fi
+
 if [ "${1:-}" = "install" ]; then
     case "${2:-}" in
         agy) install_agy ;;
@@ -114,7 +124,7 @@ if [ "${1:-}" = "vpn" ]; then
     exit 0
 fi
 
-[ $# -eq 0 ] || { printf 'Usage: hihi [api help | vpn [on|off|restart] | install agy]\n' >&2; exit 1; }
+[ $# -eq 0 ] || { printf 'Usage: hihi [api | cdp | schedule | vpn [on|off|restart] | install agy]\n' >&2; exit 1; }
 ro=$(awk '$2=="/"{for(i=1;i<=split($4,a,",");i++)if(a[i]=="ro"||a[i]=="rw"){print a[i];exit}}' /proc/mounts 2>/dev/null || echo "?")
 cid=$(awk -F'/' '/\/containers\/[0-9a-f]+\//{for(i=1;i<=NF;i++)if($i=="containers"){print substr($(i+1),1,12);exit}}' /proc/self/mountinfo 2>/dev/null || hostname 2>/dev/null || echo "?")
 printf '\033[1;35mhihi\033[0m \033[2mv%s\033[0m\n' "${HIHI_VERSION:-1.2.0}"

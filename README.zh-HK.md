@@ -1,8 +1,8 @@
 ---
 name: README.zh-HK.md
 description: hihi 繁體中文（香港）使用指南：在本機隔離工作區內安全運行 AI 代理、Remote 與 OpenAI 相容 /v1/ API。
-version: 2.3.6
-updated: 2026.12.25
+version: 2.5.0
+updated: 2026.12.28
 ---
 
 # hihi
@@ -141,6 +141,8 @@ hihi api                          # 啟動此資料夾的 /v1/ API
 | Host | `hihi help` | `-h`, `--help` | 顯示總說明 |
 | 容器內 | `hihi` | — | 顯示容器、路徑、設定與 VPN 狀態 |
 | 容器內 | `hihi vpn [on\|off\|restart]` | — | 查詢或控制 VPN 閘道 |
+| 容器內 | `hihi cdp <status\|open\|screenshot\|eval>` | — | 控制 `--browser` 無頭 Chromium sidecar |
+| 容器內 | `hihi schedule <sched> <src>` | `--name`, `--model`, `--out`, `--notify` | 輸出排程提議區塊供 Remote `/chat` 確認 |
 | 容器內 | `hihi api dev --model <P/M> -- <cmd...>` | `--persona <text>` | 以臨時本機 `/v1/` 與受限 Pi 測試專案 |
 | 容器內 | `hihi api ask` | `--stream`, `--json` | 從 stdin 測試臨時 `/v1/` API |
 | 容器內 | `hihi api help` | `-h`, `--help` | 顯示容器內 `hihi api` 說明 |

@@ -1,8 +1,8 @@
 ---
 name: hihi-browser
-description: Use the isolated headless Chromium sidecar via hihi-cdp or CDP when HIHI_BROWSER_CDP is available inside a hihi container.
-version: 1.23.0
-updated: 2026.12.25
+description: Use the isolated headless Chromium sidecar via hihi cdp or CDP when HIHI_BROWSER_CDP is available inside a hihi container.
+version: 2.5.0
+updated: 2026.12.28
 ---
 
 # hihi Headless Browser
@@ -14,22 +14,22 @@ When a session starts with `--browser` (or `HIHI_BROWSER = 1`), `HIHI_BROWSER_CD
 Verify the browser sidecar is running:
 
 ```sh
-hihi-cdp status
+hihi cdp status
 ```
 
-## Built-in helper (`hihi-cdp`)
+## Built-in helper (`hihi cdp`)
 
 - Read rendered page text and title:
   ```sh
-  hihi-cdp open https://example.com
+  hihi cdp open https://example.com
   ```
 - Capture a PNG screenshot:
   ```sh
-  hihi-cdp screenshot https://example.com /tmp/page.png
+  hihi cdp screenshot https://example.com /tmp/page.png
   ```
 - Evaluate JavaScript in the page context:
   ```sh
-  hihi-cdp eval https://example.com "document.querySelectorAll('a').length"
+  hihi cdp eval https://example.com "document.querySelectorAll('a').length"
   ```
 
 ## Playwright / Puppeteer

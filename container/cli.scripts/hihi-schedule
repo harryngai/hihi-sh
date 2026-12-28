@@ -2,13 +2,13 @@
 // ---
 // name: hihi-schedule
 // description: Validate and emit a schedule proposal block inside a hihi container for Remote approval.
-// version: 1.0.0
+// version: 2.5.0
 // updated: 2026.12.28
 // ---
 import fs from 'node:fs';
 import path from 'node:path';
 
-const USAGE = `Usage: hihi-schedule <schedule> <file|"prompt"> [--name <id>] [--model <P/M>] [--out <file>] [--notify]
+const USAGE = `Usage: hihi schedule <schedule> <file|"prompt"> [--name <id>] [--model <P/M>] [--out <file>] [--notify]
 
 Emits a hihi-schedule proposal block for approval in Remote /chat.
 Host schedules are never modified directly from inside Docker.`;

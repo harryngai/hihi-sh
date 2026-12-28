@@ -1,8 +1,8 @@
 ---
 name: README.md
 description: AI, within your boundaries. Run agents in isolated workspaces on your own machine.
-version: 2.3.6
-updated: 2026.12.25
+version: 2.5.0
+updated: 2026.12.28
 ---
 
 # hihi
@@ -145,6 +145,8 @@ All workspace commands support `--path <dir>`, `--vpn on|off` and `--debug`:
 | Host | `hihi help` | `-h`, `--help` | Show CLI help |
 | Container | `hihi` | — | Show container, paths, settings and VPN status |
 | Container | `hihi vpn [on\|off\|restart]` | — | Inspect or control the VPN gateway |
+| Container | `hihi cdp <status\|open\|screenshot\|eval>` | — | Control the `--browser` headless Chromium sidecar |
+| Container | `hihi schedule <sched> <src>` | `--name`, `--model`, `--out`, `--notify` | Emit a schedule proposal block for approval in Remote `/chat` |
 | Container | `hihi api dev --model <P/M> -- <cmd...>` | `--persona <text>` | Run a command against a temporary loopback `/v1/` API and restricted Pi |
 | Container | `hihi api ask` | `--stream`, `--json` | Test the temporary `/v1/` API from stdin |
 | Container | `hihi api help` | `-h`, `--help` | Show container `hihi api` help |

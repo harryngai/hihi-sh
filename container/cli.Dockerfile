@@ -1,7 +1,7 @@
 # ---
 # name: cli.Dockerfile
 # description: Minimal Node/Debian (bookworm-slim) CLI container with pi, colorful bashrc, and status tool.
-# version: 2.4.0
+# version: 2.5.0
 # updated: 2026.12.28
 # ---
 ARG HIHI_BASE=core
@@ -43,16 +43,19 @@ RUN if [ -s /tmp/pkg.pip ]; then \
 
 # @INCLUDE_SCRIPT cli.scripts/hihi.bashrc -> /etc/hihi.bashrc 0644
 # @INCLUDE_SCRIPT cli.scripts/hihi -> /usr/local/bin/hihi 0755
-# @INCLUDE_SCRIPT cli.scripts/hihi-cdp -> /usr/local/bin/hihi-cdp 0755
-# @INCLUDE_SCRIPT cli.scripts/hihi-schedule -> /usr/local/bin/hihi-schedule 0755
+RUN mkdir -p /opt/hihi/bin && chmod 0755 /opt/hihi /opt/hihi/bin
+# @INCLUDE_SCRIPT cli.scripts/hihi-cdp -> /opt/hihi/bin/hihi-cdp 0755
+# @INCLUDE_SCRIPT cli.scripts/hihi-schedule -> /opt/hihi/bin/hihi-schedule 0755
 
 # COPY can apply the file mode to newly created directories as well.
 COPY --chmod=0444 sandbox.mjs app.mjs app-cli.mjs /opt/hihi/app/
-RUN chmod 0755 /opt/hihi /opt/hihi/app
+RUN chmod 0755 /opt/hihi /opt/hihi/app /opt/hihi/bin
 
-# Fail the build if an unprivileged workspace cannot load the installed API CLI.
+# Fail the build if an unprivileged workspace cannot load the installed container commands.
 USER 65534:65534
-RUN HIHI_CONTAINER=build /usr/local/bin/hihi api help >/dev/null
+RUN HIHI_CONTAINER=build /usr/local/bin/hihi api help >/dev/null \
+    && /usr/local/bin/hihi cdp --help >/dev/null \
+    && /usr/local/bin/hihi schedule --help >/dev/null
 USER root
 
 WORKDIR /home/hihi

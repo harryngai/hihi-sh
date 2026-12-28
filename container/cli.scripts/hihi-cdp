@@ -2,8 +2,8 @@
 // ---
 // name: hihi-cdp
 // description: Zero-dependency Chrome DevTools Protocol helper for Pi inside hihi containers.
-// version: 1.23.0
-// updated: 2026.12.25
+// version: 2.5.0
+// updated: 2026.12.28
 // ---
 
 import { writeFileSync } from "node:fs";
@@ -12,7 +12,7 @@ const CDP_BASE = (process.env.HIHI_BROWSER_CDP || "http://127.0.0.1:9222").repla
 const TIMEOUT_MS = Number(process.env.HIHI_CDP_TIMEOUT_MS || 20000);
 
 function die(msg) {
-  console.error(`[hihi-cdp] ${msg}`);
+  console.error(`[hihi cdp] ${msg}`);
   process.exit(1);
 }
 
@@ -91,7 +91,7 @@ async function navigateAndWait(send, url) {
 const [cmd, ...args] = process.argv.slice(2);
 
 if (!cmd || cmd === "help" || cmd === "--help") {
-  console.log("Usage: hihi-cdp <status|open <url>|screenshot <url> <out.png>|eval <url> <js>>");
+  console.log("Usage: hihi cdp <status|open <url>|screenshot <url> <out.png>|eval <url> <js>>");
   process.exit(0);
 }
 
@@ -103,7 +103,7 @@ if (cmd === "status") {
 
 if (cmd === "open") {
   const url = args[0];
-  if (!url) die("Usage: hihi-cdp open <url>");
+  if (!url) die("Usage: hihi cdp open <url>");
   const out = await withPage(async (send) => {
     await navigateAndWait(send, url);
     const res = await send("Runtime.evaluate", {
@@ -118,7 +118,7 @@ if (cmd === "open") {
 
 if (cmd === "screenshot") {
   const [url, outPath] = args;
-  if (!url || !outPath) die("Usage: hihi-cdp screenshot <url> <out.png>");
+  if (!url || !outPath) die("Usage: hihi cdp screenshot <url> <out.png>");
   const data = await withPage(async (send) => {
     await navigateAndWait(send, url);
     const shot = await send("Page.captureScreenshot", { format: "png" });
@@ -131,7 +131,7 @@ if (cmd === "screenshot") {
 
 if (cmd === "eval") {
   const [url, expr] = args;
-  if (!url || !expr) die("Usage: hihi-cdp eval <url> <js>");
+  if (!url || !expr) die("Usage: hihi cdp eval <url> <js>");
   const out = await withPage(async (send) => {
     await navigateAndWait(send, url);
     const res = await send("Runtime.evaluate", {
