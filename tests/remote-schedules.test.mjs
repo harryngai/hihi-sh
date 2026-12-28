@@ -1,7 +1,7 @@
 // ---
 // name: remote-schedules.test.mjs
 // description: Offline checks for /chat entry, remote Bad Gateway drop, /schedule UI/API and hihi-schedule proposals.
-// version: 1.8.0
+// version: 1.8.1
 // updated: 2026.12.28
 // ---
 import assert from 'node:assert/strict';
@@ -43,10 +43,21 @@ test('Remote drops / and unknown paths for proxied traffic while serving /chat a
   assert.equal(localRoot.headers.location, '/chat');
   assert.equal((await rawGet(hub.origin, '/chat')).status, 401);
 
-  // Manifest starts at /chat.
+  // Manifest starts at /chat; OG share image is served unauthenticated.
   const manifest = await rawGet(hub.origin, '/manifest.webmanifest');
   assert.equal(manifest.status, 200);
   assert.equal(JSON.parse(manifest.body).start_url, '/chat');
+  const ogImg = await rawGet(hub.origin, '/og-image.png');
+  assert.equal(ogImg.status, 200);
+  assert.equal(ogImg.headers['content-type'], 'image/png');
+
+  // Unauthenticated /chat login page includes favicon and share card metadata.
+  const unauthChat = await rawGet(hub.origin, '/chat');
+  assert.equal(unauthChat.status, 401);
+  assert.match(unauthChat.body, /href="\/icon\.svg\?v=/);
+  assert.match(unauthChat.body, /href="\/icon\.png\?v=/);
+  assert.match(unauthChat.body, /href="\/manifest\.webmanifest\?v=/);
+  assert.match(unauthChat.body, /property="og:image" content="https:\/\/remote\.example\.test\/og-image\.png\?v=/);
 
   // Unauthenticated /schedule redirects to /chat; /api/schedules returns 401.
   const unauthSched = await rawGet(hub.origin, '/schedule');
@@ -65,10 +76,31 @@ test('Remote drops / and unknown paths for proxied traffic while serving /chat a
   assert.equal(chat.status, 200);
   assert.match(chat.body, /attachScheduleProposals/);
   assert.match(chat.body, /href="\/schedule"/);
+  assert.match(chat.body, /<span>Schedule<\/span>/);
+  assert.match(chat.body, /href="\/icon\.svg\?v=/);
+  assert.match(chat.body, /href="\/icon\.png\?v=/);
+  assert.match(chat.body, /href="\/manifest\.webmanifest\?v=/);
+  assert.match(chat.body, /property="og:image" content="https:\/\/remote\.example\.test\/og-image\.png\?v=/);
 
   const sched = await rawGet(hub.origin, '/schedule', { cookie });
   assert.equal(sched.status, 200);
-  assert.match(sched.body, /hihi · schedules/);
+  assert.match(sched.body, /hihi · schedule/);
+  assert.doesNotMatch(sched.body, /hihi · schedules/);
+  assert.match(sched.body, /href="\/icon\.svg\?v=/);
+  assert.match(sched.body, /href="\/icon\.png\?v=/);
+  assert.match(sched.body, /href="\/manifest\.webmanifest\?v=/);
+  assert.match(sched.body, /property="og:image" content="https:\/\/remote\.example\.test\/og-image\.png\?v=/);
+  assert.doesNotMatch(sched.body, /__ICON_VER__|__ORIGIN__/);
+
+  const usage = await rawGet(hub.origin, '/usage', { cookie });
+  assert.equal(usage.status, 200);
+  assert.match(usage.body, /hihi · usage/);
+  assert.match(usage.body, />Schedule<\/a>/);
+  assert.match(usage.body, /href="\/icon\.svg\?v=/);
+  assert.match(usage.body, /href="\/icon\.png\?v=/);
+  assert.match(usage.body, /href="\/manifest\.webmanifest\?v=/);
+  assert.match(usage.body, /property="og:image" content="https:\/\/remote\.example\.test\/og-image\.png\?v=/);
+  assert.doesNotMatch(usage.body, /__ICON_VER__|__ORIGIN__/);
   assert.match(sched.body, /<select id="fProvider">/);
   assert.match(sched.body, /<select id="fModel" disabled>/);
   assert.match(sched.body, /<select id="fThinking">/);

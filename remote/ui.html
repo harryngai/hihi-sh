@@ -1,7 +1,7 @@
 <!--
 name: ui.html
 description: Mobile-first Pi Chat Web App for hihi remote.
-version: 2.7.13
+version: 2.7.14
 updated: 2026.12.28
 -->
 <!doctype html>
@@ -17,6 +17,21 @@ updated: 2026.12.28
 <link rel="icon" type="image/svg+xml" href="/icon.svg?v=__ICON_VER__">
 <link rel="apple-touch-icon" href="/icon.png?v=__ICON_VER__">
 <link rel="manifest" href="/manifest.webmanifest?v=__ICON_VER__">
+<meta name="description" content="Private remote workspace for hihi chat, schedule and usage.">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="hihi remote">
+<meta property="og:title" content="hihi remote · pi">
+<meta property="og:description" content="Private remote workspace for hihi chat, schedule and usage.">
+<meta property="og:image" content="__ORIGIN__/og-image.png?v=__ICON_VER__">
+<meta property="og:image:type" content="image/png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="hihi remote — chat, schedule and usage.">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="hihi remote · pi">
+<meta name="twitter:description" content="Private remote workspace for hihi chat, schedule and usage.">
+<meta name="twitter:image" content="__ORIGIN__/og-image.png?v=__ICON_VER__">
+<meta name="twitter:image:alt" content="hihi remote — chat, schedule and usage.">
 <title>hihi remote · pi</title>
 <style>
   :root {
@@ -612,7 +627,7 @@ updated: 2026.12.28
       </div>
       <hr class="menu-sep">
       <button id="passkeyBtn" class="menu-item" style="display:none"><span>Register Passkey</span><span id="passkeyBadge" style="color:var(--accent)"></span></button>
-      <a href="/schedule" class="menu-item" style="text-decoration:none;color:inherit"><span>Schedules</span><span>⏱</span></a>
+      <a href="/schedule" class="menu-item" style="text-decoration:none;color:inherit"><span>Schedule</span><span>⏱</span></a>
       <a href="/usage" class="menu-item" style="text-decoration:none;color:inherit"><span>Usage</span><span>📊</span></a>
       <button id="refreshBtn" class="menu-item"><span>Refresh</span><span>↻</span></button>
     </div>

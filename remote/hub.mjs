@@ -1,7 +1,7 @@
 // ---
 // name: hub.mjs
 // description: Zero-dependency HTTP/WebSocket Remote Hub for hihi --remote containers.
-// version: 2.7.3
+// version: 2.7.4
 // updated: 2026.12.28
 // ---
 
@@ -31,6 +31,7 @@ const LOG_FILE = path.join(STATE_DIR, 'remote.log');
 const UI_FILE = path.join(__dirname, 'ui.html');
 const SCHEDULE_UI_FILE = path.join(__dirname, 'schedule.html');
 const USAGE_UI_FILE = path.join(__dirname, 'usage.html');
+const OG_IMAGE_FILE = path.join(__dirname, 'og-image.png');
 const USAGE_FILE = path.join(STATE_DIR, 'usage', 'usage.jsonl');
 const AUTH_MODE = (process.env.HIHI_REMOTE_AUTH || 'auto').toLowerCase();
 const RAW_CF_URL = (process.env.HIHI_CF_URL || '').trim().replace(/^["']|["']$/g, '').replace(/\/+$/, '');
@@ -650,7 +651,8 @@ function buildIconPng(size = 180) {
 
 const ICON_PNG = buildIconPng(180);
 const ICON_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="14" fill="#0d1117"/><path d="M12 16v30M12 30h14a3 3 0 0 1 3 3v13M38 28v18" fill="none" stroke="#c084fc" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round"/><circle cx="38" cy="19" r="3.2" fill="#c084fc"/><line x1="45" y1="44" x2="55" y2="44" stroke="#d8b4fe" stroke-width="5.5" stroke-linecap="round"/></svg>`;
-const ICON_VER = crypto.createHash('sha256').update(ICON_PNG).update(ICON_SVG).digest('hex').slice(0, 8);
+const OG_IMAGE_PNG = fs.readFileSync(OG_IMAGE_FILE);
+const ICON_VER = crypto.createHash('sha256').update(ICON_PNG).update(ICON_SVG).update(OG_IMAGE_PNG).digest('hex').slice(0, 8);
 const MANIFEST_JSON = JSON.stringify({
   name: 'hihi remote',
   short_name: 'hihi',
@@ -664,8 +666,20 @@ const MANIFEST_JSON = JSON.stringify({
   ],
 });
 
+function requestOrigin(req) {
+  if (CF_URL) return CF_URL;
+  const rawProto = String(req.headers['x-forwarded-proto'] || 'http').split(',')[0].trim().toLowerCase();
+  const proto = rawProto === 'https' ? 'https' : 'http';
+  const host = String(req.headers['x-forwarded-host'] || req.headers.host || 'localhost').split(',')[0].trim();
+  return `${proto}://${host}`;
+}
+
+function applyBrandTokens(html, req) {
+  return html.replaceAll('__ICON_VER__', ICON_VER).replaceAll('__ORIGIN__', requestOrigin(req));
+}
+
 let uiHtmlCache = { mtimeMs: 0, html: '' };
-function getUiHtml() {
+function getUiHtml(req) {
   const st = fs.statSync(UI_FILE);
   if (st.mtimeMs !== uiHtmlCache.mtimeMs || !uiHtmlCache.html) {
     uiHtmlCache = {
@@ -673,7 +687,7 @@ function getUiHtml() {
       html: fs.readFileSync(UI_FILE, 'utf8').replaceAll('__ICON_VER__', ICON_VER),
     };
   }
-  return uiHtmlCache.html;
+  return uiHtmlCache.html.replaceAll('__ORIGIN__', requestOrigin(req));
 }
 
 // A list preview needs the first user message and the latest rename, not
@@ -916,6 +930,11 @@ async function handleRequest(req, res, url) {
     res.end(MANIFEST_JSON);
     return;
   }
+  if (url.pathname === '/og-image.png') {
+    res.writeHead(200, { 'Content-Type': 'image/png', 'Cache-Control': 'public, max-age=86400' });
+    res.end(OG_IMAGE_PNG);
+    return;
+  }
 
   // Pairing endpoint (with optional TOTP step)
   if (url.pathname === '/pair') {
@@ -1080,7 +1099,7 @@ async function handleRequest(req, res, url) {
       return;
     }
     try {
-      const html = await fs.promises.readFile(SCHEDULE_UI_FILE, 'utf8');
+      const html = applyBrandTokens(await fs.promises.readFile(SCHEDULE_UI_FILE, 'utf8'), req);
       res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'X-Frame-Options': 'DENY' });
       res.end(html);
     } catch {
@@ -1105,7 +1124,7 @@ async function handleRequest(req, res, url) {
       return;
     }
     try {
-      const html = await fs.promises.readFile(USAGE_UI_FILE, 'utf8');
+      const html = applyBrandTokens(await fs.promises.readFile(USAGE_UI_FILE, 'utf8'), req);
       res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'X-Frame-Options': 'DENY' });
       res.end(html);
     } catch {
@@ -1444,9 +1463,10 @@ async function handleRequest(req, res, url) {
   if (url.pathname === '/chat' || url.pathname === '/chat/') {
     if (!authed) {
       const canPasskey = isFixedDomainRequest(req) && (state.passkeys || []).length > 0;
+      const origin = requestOrigin(req);
       res.writeHead(401, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
-      res.end(`<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><title>hihi remote</title>
-<style>*{box-sizing:border-box}body{font-family:system-ui,sans-serif;background:#0d1117;color:#e6edf3;display:grid;place-items:center;min-height:100dvh;margin:0;padding:24px;text-align:center}code{background:#161b22;padding:3px 7px;border-radius:6px}.pk-btn{margin-top:14px;background:#c084fc;color:#0d1117;border:none;border-radius:8px;padding:10px 18px;font-size:15px;font-weight:600;cursor:pointer}#pkErr{color:#f85149;font-size:13px;margin-top:8px}</style>
+      res.end(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#0d1117"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-status-bar-style" content="default"><meta name="apple-mobile-web-app-title" content="hihi"><link rel="icon" type="image/svg+xml" href="/icon.svg?v=${ICON_VER}"><link rel="apple-touch-icon" href="/icon.png?v=${ICON_VER}"><link rel="manifest" href="/manifest.webmanifest?v=${ICON_VER}"><meta name="description" content="Private remote workspace for hihi chat, schedule and usage."><meta property="og:type" content="website"><meta property="og:site_name" content="hihi remote"><meta property="og:title" content="hihi remote"><meta property="og:description" content="Private remote workspace for hihi chat, schedule and usage."><meta property="og:image" content="${origin}/og-image.png?v=${ICON_VER}"><meta property="og:image:type" content="image/png"><meta property="og:image:width" content="1200"><meta property="og:image:height" content="630"><meta property="og:image:alt" content="hihi remote — chat, schedule and usage."><meta name="twitter:card" content="summary_large_image"><meta name="twitter:title" content="hihi remote"><meta name="twitter:description" content="Private remote workspace for hihi chat, schedule and usage."><meta name="twitter:image" content="${origin}/og-image.png?v=${ICON_VER}"><meta name="twitter:image:alt" content="hihi remote — chat, schedule and usage."><title>hihi remote</title>
+<style>*{box-sizing:border-box}body{font-family:system-ui,sans-serif;background:#0d1117;color:#e6edf3;display:grid;place-items:center;min-height:100dvh;margin:0;padding:24px;text-align:center}code{background:#161b22;padding:3px 7px;border-radius:6px}.pk-btn{margin-top:14px;background:#c084fc;color:#0d1117;border:none;border-radius:8px;padding:10px 18px;font-size:15px;font-weight:600;cursor:pointer}#pkErr{color:#f85149;font-size:13px;margin-top:8px}</style></head><body>
 <div><h2>hihi remote</h2><p>${canPasskey ? 'Device not paired. Sign in with Passkey or scan the QR code from <code>hihi start</code>.' : 'Device not paired. Run <code>hihi start</code> and scan the QR code.'}</p>${canPasskey ? `<button id="pkBtn" class="pk-btn">Sign in with Passkey</button><p id="pkErr"></p>
 <script>
 const b64uToBuf = s => Uint8Array.from(atob(s.replace(/-/g,'+').replace(/_/g,'/')), c => c.charCodeAt(0));
@@ -1475,11 +1495,11 @@ document.getElementById('pkBtn').onclick = async () => {
     location.reload();
   } catch (e) { errEl.textContent = e.message || String(e); }
 };
-</script>` : ''}</div>`);
+</script>` : ''}</div></body></html>`);
       return;
     }
     try {
-      const html = getUiHtml();
+      const html = getUiHtml(req);
       res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store',
         'Permissions-Policy': 'microphone=(self), camera=()', 'X-Frame-Options': 'DENY' });
       res.end(html);
