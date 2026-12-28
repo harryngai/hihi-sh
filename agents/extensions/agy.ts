@@ -2,7 +2,7 @@
  * ---
  * name: agy
  * description: Delegate heavy research, multimodal, or multi-step tasks from Pi to the optional agy CLI via stream-json.
- * version: "1.1.0"
+ * version: "1.1.1"
  * updated: "2026.12.28"
  * ---
  */
@@ -278,31 +278,42 @@ export default function (pi: ExtensionAPI) {
 					if (typeof evt.conversation_id === "string" && evt.conversation_id) {
 						finalResult.conversation_id = evt.conversation_id;
 					}
+					if (evt.event === "step_update" && evt.step_update && typeof evt.step_update === "object") {
+						const su = evt.step_update as Record<string, unknown>;
+						if (typeof su.conversation_id === "string" && su.conversation_id) {
+							finalResult.conversation_id = su.conversation_id;
+						}
+						if (typeof su.text_delta === "string") {
+							streamedText += su.text_delta;
+							emitUpdate(`agy (${mode}) working...`);
+						} else if (typeof su.step_type === "string" && su.step_type !== "user_input" && su.step_type !== "agent_response") {
+							emitUpdate(`agy (${mode}) · ${su.step_type}`);
+						}
+						return;
+					}
+					if (evt.event === "result" && evt.result && typeof evt.result === "object") {
+						const r = evt.result as Record<string, unknown>;
+						if (typeof r.conversation_id === "string" && r.conversation_id) {
+							finalResult.conversation_id = r.conversation_id;
+						}
+						if (typeof r.response === "string") finalResult.response = r.response;
+						if (typeof r.status === "string") finalResult.status = r.status;
+						if (typeof r.error === "string") finalResult.error = r.error;
+						if (typeof r.duration_seconds === "number") finalResult.duration_seconds = r.duration_seconds;
+						if (typeof r.num_turns === "number") finalResult.num_turns = r.num_turns;
+						if (r.usage && typeof r.usage === "object") finalResult.usage = r.usage as AgyUsage;
+						return;
+					}
 					if (typeof evt.text_delta === "string") {
 						streamedText += evt.text_delta;
 						emitUpdate(`agy (${mode}) working...`);
 					}
-					if (typeof evt.response === "string") {
-						finalResult.response = evt.response;
-					}
-					if (typeof evt.status === "string") {
-						finalResult.status = evt.status;
-					}
-					if (typeof evt.error === "string") {
-						finalResult.error = evt.error;
-					}
-					if (typeof evt.duration_seconds === "number") {
-						finalResult.duration_seconds = evt.duration_seconds;
-					}
-					if (typeof evt.num_turns === "number") {
-						finalResult.num_turns = evt.num_turns;
-					}
-					if (evt.usage && typeof evt.usage === "object") {
-						finalResult.usage = evt.usage as AgyUsage;
-					}
-					if (typeof evt.event === "string" && evt.event !== "user" && evt.event !== "agent_response") {
-						emitUpdate(`agy (${mode}) · ${evt.event}`);
-					}
+					if (typeof evt.response === "string") finalResult.response = evt.response;
+					if (typeof evt.status === "string") finalResult.status = evt.status;
+					if (typeof evt.error === "string") finalResult.error = evt.error;
+					if (typeof evt.duration_seconds === "number") finalResult.duration_seconds = evt.duration_seconds;
+					if (typeof evt.num_turns === "number") finalResult.num_turns = evt.num_turns;
+					if (evt.usage && typeof evt.usage === "object") finalResult.usage = evt.usage as AgyUsage;
 				};
 
 				child.stdout.setEncoding("utf8");
