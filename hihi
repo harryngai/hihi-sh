@@ -2,7 +2,7 @@
 # ---
 # name: hihi
 # description: Disposable Docker sandbox launcher for CLI agents behind Surfshark WireGuard.
-# version: 2.5.4
+# version: 2.5.5
 # updated: 2026.12.28
 # ---
 set -euo pipefail
@@ -11,6 +11,9 @@ umask 077
 CFG_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/hihi"
 SHARE_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/hihi"
 STATE_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/hihi"
+AGY_DIR="$CFG_DIR/settings/agy"
+AGY_BIN_DIR="$STATE_DIR/opt/agy"
+AGY_BIN="$AGY_BIN_DIR/agy"
 INSTALL_DIR="$SHARE_DIR"
 BIN="$HOME/.local/bin/hihi"
 [ "$CFG_DIR" != "$INSTALL_DIR" ] && [ "$STATE_DIR" != "$INSTALL_DIR" ] || { printf 'Separate XDG config, data and state directories required.\n' >&2; exit 1; }
@@ -734,6 +737,7 @@ usage() {
     printf '\033[1;36mWorkspace (current folder):\033[0m\n'
     printf '  \033[1;32mhihi bash\033[0m                    Open interactive bash in Docker\n'
     printf '  \033[1;32mhihi pi\033[0m [args...]            Open Pi coding agent in Docker\n'
+    printf '  \033[1;32mhihi agy\033[0m [args...]           Open Antigravity CLI in Docker (when installed)\n'
     printf '  \033[1;32mhihi run\033[0m <cmd...>            Run a command in Docker\n'
     printf '  \033[1;32mhihi remote\033[0m                  Start Remote container for this folder\n'
     printf '  \033[1;32mhihi browser\033[0m [opts] [url...] Open disposable safe browser (noVNC + VPN)\n'
@@ -752,6 +756,8 @@ usage() {
     printf '\033[1;36mAutomation & Maintenance:\033[0m\n'
     printf '  \033[1;32mhihi schedule\033[0m <sched> <src>  Schedule hihi pi runs (hihi schedule help)\n'
     printf '  \033[1;32mhihi update\033[0m [--all]          Update shared CLI and VPN images\n'
+    printf '  \033[1;32mhihi install agy\033[0m             Install optional shared agy CLI (Linux container binary)\n'
+    printf '  \033[1;32mhihi update agy\033[0m              Update only the shared agy CLI binary\n'
     printf '  \033[1;32mhihi safe\033[0m [--save|<args>]    Run last confirmed-good snapshot\n'
     printf '  \033[1;32mhihi help\033[0m                    Show this help\n\n'
     printf '\033[1;36mOptions:\033[0m\n'
@@ -765,9 +771,61 @@ usage() {
     printf '  \033[1;36m--debug\033[0m                      Extra diagnostics on start/stop/ls/remote\n\n'
     printf '\033[1;36mPaths:\033[0m\n'
     printf '  \033[2m~/.config/hihi/hihi.conf\033[0m     User config & WireGuard [Interface]/[Peer]\n'
+    printf '  \033[2m~/.config/hihi/settings/agy/\033[0m Shared agy credentials, deny rules and sessions\n'
     printf '  \033[2m<dir>/.hihi/hihi.conf\033[0m        Project auto-build and explicit env values\n'
     printf '  \033[2m<dir>/.hihi/packages.conf\033[0m    Additional apt, npm and pip packages\n'
     printf '  \033[2m<dir>/.chat/pi/\033[0m              Project pi chat sessions\n\n'
+}
+
+ensure_agy_settings() {
+    [ ! -L "$AGY_DIR" ] || die "refusing linked agy settings dir: $AGY_DIR"
+    mkdir -p "$CFG_DIR/settings" "$AGY_DIR/antigravity-cli" "$AGY_DIR/config"
+    chmod 700 "$CFG_DIR/settings" "$AGY_DIR" "$AGY_DIR/antigravity-cli" "$AGY_DIR/config"
+    local settings_file="$AGY_DIR/antigravity-cli/settings.json"
+    [ ! -L "$settings_file" ] || die "refusing linked agy settings file: $settings_file"
+    if [ ! -e "$settings_file" ]; then
+        cat > "$settings_file" <<'EOF'
+{
+  "permissions": {
+    "deny": [
+      "command(rm -rf *)",
+      "command(regex:^git push.*(--force|-f))"
+    ]
+  }
+}
+EOF
+        chmod 600 "$settings_file"
+    fi
+}
+
+install_or_update_agy() {
+    local action="${1:-install}" uid gid
+    ensure_agy_settings
+    [ ! -L "$AGY_BIN_DIR" ] || die "refusing linked agy bin dir: $AGY_BIN_DIR"
+    [ ! -L "$AGY_BIN" ] || die "refusing linked agy binary: $AGY_BIN"
+    mkdir -p "$AGY_BIN_DIR"
+    chmod 755 "$AGY_BIN_DIR"
+    [ -n "$CLI_IMAGE" ] || CLI_IMAGE=hihi-cli:latest
+    image_id "$CLI_IMAGE" >/dev/null 2>&1 || die "CLI image '$CLI_IMAGE' is not built yet (run 'hihi update' first)"
+    uid=$(id -u); gid=$(id -g)
+    printf '\033[1;35m[hihi]\033[0m %s shared agy CLI (Linux container binary)...\n' "$([ "$action" = update ] && echo Updating || echo Installing)" >&2
+    docker run --rm \
+        --cap-drop=ALL --security-opt=no-new-privileges:true --read-only \
+        --tmpfs "/tmp:rw,nosuid,nodev,size=1024m,uid=$uid,gid=$gid,mode=0700" \
+        --user "$uid:$gid" \
+        -e HOME=/tmp/agy-home \
+        -v "$AGY_BIN_DIR:/opt/agy-install" \
+        "$CLI_IMAGE" \
+        sh -eu -c '
+            mkdir -p "$HOME"
+            curl -fsSL https://antigravity.google/cli/install.sh | bash
+            [ -x "$HOME/.local/bin/agy" ] || { echo "agy binary not found after install" >&2; exit 1; }
+            cp -f "$HOME/.local/bin/agy" /opt/agy-install/agy.tmp
+            chmod 755 /opt/agy-install/agy.tmp
+            mv -f /opt/agy-install/agy.tmp /opt/agy-install/agy
+        '
+    printf '\033[1;32m[hihi]\033[0m agy ready at %s\n' "$(short_path "$AGY_BIN")" >&2
+    printf '\033[1;32m[hihi]\033[0m settings & credentials stored at %s\n\n' "$(short_path "$AGY_DIR")" >&2
 }
 
 install_hihi() {
@@ -1007,7 +1065,7 @@ load_safe() {
 
 main() {
 [ -n "${HIHI_CONTAINER:-}" ] && die "already inside a hihi container (use 'hihi' for status/vpn)"
-debug=0 verbose=0 watch=0 remote=0 update_all=0 quick_tunnel=0 cli_vpn="" cli_browser="" cli_port="" cli_clipboard="" cli_dl="" cli_dl_pwd=0 cli_path="" cli_args=() mode="hub"
+debug=0 verbose=0 watch=0 remote=0 use_agy=0 update_all=0 quick_tunnel=0 cli_vpn="" cli_browser="" cli_port="" cli_clipboard="" cli_dl="" cli_dl_pwd=0 cli_path="" cli_args=() mode="hub"
 while [ $# -gt 0 ]; do
     case "$1" in
         --debug) debug=1; shift ;;
@@ -1027,8 +1085,24 @@ while [ $# -gt 0 ]; do
         start) shift; while [ $# -gt 0 ]; do case "$1" in --debug) debug=1; shift ;; --quick-tunnel) quick_tunnel=1; shift ;; *) die "unexpected arg '$1' after start" ;; esac; done; mode="hub"; break ;;
         ls|status) shift; mode="status"; while [ $# -gt 0 ]; do case "$1" in --debug) debug=1; shift ;; -v|--verbose) verbose=1; shift ;; -w|--watch) watch=1; shift ;; *) die "unexpected arg '$1' after status" ;; esac; done; break ;;
         stop) shift; mode="stop"; while [ $# -gt 0 ]; do case "$1" in --debug) debug=1; shift ;; *) cli_args+=("$1"); shift ;; esac; done; break ;;
-        update) shift; mode="update"; while [ $# -gt 0 ]; do case "$1" in --all) update_all=1; shift ;; *) die "unexpected arg '$1' after update" ;; esac; done; break ;;
-        install) shift; [ $# -eq 0 ] || die "unexpected arg '$1' after install"; mode="install"; break ;;
+        update)
+            shift
+            if [ "${1:-}" = "agy" ]; then
+                shift
+                [ $# -eq 0 ] || die "unexpected arg '$1' after update agy"
+                mode="update_agy"; break
+            fi
+            mode="update"
+            while [ $# -gt 0 ]; do case "$1" in --all) update_all=1; shift ;; *) die "unexpected arg '$1' after update" ;; esac; done; break ;;
+        install)
+            shift
+            if [ "${1:-}" = "agy" ]; then
+                shift
+                [ $# -eq 0 ] || die "unexpected arg '$1' after install agy"
+                mode="install_agy"; break
+            fi
+            [ $# -eq 0 ] || die "unexpected arg '$1' after install"
+            mode="install"; break ;;
         safe) shift; mode="safe"; cli_args=("$@"); break ;;
         bash) shift; [ $# -eq 0 ] || die "use 'hihi run <cmd...>' to run a command"; mode="shell"; break ;;
         run) shift; [ $# -gt 0 ] || die "Usage: hihi run <cmd...>"; mode="exec"; cli_args=("$@"); break ;;
@@ -1081,7 +1155,8 @@ while [ $# -gt 0 ]; do
                 esac
             done
             break ;;
-        pi) mode="exec"; cli_args=("$@"); break ;;
+        pi) shift; mode="exec"; cli_args=(pi "$@"); break ;;
+        agy) shift; mode="exec"; use_agy=1; cli_args=(agy "$@"); break ;;
         *) die "unknown command '$1' (run 'hihi help' or 'hihi run $1 ...')" ;;
     esac
 done
@@ -1094,7 +1169,7 @@ if [ -n "$cli_path" ]; then
 fi
 
 if [ "${HIHI_SAFE:-0}" = 1 ]; then
-    case "$mode" in install|update|uninstall|setup|safe) die "installation changes are disabled in Safe Mode" ;; esac
+    case "$mode" in install|install_agy|update|update_agy|uninstall|setup|safe) die "installation changes are disabled in Safe Mode" ;; esac
     init_hash_cmd
     load_safe
 fi
@@ -1279,6 +1354,17 @@ if [ "$mode" = "hub" ]; then
         HIHI_INTERNAL=1 HIHI_DEBUG="$debug" HIHI_CF_QUICK="$quick_tunnel" HIHI_STATE_DIR="$STATE_DIR" HIHI_CLI_IMAGE="$CLI_IMAGE" "$SHARE_DIR/remote/remote.sh" _start_hub || true
     fi
     mode="status"
+fi
+
+if [ "$mode" = "install_agy" ]; then
+    install_or_update_agy install
+    exit 0
+fi
+
+if [ "$mode" = "update_agy" ]; then
+    [ -x "$AGY_BIN" ] || die "agy is not installed (run 'hihi install agy')"
+    install_or_update_agy update
+    exit 0
 fi
 
 if [ "$mode" = "update" ]; then
@@ -2101,6 +2187,31 @@ done
 for d in skills references extensions; do
     [ -d "$agents_tmp/$d" ] && { mkdir -p "$CFG_DIR/settings/pi/$d"; run_args+=(-v "$agents_tmp/$d:/tmp/settings/pi/$d:ro"); }
 done
+if [ "$use_agy" -eq 1 ]; then
+    [ -x "$AGY_BIN" ] || die "agy is not installed (run 'hihi install agy')"
+    agy_has_mode=0
+    for a in "${cli_args[@]:1}"; do
+        case "$a" in --mode|--mode=*|--dangerously-skip-permissions) agy_has_mode=1; break ;; esac
+    done
+    if [ "$agy_has_mode" -eq 0 ] && [ "${HIHI_AGY_AUTO_APPROVE:-1}" != "0" ]; then
+        cli_args=(agy --dangerously-skip-permissions "${cli_args[@]:1}")
+    fi
+fi
+if [ "$use_agy" -eq 1 ] || [ -x "$AGY_BIN" ]; then
+    [ ! -L "$AGY_BIN" ] || die "refusing linked agy binary: $AGY_BIN"
+    ensure_agy_settings
+    run_args+=(-v "$AGY_BIN:/usr/local/bin/agy:ro" -v "$AGY_DIR:/home/hihi/.gemini")
+    if [ -s "$agents_tmp/AGENTS.md" ]; then
+        [ ! -L "$AGY_DIR/AGENTS.md" ] || die "refusing linked agy file: AGENTS.md"
+        [ -e "$AGY_DIR/AGENTS.md" ] || (set -C; : > "$AGY_DIR/AGENTS.md")
+        run_args+=(-v "$agents_tmp/AGENTS.md:/home/hihi/.gemini/AGENTS.md:ro")
+    fi
+    if [ -d "$agents_tmp/skills" ]; then
+        [ ! -L "$AGY_DIR/config/skills" ] || die "refusing linked agy dir: config/skills"
+        mkdir -p "$AGY_DIR/config/skills"
+        run_args+=(-v "$agents_tmp/skills:/home/hihi/.gemini/config/skills:ro")
+    fi
+fi
 if [ "$USE_VPN" -eq 1 ]; then
     run_args+=(--network="container:$gw_id" -e HIHI_GATEWAY=1)
 elif [ "$USE_BROWSER" = 1 ]; then

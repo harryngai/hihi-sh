@@ -2,7 +2,7 @@
 # ---
 # name: hihi-container-cli
 # description: Container-side status and VPN control helper for hihi.
-# version: "2.5.1"
+# version: "2.5.2"
 # updated: "2026.12.28"
 # ---
 set -eu
@@ -64,28 +64,6 @@ vpn_info() {
     printf '  %-10s %s\n' dns "${dns:-none}" ipv6 "$v6"
 }
 
-install_agy() {
-    if [ ! -x "$HOME/.local/bin/agy" ]; then
-        curl -fsSL https://antigravity.google/cli/install.sh | bash
-    fi
-    mkdir -p "$HOME/.gemini"
-    if [ -e /tmp/settings/pi/AGENTS.md ]; then
-        ln -sfn /tmp/settings/pi/AGENTS.md "$HOME/.gemini/AGENTS.md"
-    fi
-    case ":$PATH:" in
-        *":$HOME/.local/bin:"*) ;;
-        *)
-            printf 'agy installed to %s/.local/bin/agy\n' "$HOME"
-            printf 'run: source /etc/hihi.bashrc (or export PATH="%s/.local/bin:$PATH")\n' "$HOME"
-            ;;
-    esac
-}
-
-if [ "${1:-}" = _fetch ] && [ "${HIHI_INTERNAL:-}" = 1 ]; then
-    case "$(gateway_status || true)" in isolated\ *) fetch_vpn ;; *) exit 1 ;; esac
-    exit 0
-fi
-
 if [ "${1:-}" = api ]; then
     shift
     exec node /opt/hihi/app/app-cli.mjs "$@"
@@ -99,14 +77,6 @@ fi
 if [ "${1:-}" = schedule ]; then
     shift
     exec node /opt/hihi/bin/hihi-schedule "$@"
-fi
-
-if [ "${1:-}" = "install" ]; then
-    case "${2:-}" in
-        agy) install_agy ;;
-        *) printf 'Usage: hihi install <agy>\n' >&2; exit 1 ;;
-    esac
-    exit 0
 fi
 
 if [ "${1:-}" = "vpn" ]; then
@@ -145,7 +115,6 @@ show_help() {
     printf '  %shihi cdp%s screenshot <url> <png>   Save a PNG screenshot\n' "$c_grn" "$c_rst"
     printf '  %shihi cdp%s eval <url> <js>          Evaluate JavaScript in a page\n' "$c_grn" "$c_rst"
     printf '  %shihi schedule%s <sched> <src>       Emit proposal block for Remote /chat\n' "$c_grn" "$c_rst"
-    printf '  %shihi install agy%s                  Install agy CLI in this workspace\n' "$c_grn" "$c_rst"
     printf '  %shihi help%s                         Show this help\n\n' "$c_grn" "$c_rst"
     printf '%sMore:%s\n' "$c_cyan" "$c_rst"
     printf '  %shihi api help%s · %shihi cdp --help%s · %shihi schedule --help%s\n\n' "$c_grn" "$c_rst" "$c_grn" "$c_rst" "$c_grn" "$c_rst"
@@ -156,7 +125,7 @@ if [ "${1:-}" = help ] || [ "${1:-}" = -h ] || [ "${1:-}" = --help ]; then
     exit 0
 fi
 
-[ $# -eq 0 ] || { printf 'Usage: hihi [help | vpn | api | cdp | schedule | install agy]\n' >&2; exit 1; }
+[ $# -eq 0 ] || { printf 'Usage: hihi [help | vpn | api | cdp | schedule]\n' >&2; exit 1; }
 ro=$(awk '$2=="/"{for(i=1;i<=split($4,a,",");i++)if(a[i]=="ro"||a[i]=="rw"){print a[i];exit}}' /proc/mounts 2>/dev/null || echo "?")
 cid=$(awk -F'/' '/\/containers\/[0-9a-f]+\//{for(i=1;i<=NF;i++)if($i=="containers"){print substr($(i+1),1,12);exit}}' /proc/self/mountinfo 2>/dev/null || hostname 2>/dev/null || echo "?")
 printf '\033[1;35mhihi\033[0m \033[2mv%s\033[0m\n' "${HIHI_VERSION:-1.2.0}"

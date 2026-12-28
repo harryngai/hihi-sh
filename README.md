@@ -1,7 +1,7 @@
 ---
 name: README.md
 description: AI, within your boundaries. Run agents in isolated workspaces on your own machine.
-version: 2.5.3
+version: 2.5.4
 updated: 2026.12.28
 ---
 
@@ -98,6 +98,7 @@ All workspace commands support `--path <dir>`, `--vpn on|off` and `--debug`:
 | --- | --- | --- |
 | `hihi bash` | — | Open interactive `bash` in Docker |
 | `hihi pi [args...]` | `--browser` | Launch `pi` coding agent in Docker (`--browser` attaches headless Chromium CDP) |
+| `hihi agy [args...]` | `--browser` | Launch optional `agy` CLI in Docker (defaults to `--dangerously-skip-permissions` with deny rules unless `--mode` is passed) |
 | `hihi run <cmd...>` | — | Run a command directly in Docker (e.g. `hihi run codex`) |
 | `hihi remote` | `--browser` | Start Remote container for this folder (starts Hub if stopped) |
 | `hihi browser [url...]` | `--port <port>`, `--clipboard`, `--download`, `--download-dir <dir>` | Launch disposable Chromium browser via noVNC + VPN (`--path` sets download folder when used with `--download`) |
@@ -140,6 +141,8 @@ All workspace commands support `--path <dir>`, `--vpn on|off` and `--debug`:
 | Environment | Command | Options | Description |
 | --- | --- | --- | --- |
 | Host | `hihi update` | `--all` | Update shared CLI & VPN images (`--all`: no-cache rebuild + prune) |
+| Host | `hihi install agy` | — | Install optional shared `agy` CLI (Linux container binary) and seed default `deny` rules |
+| Host | `hihi update agy` | — | Update only the shared `agy` CLI binary without rebuilding images |
 | Host | `hihi safe` | `--save`, or `<args>` | Save or run last confirmed-good snapshot |
 | Host | `hihi install` | — | Retained for `https://hihi.sh` installer compatibility |
 | Host | `hihi help` | `-h`, `--help` | Show CLI help |
@@ -150,7 +153,6 @@ All workspace commands support `--path <dir>`, `--vpn on|off` and `--debug`:
 | Container | `hihi api dev --model <P/M> -- <cmd...>` | `--persona <text>` | Run a command against a temporary loopback `/v1/` API and restricted Pi |
 | Container | `hihi api ask` | `--stream`, `--json` | Test the temporary `/v1/` API from stdin |
 | Container | `hihi api help` | `-h`, `--help` | Show container `hihi api` help |
-| Container | `hihi install agy` | — | Install `agy` inside the container |
 
 > [!NOTE]
 > `hihi ls` lists containers from older or separate installations as read-only (`no owner label` or `other owner`). This installation never probes, stops, or removes unowned containers during cleanup.

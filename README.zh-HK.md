@@ -1,7 +1,7 @@
 ---
 name: README.zh-HK.md
 description: hihi 繁體中文（香港）使用指南：在本機隔離工作區內安全運行 AI 代理、Remote 與 OpenAI 相容 /v1/ API。
-version: 2.5.3
+version: 2.5.4
 updated: 2026.12.28
 ---
 
@@ -136,6 +136,9 @@ hihi api                          # 啟動此資料夾的 /v1/ API
 | 環境 | 指令 | 選項 | 作用 |
 | --- | --- | --- | --- |
 | Host | `hihi update` | `--all` | 更新共用的 CLI 與 VPN 映像（`--all` 跳過快取重建並清理） |
+| Host | `hihi install agy` | — | 按需安裝共用 `agy` CLI（Linux 容器 binary）並建立預設 `deny` 規則 |
+| Host | `hihi update agy` | — | 只更新共用 `agy` CLI binary，不重建 Docker 映像 |
+| Host | `hihi agy [args...]` | `--browser` | 啟動可選的 `agy` CLI（預設帶 `--dangerously-skip-permissions` 及 `deny` 規則） |
 | Host | `hihi safe` | `--save`, 或 `<args>` | 保存或執行上一個穩定版本快照 |
 | Host | `hihi install` | — | 保留供 `https://hihi.sh` 安裝腳本呼叫 |
 | Host | `hihi help` | `-h`, `--help` | 顯示總說明 |
@@ -146,7 +149,6 @@ hihi api                          # 啟動此資料夾的 /v1/ API
 | 容器內 | `hihi api dev --model <P/M> -- <cmd...>` | `--persona <text>` | 以臨時本機 `/v1/` 與受限 Pi 測試專案 |
 | 容器內 | `hihi api ask` | `--stream`, `--json` | 從 stdin 測試臨時 `/v1/` API |
 | 容器內 | `hihi api help` | `-h`, `--help` | 顯示容器內 `hihi api` 說明 |
-| 容器內 | `hihi install agy` | — | 在容器內安裝 `agy` |
 
 > [!NOTE]
 > `hihi ls` 會以唯讀方式列出舊版或其他安裝建立的容器（`no owner label` 或 `other owner`），清理時不會觸碰非本安裝擁有的容器。
