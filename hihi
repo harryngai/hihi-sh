@@ -2,7 +2,7 @@
 # ---
 # name: hihi
 # description: Disposable Docker sandbox launcher for CLI agents behind Surfshark WireGuard.
-# version: 2.5.14
+# version: 2.5.15
 # updated: 2026.12.28
 # ---
 set -euo pipefail
@@ -722,7 +722,7 @@ stop_containers() {
             fi
         done <<< "$rows"
     done
-    printf '[hihi] stopped %d container(s)\n' "$count"
+    printf '[hihi] stopped %d container(s)\n\n' "$count"
     t0=$SECONDS
     prune_sessions || true
     [ "${debug:-0}" -eq 1 ] && printf '[hihi:debug] prune_sessions %ds\n' "$((SECONDS - t0))" >&2 || true
