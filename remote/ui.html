@@ -1,7 +1,7 @@
 <!--
 name: ui.html
 description: Mobile-first Pi Chat Web App for hihi remote.
-version: 2.7.12
+version: 2.7.13
 updated: 2026.12.28
 -->
 <!doctype html>
@@ -2215,10 +2215,32 @@ updated: 2026.12.28
       return;
     }
     if (req.method === 'setStatus') {
+      const clean = req.statusText ? String(req.statusText).replace(/\x1b\[[0-9;]*m/g, '').trim() : '';
+      if (req.statusKey === 'agy') {
+        const m = clean.match(/^agy:ON\s*\((plan|execute)(?:\s*·\s*([^)]+))?\)$/);
+        if (m) {
+          agySticky = true;
+          agyMode = m[1];
+          agyModelId = (m[2] || '').trim();
+          renderModelSelect(null);
+        } else if (!clean) {
+          agySticky = false;
+          renderModelSelect(null);
+        }
+        if (statusText) {
+          if (clean) {
+            statusText.textContent = clean;
+            statusText.classList.add('agy-status');
+          } else if (statusText.classList.contains('agy-status')) {
+            statusText.textContent = '';
+            statusText.classList.remove('agy-status');
+          }
+        }
+        return;
+      }
       if (statusText && req.statusText !== undefined) {
-        const clean = String(req.statusText || '').replace(/\x1b\[[0-9;]*m/g, '');
         statusText.textContent = clean;
-        statusText.classList.toggle('agy-status', Boolean(clean) && req.statusKey === 'agy');
+        statusText.classList.remove('agy-status');
       }
       return;
     }

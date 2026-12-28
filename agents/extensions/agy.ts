@@ -2,7 +2,7 @@
  * ---
  * name: agy
  * description: Delegate tasks or route sticky /agy sessions directly to the official agy CLI via stream-json with step tracking and token usage logging.
- * version: "1.8.1"
+ * version: "1.8.2"
  * updated: "2026.12.28"
  * ---
  */
@@ -639,13 +639,15 @@ function helpText(): string {
 	].join("\n");
 }
 
+let persistedSticky = false;
+
 export default function (pi: ExtensionAPI) {
 	const agyBin = findAgyBinary();
 	if (!agyBin) return;
 
 	const saved = loadSavedDefaults();
 	const state: AgySessionState = {
-		sticky: false,
+		sticky: persistedSticky,
 		mode: saved.mode ?? "plan",
 		model: saved.model,
 		busy: false,
@@ -710,6 +712,13 @@ export default function (pi: ExtensionAPI) {
 		}
 	};
 
+	pi.on("session_start", (event, ctx) => {
+		if (event.reason === "new" || event.reason === "resume" || event.reason === "fork") {
+			state.conversation_id = undefined;
+		}
+		updateStatus(ctx);
+	});
+
 	pi.registerCommand("agy", {
 		description: "Direct agy mode (on|off|mode|model|models|clear|help|<prompt>)",
 		handler: async (args, ctx) => {
@@ -727,12 +736,14 @@ export default function (pi: ExtensionAPI) {
 			}
 			if (sub === "on") {
 				state.sticky = true;
+				persistedSticky = true;
 				updateStatus(ctx);
 				notify(ctx, `agy sticky mode ON (${state.mode}) · send /agy off to return to Pi`, "info");
 				return;
 			}
 			if (sub === "off") {
 				state.sticky = false;
+				persistedSticky = false;
 				updateStatus(ctx);
 				notify(ctx, "agy sticky mode OFF · back to Pi", "info");
 				return;
