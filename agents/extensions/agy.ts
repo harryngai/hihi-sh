@@ -2,7 +2,7 @@
  * ---
  * name: agy
  * description: Delegate tasks or route sticky /agy sessions directly to the official agy CLI via stream-json with step tracking and token usage logging.
- * version: "1.6.1"
+ * version: "1.7.0"
  * updated: "2026.12.28"
  * ---
  */
@@ -515,7 +515,8 @@ async function pickWithDefault(
 	options: Array<{ label: string; value: string; isDefault?: boolean; isCurrent?: boolean }>,
 ): Promise<PickerResult | undefined> {
 	if (!options.length) return undefined;
-	if (typeof ctx.ui.custom === "function") {
+	const isInteractiveTty = Boolean(process.stdin.isTTY && process.stdout.isTTY);
+	if (isInteractiveTty && typeof ctx.ui.custom === "function") {
 		return await ctx.ui.custom<PickerResult | undefined>((tui, theme, _kb, done) => {
 			let idx = Math.max(
 				0,
@@ -597,11 +598,20 @@ async function pickWithDefault(
 		});
 	}
 	if (typeof ctx.ui.select === "function") {
-		const labels = options.map((o) => o.label);
+		const labels = options.map((o) => {
+			const tags = [o.isDefault ? "[default]" : "", o.isCurrent ? "*" : ""].filter(Boolean).join(" ");
+			return tags ? `${o.label}  ${tags}` : o.label;
+		});
 		const picked = await ctx.ui.select(title, labels);
 		if (!picked) return undefined;
-		const match = options.find((o) => o.label === picked);
-		return match ? { value: match.value, save: false } : undefined;
+		const idx = labels.indexOf(picked);
+		const match = idx >= 0 ? options[idx] : undefined;
+		if (!match) return undefined;
+		let save = false;
+		if (typeof ctx.ui.confirm === "function") {
+			save = await ctx.ui.confirm("Save as default?", `Use "${match.value}" as the default for new sessions?`);
+		}
+		return { value: match.value, save };
 	}
 	return undefined;
 }

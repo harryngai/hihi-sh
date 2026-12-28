@@ -1,7 +1,7 @@
 <!--
 name: ui.html
 description: Mobile-first Pi Chat Web App for hihi --remote.
-version: 2.6.1
+version: 2.7.0
 updated: 2026.12.28
 -->
 <!doctype html>
@@ -140,6 +140,25 @@ updated: 2026.12.28
   }
   .subbar span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   #workspacePath { flex: 1; min-width: 0; cursor: pointer; }
+  .agy-bar {
+    display: flex; align-items: center; gap: 6px; padding: 5px 12px 2px;
+    flex-wrap: wrap; font-size: 12px;
+  }
+  .agy-bar .agy-seg {
+    display: inline-flex; border: 1px solid var(--border); border-radius: 999px;
+    overflow: hidden; background: var(--surface);
+  }
+  .agy-bar .agy-pill {
+    border: 0; background: transparent; color: var(--muted);
+    padding: 3px 9px; font-size: 11px; font-weight: 600; cursor: pointer;
+  }
+  .agy-bar .agy-pill.active-pi { background: var(--surface2); color: var(--text); }
+  .agy-bar .agy-pill.active-agy { background: rgba(192,132,252,0.2); color: #c084fc; }
+  .agy-bar .agy-act {
+    border: 1px solid var(--border); background: var(--surface); color: var(--text);
+    border-radius: 999px; padding: 3px 9px; font-size: 11px; cursor: pointer;
+  }
+  .agy-bar .agy-act:hover { border-color: #c084fc; color: #c084fc; }
   .run-status {
     display: flex; flex: none; align-items: center; justify-content: space-between;
     flex-wrap: wrap; column-gap: 10px; margin: 0 16px; font-size: 12px;
@@ -605,6 +624,7 @@ updated: 2026.12.28
       <hr class="menu-sep">
       <button id="passkeyBtn" class="menu-item" style="display:none"><span>Register Passkey</span><span id="passkeyBadge" style="color:var(--accent)"></span></button>
       <a href="/schedule" class="menu-item" style="text-decoration:none;color:inherit"><span>Schedules</span><span>⏱</span></a>
+      <a href="/usage" class="menu-item" style="text-decoration:none;color:inherit"><span>Usage</span><span>📊</span></a>
       <button id="refreshBtn" class="menu-item"><span>Refresh</span><span>↻</span></button>
     </div>
   </header>
@@ -620,6 +640,15 @@ updated: 2026.12.28
   <div id="importTray" hidden>
     File paths for your next chat message · × cancels or detaches without deleting
     <div id="importList"></div>
+  </div>
+  <div id="agyBar" class="agy-bar" role="group" aria-label="agy controls">
+    <div class="agy-seg">
+      <button type="button" id="agyOffBtn" class="agy-pill active-pi">Pi</button>
+      <button type="button" id="agyOnBtn" class="agy-pill">agy</button>
+    </div>
+    <button type="button" id="agyModeBtn" class="agy-act" title="Pick agy mode (plan/execute)">mode</button>
+    <button type="button" id="agyModelBtn" class="agy-act" title="Pick agy model">model</button>
+    <button type="button" id="agyNewBtn" class="agy-act" title="Start a fresh agy conversation">new</button>
   </div>
   <div class="run-status">
     <button type="button" id="contextUsage" hidden></button>
@@ -2492,6 +2521,32 @@ updated: 2026.12.28
     if (context && payload.type === 'prompt') context.promptId = id;
     if (includeFiles) clearImports();
   }
+
+  // agy quick controls (sends official /agy extension commands over the active session)
+  (function initAgyBar() {
+    const offBtn = document.getElementById('agyOffBtn');
+    const onBtn = document.getElementById('agyOnBtn');
+    const modeBtn = document.getElementById('agyModeBtn');
+    const modelBtn = document.getElementById('agyModelBtn');
+    const newBtn = document.getElementById('agyNewBtn');
+    if (!offBtn || !onBtn || !modeBtn || !modelBtn || !newBtn) return;
+
+    let sticky = false;
+    const sync = () => {
+      offBtn.className = 'agy-pill' + (!sticky ? ' active-pi' : '');
+      onBtn.className = 'agy-pill' + (sticky ? ' active-agy' : '');
+    };
+    const sendCmd = (cmd) => {
+      if (!ws || ws.readyState !== 1) return notice('Connect to a chat session first.');
+      const id = `agy-${Date.now()}`;
+      ws.send(JSON.stringify({ id, type: 'prompt', message: cmd, streamingBehavior: 'followUp' }));
+    };
+    offBtn.addEventListener('click', () => { sticky = false; sync(); sendCmd('/agy off'); });
+    onBtn.addEventListener('click', () => { sticky = true; sync(); sendCmd('/agy on'); });
+    modeBtn.addEventListener('click', () => sendCmd('/agy mode'));
+    modelBtn.addEventListener('click', () => sendCmd('/agy model'));
+    newBtn.addEventListener('click', () => sendCmd('/agy new'));
+  })();
 
   sessionSelect.addEventListener('change', () => selectContainer(sessionSelect.value));
 

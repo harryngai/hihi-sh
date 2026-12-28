@@ -1,7 +1,7 @@
 // ---
 // name: hub.mjs
 // description: Zero-dependency HTTP/WebSocket Remote Hub for hihi --remote containers.
-// version: 2.6.0
+// version: 2.7.0
 // updated: 2026.12.28
 // ---
 
@@ -29,6 +29,8 @@ const STATE_FILE = path.join(STATE_DIR, 'remote.json');
 const LOG_FILE = path.join(STATE_DIR, 'remote.log');
 const UI_FILE = path.join(__dirname, 'ui.html');
 const SCHEDULE_UI_FILE = path.join(__dirname, 'schedule.html');
+const USAGE_UI_FILE = path.join(__dirname, 'usage.html');
+const USAGE_FILE = path.join(STATE_DIR, 'usage', 'usage.jsonl');
 const AUTH_MODE = (process.env.HIHI_REMOTE_AUTH || 'auto').toLowerCase();
 const RAW_CF_URL = (process.env.HIHI_CF_URL || '').trim().replace(/^["']|["']$/g, '').replace(/\/+$/, '');
 const CF_URL = RAW_CF_URL ? (/^https?:\/\//i.test(RAW_CF_URL) ? RAW_CF_URL : `https://${RAW_CF_URL}`) : '';
@@ -717,6 +719,102 @@ const server = http.createServer(async (req, res) => {
   }
 });
 
+async function readUsageSummary(daysParam, projectFilter) {
+  const empty = () => ({ input: 0, output: 0, cache_read: 0, cache_write: 0, thinking: 0, total: 0, cost: 0, calls: 0 });
+  const add = (b, r) => {
+    b.input += Number(r.input) || 0;
+    b.output += Number(r.output) || 0;
+    b.cache_read += Number(r.cache_read) || 0;
+    b.cache_write += Number(r.cache_write) || 0;
+    b.thinking += Number(r.thinking) || 0;
+    b.total += Number(r.total) || 0;
+    b.cost += Number(r.cost) || 0;
+    b.calls += 1;
+  };
+  const now = Date.now();
+  const dayMs = 86400000;
+  const days = daysParam === 'all' ? null : Math.max(1, Math.min(365, parseInt(daysParam || '14', 10) || 14));
+  const today = empty();
+  const week = empty();
+  const all = empty();
+  const totals = empty();
+  const bySource = {};
+  const byProject = {};
+  const byModel = {};
+  const allProjects = new Set();
+  const dailyMap = new Map();
+
+  if (days) {
+    for (let i = days - 1; i >= 0; i--) {
+      const d = new Date(now - i * dayMs).toISOString().slice(0, 10);
+      dailyMap.set(d, { date: d, pi: 0, agy: 0, total: 0, calls: 0, cost: 0 });
+    }
+  }
+
+  let raw = '';
+  try {
+    raw = await fs.promises.readFile(USAGE_FILE, 'utf8');
+  } catch {
+    return { days: days ?? 'all', project: projectFilter || '', totals, today, week, all, daily: [...dailyMap.values()], bySource: [], byProject: [], byModel: [], projects: [] };
+  }
+
+  for (const line of raw.split('\n')) {
+    if (!line.trim()) continue;
+    let r;
+    try { r = JSON.parse(line); } catch { continue; }
+    const p = String(r.project || 'unknown');
+    allProjects.add(p);
+    if (projectFilter && p !== projectFilter) continue;
+
+    const ts = Date.parse(r.ts || '');
+    const age = Number.isFinite(ts) ? now - ts : Infinity;
+    add(all, r);
+    if (age <= dayMs) add(today, r);
+    if (age <= 7 * dayMs) add(week, r);
+
+    if (days && age > days * dayMs) continue;
+    add(totals, r);
+
+    const s = String(r.source || 'unknown');
+    const prov = s === 'agy' ? 'agy' : String(r.provider || 'unknown');
+    const m = `${prov}/${String(r.model || 'unknown')}`;
+    add((bySource[s] ||= empty()), r);
+    add((byProject[p] ||= empty()), r);
+    add((byModel[m] ||= empty()), r);
+
+    if (Number.isFinite(ts)) {
+      const key = new Date(ts).toISOString().slice(0, 10);
+      let row = dailyMap.get(key);
+      if (!row) {
+        row = { date: key, pi: 0, agy: 0, total: 0, calls: 0, cost: 0 };
+        dailyMap.set(key, row);
+      }
+      const t = Number(r.total) || 0;
+      if (s === 'agy') row.agy += t;
+      else row.pi += t;
+      row.total += t;
+      row.calls += 1;
+      row.cost += Number(r.cost) || 0;
+    }
+  }
+
+  const sortMap = (obj) => Object.entries(obj).map(([name, stats]) => ({ name, ...stats })).sort((a, b) => b.total - a.total);
+  const daily = [...dailyMap.values()].sort((a, b) => a.date.localeCompare(b.date));
+  return {
+    days: days ?? 'all',
+    project: projectFilter || '',
+    totals,
+    today,
+    week,
+    all,
+    daily,
+    bySource: sortMap(bySource),
+    byProject: sortMap(byProject),
+    byModel: sortMap(byModel),
+    projects: [...allProjects].sort(),
+  };
+}
+
 async function handleRequest(req, res, url) {
 
   // Local-only control endpoints
@@ -987,6 +1085,31 @@ async function handleRequest(req, res, url) {
     } catch {
       res.writeHead(500, { 'Content-Type': 'text/plain' });
       res.end('Missing schedule.html');
+    }
+    return;
+  }
+
+  if (url.pathname === '/api/usage') {
+    if (!authed) return jsonRes(res, 401, { error: 'unauthorized' });
+    const days = url.searchParams.get('days') || '14';
+    const project = url.searchParams.get('project') || '';
+    const summary = await readUsageSummary(days, project);
+    return jsonRes(res, 200, summary);
+  }
+
+  if (url.pathname === '/usage' || url.pathname === '/usage/') {
+    if (!authed) {
+      res.writeHead(302, { Location: '/chat', 'Cache-Control': 'no-store' });
+      res.end();
+      return;
+    }
+    try {
+      const html = await fs.promises.readFile(USAGE_UI_FILE, 'utf8');
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'X-Frame-Options': 'DENY' });
+      res.end(html);
+    } catch {
+      res.writeHead(500, { 'Content-Type': 'text/plain' });
+      res.end('Missing usage.html');
     }
     return;
   }

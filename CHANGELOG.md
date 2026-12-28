@@ -1,13 +1,16 @@
 ---
 name: hihi CLI changelog
 description: User-facing changes to hihi CLI.
-version: "2.6.10"
+version: "2.6.11"
 updated: 2026.12.28
 ---
 
 # hihi CLI changelog
 
 ## Unreleased
+
+- Add `/usage` web dashboard (`remote/usage.html`) and authenticated `/api/usage` endpoint in `remote/hub.mjs` with responsive mobile/laptop layout, daily `pi` vs `agy` stacked SVG bar chart, source split bar, and project/model breakdowns.
+- Add compact `Pi | agy` control strip (`mode`, `model`, `new`) above the Remote composer and a `Usage` link in the Remote menu, plus automatic `ctx.ui.select` + `ctx.ui.confirm` fallback in `agents/extensions/agy.ts` for non-TTY/Remote sessions.
 
 - Colorize `hihi usage` output (respecting `NO_COLOR`/TTY) and namespace `agy` usage records under `agy/<model>` so they never collide with direct API providers such as `google/<model>`.
 
