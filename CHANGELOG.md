@@ -1,13 +1,15 @@
 ---
 name: hihi CLI changelog
 description: User-facing changes to hihi CLI.
-version: "2.6.9"
+version: "2.6.10"
 updated: 2026.12.28
 ---
 
 # hihi CLI changelog
 
 ## Unreleased
+
+- Colorize `hihi usage` output (respecting `NO_COLOR`/TTY) and namespace `agy` usage records under `agy/<model>` so they never collide with direct API providers such as `google/<model>`.
 
 - Simplify `agents/extensions/agy.ts` by removing redundant `effort` selection (reasoning effort is already encoded in most `agy` model IDs).
 

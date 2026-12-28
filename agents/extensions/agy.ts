@@ -2,7 +2,7 @@
  * ---
  * name: agy
  * description: Delegate tasks or route sticky /agy sessions directly to the official agy CLI via stream-json with step tracking and token usage logging.
- * version: "1.6.0"
+ * version: "1.6.1"
  * updated: "2026.12.28"
  * ---
  */
@@ -96,17 +96,12 @@ function appendAgyUsage(modelName: string, usage: AgyUsage) {
 	const total = typeof usage.total_tokens === "number" ? usage.total_tokens : input + output + cacheRead;
 	if (total === 0) return;
 
-	const provider = modelName.startsWith("claude-")
-		? "anthropic"
-		: modelName.startsWith("gemini-")
-			? "google"
-			: "agy";
 	const project = process.env.HIHI_PROJECT?.trim() || path.basename(process.cwd()) || "unknown";
 	const line = `${JSON.stringify({
 		ts: new Date().toISOString(),
 		project,
 		source: "agy",
-		provider,
+		provider: "agy",
 		model: modelName || "default",
 		input,
 		output,
