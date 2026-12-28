@@ -1,7 +1,7 @@
 ---
 name: hihi CLI changelog
 description: User-facing changes to hihi CLI.
-version: "2.4.1"
+version: "2.4.2"
 updated: 2026.12.28
 ---
 
@@ -10,7 +10,7 @@ updated: 2026.12.28
 ## Unreleased
 
 - Move Remote chat UI to `/chat` (with PWA `start_url` and `/pair` redirect updated). Proxied requests to `/` and unknown paths drop the connection (Cloudflare `502 Bad Gateway`), while direct localhost `/` redirects to `/chat`.
-- Add `/schedule` web UI and authenticated `/api/schedules*` endpoints backed directly by `schedule/schedule.sh` (view, create, edit, run, logs, output, pause, resume, remove and sync). Add `pause` and `resume` subcommands to `hihi schedule`.
+- Add `/schedule` web UI and authenticated `/api/schedules*` endpoints backed directly by `schedule/schedule.sh` (view, create, edit, model dropdown, run, logs, output, pause, resume, remove and sync). Add `pause` and `resume` subcommands to `hihi schedule`.
 - Add `hihi-schedule` inside the CLI container to emit validated `hihi-schedule` proposal blocks for one-tap approval inside Remote `/chat`, without mounting host schedules into Docker.
 - Overlay the Remote text-selection action bar (`#pickBar`) on the footer to prevent overlap and flashing when highlighting the last message.
 

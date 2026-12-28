@@ -1,7 +1,7 @@
 // ---
 // name: schedules.mjs
 // description: Authenticated Remote API bridge to host schedule/schedule.sh (launchd / cron).
-// version: 1.1.0
+// version: 1.2.0
 // updated: 2026.12.28
 // ---
 import { execFile, spawn } from 'node:child_process';
@@ -10,6 +10,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
+import { execWorkspace } from '../hub/sandbox.mjs';
 
 const execFileAsync = promisify(execFile);
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -22,6 +23,42 @@ const ID_RE = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,47}$/;
 const MODEL_RE = /^[a-zA-Z0-9][a-zA-Z0-9_./:+-]{0,159}$/;
 const MAX_PROMPT_BYTES = 128 * 1024;
 const MAX_OUTPUT_BYTES = 256 * 1024;
+const modelsCache = new Map(); // containerId -> { at, models }
+
+function parseModelList(stdout) {
+  const seen = new Set();
+  for (const line of String(stdout || '').split('\n')) {
+    const trimmed = line.trim();
+    if (!trimmed || /^provider\s+model\b/i.test(trimmed)) continue;
+    const cols = trimmed.split(/\s+/);
+    if (cols.length >= 2) {
+      const id = `${cols[0]}/${cols[1]}`;
+      if (MODEL_RE.test(id)) seen.add(id);
+    }
+  }
+  return [...seen].sort();
+}
+
+function listModelsInContainer(containerId) {
+  const cached = modelsCache.get(containerId);
+  if (cached && Date.now() - cached.at < 60_000) return Promise.resolve(cached.models);
+  return new Promise((resolve) => {
+    let out = '';
+    let done = false;
+    const child = execWorkspace(containerId, ['pi', '--list-models'], { stdio: ['ignore', 'pipe', 'ignore'], timeout: 10_000 });
+    const finish = (models) => {
+      if (done) return;
+      done = true;
+      if (models.length) modelsCache.set(containerId, { at: Date.now(), models });
+      resolve(models);
+    };
+    child.stdout?.on('data', (chunk) => {
+      if (out.length < 512 * 1024) out += chunk.toString('utf8');
+    });
+    child.once('error', () => finish([]));
+    child.once('close', (code) => finish(code === 0 ? parseModelList(out) : []));
+  });
+}
 
 function resolveHihiBin() {
   if (process.env.HIHI_BIN && fs.existsSync(process.env.HIHI_BIN)) return process.env.HIHI_BIN;
@@ -206,6 +243,14 @@ export async function handleScheduleRequest(req, res, url, { listWorkspaces, jso
     const ws = await listWorkspaces();
     const workspaces = ws.map((w) => ({ name: w.name, workspace: w.workspace, title: w.title, workspaceDisplay: w.workspaceDisplay }));
     return jsonRes(res, 200, { tasks: listSchedules(), workspaces });
+  }
+
+  if (url.pathname === '/api/schedules/models' && req.method === 'GET') {
+    const project = url.searchParams.get('project') || '';
+    const active = await listWorkspaces();
+    const match = (project && active.find((w) => w.workspace === project)) || active[0];
+    if (!match?.id) return jsonRes(res, 200, { models: [] });
+    return jsonRes(res, 200, { models: await listModelsInContainer(match.id) });
   }
 
   if (url.pathname === '/api/schedules/get' && req.method === 'GET') {

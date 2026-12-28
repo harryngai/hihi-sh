@@ -1,7 +1,7 @@
 <!--
 name: schedule.html
 description: Mobile-friendly schedule viewer and editor for hihi Remote (/schedule).
-version: 1.1.0
+version: 1.2.0
 updated: 2026.12.28
 -->
 <!doctype html>
@@ -146,8 +146,8 @@ updated: 2026.12.28
       <label class="field">Workspace project
         <select id="fProject" required></select>
       </label>
-      <label class="field">Model (optional, provider/model)
-        <input id="fModel" placeholder="default">
+      <label class="field">Model (optional)
+        <select id="fModel"><option value="">default</option></select>
       </label>
       <label class="field">Output file (optional, relative to project; supports %Y%m%d)
         <input id="fOut" placeholder="reports/%Y%m%d.md">
@@ -321,6 +321,33 @@ function populateProjects(selected) {
   if (selected) sel.value = selected;
 }
 
+function fillModels(models, selected) {
+  const sel = byId('fModel');
+  sel.replaceChildren();
+  const seen = new Set();
+  const add = (val, label) => {
+    if (seen.has(val)) return;
+    seen.add(val);
+    const opt = document.createElement('option');
+    opt.value = val;
+    opt.textContent = label || val;
+    sel.appendChild(opt);
+  };
+  add('', 'default');
+  if (selected) add(selected, selected);
+  for (const m of models || []) add(m, m);
+  sel.value = selected || '';
+}
+
+async function loadModels(project, selected) {
+  fillModels([], selected);
+  try {
+    const qs = project ? '?project=' + encodeURIComponent(project) : '';
+    const data = await api('/api/schedules/models' + qs);
+    fillModels(data.models || [], selected);
+  } catch {}
+}
+
 async function openEdit(id) {
   byId('editErr').hidden = true;
   if (!id) {
@@ -328,13 +355,14 @@ async function openEdit(id) {
     byId('fId').value = '';
     byId('fId').disabled = false;
     byId('fSchedule').value = 'daily';
-    populateProjects(workspaces[0]?.workspace || '');
+    const proj = workspaces[0]?.workspace || '';
+    populateProjects(proj);
     byId('fProject').disabled = false;
-    byId('fModel').value = '';
     byId('fOut').value = '';
     byId('fNotify').checked = false;
     byId('fPrompt').value = '';
     byId('editDlg').showModal();
+    loadModels(proj, '');
     return;
   }
   try {
@@ -345,13 +373,15 @@ async function openEdit(id) {
     byId('fSchedule').value = t.schedule || '';
     populateProjects(t.project || '');
     byId('fProject').disabled = true;
-    byId('fModel').value = t.model || '';
     byId('fOut').value = t.out || '';
     byId('fNotify').checked = Boolean(t.notify);
     byId('fPrompt').value = t.prompt || '';
     byId('editDlg').showModal();
+    loadModels(t.project || '', t.model || '');
   } catch (e) { toast(e.message); }
 }
+
+byId('fProject').onchange = () => loadModels(byId('fProject').value, byId('fModel').value);
 
 byId('editForm').onsubmit = async (e) => {
   e.preventDefault();

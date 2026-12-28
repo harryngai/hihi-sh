@@ -1,7 +1,7 @@
 // ---
 // name: remote-schedules.test.mjs
 // description: Offline checks for /chat entry, remote Bad Gateway drop, /schedule UI/API and hihi-schedule proposals.
-// version: 1.1.0
+// version: 1.2.0
 // updated: 2026.12.28
 // ---
 import assert from 'node:assert/strict';
@@ -68,6 +68,12 @@ test('Remote drops / and unknown paths for proxied traffic while serving /chat a
   const sched = await rawGet(hub.origin, '/schedule', { cookie });
   assert.equal(sched.status, 200);
   assert.match(sched.body, /hihi · schedules/);
+  assert.match(sched.body, /<select id="fModel">/);
+
+  // /api/schedules/models returns models list cleanly (fixture returns empty/valid array without error).
+  const modelsRes = await rawGet(hub.origin, '/api/schedules/models', { cookie });
+  assert.equal(modelsRes.status, 200);
+  assert.ok(Array.isArray(JSON.parse(modelsRes.body).models));
 
   // /api/schedules returns tasks and active workspaces.
   const listRes = await rawGet(hub.origin, '/api/schedules', { cookie });
