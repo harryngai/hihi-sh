@@ -1,11 +1,12 @@
 // ---
 // name: remote-schedules.test.mjs
 // description: Offline checks for /chat entry, remote Bad Gateway drop, /schedule UI/API and hihi-schedule proposals.
-// version: 1.5.0
+// version: 1.6.0
 // updated: 2026.12.28
 // ---
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
+import { once } from 'node:events';
 import fs from 'node:fs';
 import http from 'node:http';
 import { tmpdir } from 'node:os';
@@ -233,4 +234,31 @@ test('hihi-schedule emits a validated proposal block for Remote approval', async
   await assert.rejects(() => execFileAsync(process.execPath, [helper, 'bad-cron', 'hi']));
   await assert.rejects(() => execFileAsync(process.execPath, [helper, 'daily', 'hi', '--name', 'bad/name']));
   assert.equal(dirname(helper).endsWith('container/cli.scripts'), true);
+});
+
+test('Remote isolates PiSession per tab on the same container while sharing identical tab IDs', async (t) => {
+  const hub = await startHub();
+  t.after(hub.stop);
+  const cookie = await hub.pair();
+  const wsBase = hub.origin.replace('http:', 'ws:') + '/ws?container=hihi-cli-00001';
+  const connect = async (tab) => {
+    const ws = new WebSocket(`${wsBase}&tab=${tab}`, { headers: { cookie, origin: hub.origin } });
+    t.after(() => ws.close());
+    const events = [];
+    ws.onmessage = ({ data }) => events.push(JSON.parse(data));
+    await once(ws, 'open');
+    return { ws, events };
+  };
+  const a1 = await connect('tab-alpha-1');
+  const b1 = await connect('tab-beta-2');
+  const a2 = await connect('tab-alpha-1');
+  await new Promise((r) => setTimeout(r, 120));
+  a1.events.length = b1.events.length = a2.events.length = 0;
+
+  a1.ws.send(JSON.stringify({ type: 'prompt', message: 'only-for-alpha' }));
+  await new Promise((r) => setTimeout(r, 200));
+
+  assert.ok(a1.events.some((e) => e.type === 'agent_end'), 'alpha tab 1 receives reply');
+  assert.ok(a2.events.some((e) => e.type === 'hub_user_msg' && e.text === 'only-for-alpha'), 'same tab ID shares session');
+  assert.equal(b1.events.some((e) => JSON.stringify(e).includes('only-for-alpha') || e.type === 'agent_end'), false, 'beta tab stays isolated');
 });

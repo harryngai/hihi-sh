@@ -1,7 +1,7 @@
 // ---
 // name: hub.mjs
 // description: Zero-dependency HTTP/WebSocket Remote Hub for hihi --remote containers.
-// version: 2.4.0
+// version: 2.6.0
 // updated: 2026.12.28
 // ---
 
@@ -467,13 +467,17 @@ async function listRemoteContainers() {
 
 // --- Persistent Pi RPC bridge per container ---
 const sessions = new Map();
+const IDLE_SESSION_MS = 10 * 60 * 1000;
 
 class PiSession {
-  constructor(containerName, id) {
+  constructor(sessionKey, containerName, id) {
+    this.sessionKey = sessionKey;
     this.containerName = containerName;
     this.id = id;
     this.clients = new Set();
     this.turnStart = 0;
+    this.busy = false;
+    this.idleTimer = null;
     const { child, output, send } = openPi({ id, interactive: true });
     this.proc = child;
     this.send = send;
@@ -494,11 +498,31 @@ class PiSession {
 
     this.proc.once('close', (code) => {
       this.proc = null;
+      this.clearIdle();
       logEvent(`pi stopped (${code ?? '?'})`, this.containerName);
       this.broadcast(JSON.stringify({ type: 'hub_exit', code }));
-      if (sessions.get(this.containerName) === this) sessions.delete(this.containerName);
+      if (sessions.get(this.sessionKey) === this) sessions.delete(this.sessionKey);
       for (const sock of this.clients) sock.destroy();
     });
+  }
+
+  clearIdle() {
+    if (this.idleTimer) {
+      clearTimeout(this.idleTimer);
+      this.idleTimer = null;
+    }
+  }
+
+  scheduleIdle() {
+    this.clearIdle();
+    if (this.clients.size > 0 || this.busy || !this.proc) return;
+    this.idleTimer = setTimeout(() => {
+      if (this.clients.size === 0 && !this.busy && this.proc) {
+        logEvent('pi idle timeout', this.containerName);
+        this.proc.kill();
+      }
+    }, IDLE_SESSION_MS);
+    this.idleTimer.unref?.();
   }
 
   async forward(output) {
@@ -512,12 +536,16 @@ class PiSession {
     try {
       const obj = JSON.parse(line);
       if (obj.type === 'agent_start') {
+        this.busy = true;
+        this.clearIdle();
         this.turnStart = Date.now();
         logEvent('agent start', this.containerName);
       } else if (obj.type === 'agent_end' || obj.type === 'agent_settled') {
+        this.busy = false;
         const sec = this.turnStart ? ` (${((Date.now() - this.turnStart) / 1000).toFixed(1)}s)` : '';
         this.turnStart = 0;
         logEvent(`agent done${sec}`, this.containerName);
+        this.scheduleIdle();
       } else if (obj.type === 'tool_execution_start') {
         logEvent(`tool: ${obj.toolName || 'tool'}`, this.containerName);
       } else if (obj.type === 'tool_execution_end' && obj.isError) {
@@ -543,6 +571,7 @@ class PiSession {
   }
 
   addClient(sock, device) {
+    this.clearIdle();
     this.clients.add(sock);
     const voiceChannel = bindVoice(sock, this.id, device);
     wsSend(sock, JSON.stringify({ type: 'hub_ready', container: this.containerName, voiceChannel }));
@@ -554,6 +583,7 @@ class PiSession {
 
   removeClient(sock) {
     this.clients.delete(sock);
+    this.scheduleIdle();
   }
 }
 
@@ -1386,15 +1416,21 @@ async function upgrade(req, socket, head) {
     return;
   }
 
-  let session = sessions.get(container);
-  if (session && session.id !== match.id) {
-    for (const old of session.clients) old.destroy();
-    session.proc?.kill();
-    session = null;
+  const rawTab = url.searchParams.get('tab') || '';
+  const tab = /^[a-zA-Z0-9_-]{1,48}$/.test(rawTab) ? rawTab : '';
+  const sessionKey = tab ? `${container}:${tab}` : container;
+  // Drop stale sessions if this container name was replaced with a new ID.
+  for (const [k, s] of sessions.entries()) {
+    if (s.containerName === container && s.id !== match.id) {
+      for (const old of s.clients) old.destroy();
+      s.proc?.kill();
+      sessions.delete(k);
+    }
   }
+  let session = sessions.get(sessionKey);
   if (!session) {
-    session = new PiSession(container, match.id);
-    sessions.set(container, session);
+    session = new PiSession(sessionKey, container, match.id);
+    sessions.set(sessionKey, session);
   }
   const devLabel = clientInfo(req);
   logEvent(`client connected (${devLabel})`, container);

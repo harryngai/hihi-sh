@@ -1,7 +1,7 @@
 <!--
 name: ui.html
 description: Mobile-first Pi Chat Web App for hihi --remote.
-version: 2.4.0
+version: 2.6.0
 updated: 2026.12.28
 -->
 <!doctype html>
@@ -2143,7 +2143,15 @@ updated: 2026.12.28
 
     dot.className = 'dot';
     const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
-    const socket = new WebSocket(`${proto}//${location.host}/ws?container=${encodeURIComponent(container)}`);
+    let tabId = '';
+    try {
+      tabId = sessionStorage.getItem('hihi_tab_id') || '';
+      if (!/^[a-zA-Z0-9_-]{8,48}$/.test(tabId)) {
+        tabId = (crypto.randomUUID?.() || Math.random().toString(36).slice(2) + Date.now().toString(36)).replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 48);
+        sessionStorage.setItem('hihi_tab_id', tabId);
+      }
+    } catch {}
+    const socket = new WebSocket(`${proto}//${location.host}/ws?container=${encodeURIComponent(container)}${tabId ? '&tab=' + encodeURIComponent(tabId) : ''}`);
     ws = socket;
     let lastHeard = Date.now();
     socket.onopen = () => {
