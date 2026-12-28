@@ -1,7 +1,7 @@
 ---
 name: README.md
 description: AI, within your boundaries. Run agents in isolated workspaces on your own machine.
-version: 2.5.6
+version: 2.6.0
 updated: 2026.12.28
 ---
 
@@ -98,7 +98,7 @@ All workspace commands support `--path <dir>`, `--vpn on|off` and `--debug`:
 | --- | --- | --- |
 | `hihi bash` | — | Open interactive `bash` in Docker |
 | `hihi pi [args...]` | `--browser` | Launch `pi` coding agent in Docker (`--browser` attaches headless Chromium CDP) |
-| `hihi agy [args...]` | `--browser` | Launch optional `agy` CLI in Docker (defaults to `--dangerously-skip-permissions` with deny rules unless `--mode` is passed) |
+| `hihi agy [args...]` | `--browser` | Launch the shared `agy` CLI in Docker (defaults to `--dangerously-skip-permissions` with deny rules unless `--mode` is passed) |
 | `hihi run <cmd...>` | — | Run a command directly in Docker (e.g. `hihi run codex`) |
 | `hihi remote` | `--browser` | Start Remote container for this folder (starts Hub if stopped) |
 | `hihi browser [url...]` | `--port <port>`, `--clipboard`, `--download`, `--download-dir <dir>` | Launch disposable Chromium browser via noVNC + VPN (`--path` sets download folder when used with `--download`) |
@@ -141,7 +141,7 @@ All workspace commands support `--path <dir>`, `--vpn on|off` and `--debug`:
 | Environment | Command | Options | Description |
 | --- | --- | --- | --- |
 | Host | `hihi update` | `--all` | Update shared CLI & VPN images (`--all`: no-cache rebuild + prune) |
-| Host | `hihi install agy` | — | Install optional shared `agy` CLI (Linux container binary) and seed default `deny` rules |
+| Host | `hihi install agy` | — | Install or repair the shared Linux `agy` CLI and seed default `deny` rules |
 | Host | `hihi update agy` | — | Update only the shared `agy` CLI binary without rebuilding images |
 | Host | `hihi usage` | `[all] [--project <name>] [--json]` | Show current project token usage (or `all` projects) |
 | Host | `hihi usage reset` | `[all] [--project <name>] [--yes]` | Reset current project usage (or `all` global records) |
@@ -191,10 +191,12 @@ Configuration merges in order: **Default → User → Project**. Prefer project-
 
 Run `hihi update` from any directory to refresh the shared `hihi-cli` and `hihi-vpn` images from Default and User settings:
 
-- **Enter**: Normal update
-- **2**: Refresh `pi` and npm tools within configured ranges
+- **Enter**: Normal update. Reuse the local `agy` binary without a network check, or install it if missing.
+- **2**: Refresh `pi` and npm tools within configured ranges and check `agy` for updates.
 - **3**: Rebuild `hihi-cli` with `--no-cache`
 - **4**: Rebuild both `hihi-cli` and `hihi-vpn` with `--no-cache`
+
+New installations include `agy` by default. Options **2–4** and `hihi update agy` check Google's release manifest and skip the binary download when the installed version matches. The shared binary survives image rebuilds. If the download or SHA-512 check fails, hihi warns and keeps the previous binary. Run `hihi install agy` to retry.
 
 Running sessions and Remote Hubs are not restarted automatically. With `HIHI_AUTO_BUILD = 0` (default), changes to shared inputs prompt an update instead of rebuilding at launch.
 

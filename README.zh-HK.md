@@ -1,7 +1,7 @@
 ---
 name: README.zh-HK.md
 description: hihi 繁體中文（香港）使用指南：在本機隔離工作區內安全運行 AI 代理、Remote 與 OpenAI 相容 /v1/ API。
-version: 2.5.6
+version: 2.6.0
 updated: 2026.12.28
 ---
 
@@ -136,11 +136,11 @@ hihi api                          # 啟動此資料夾的 /v1/ API
 | 環境 | 指令 | 選項 | 作用 |
 | --- | --- | --- | --- |
 | Host | `hihi update` | `--all` | 更新共用的 CLI 與 VPN 映像（`--all` 跳過快取重建並清理） |
-| Host | `hihi install agy` | — | 按需安裝共用 `agy` CLI（Linux 容器 binary）並建立預設 `deny` 規則 |
+| Host | `hihi install agy` | — | 安裝或修復共用 `agy` CLI（Linux 執行檔）並建立預設 `deny` 規則 |
 | Host | `hihi update agy` | — | 只更新共用 `agy` CLI binary，不重建 Docker 映像 |
 | Host | `hihi usage` | `[all] [--project <name>] [--json]` | 查看目前專案 token 用量（或加 `all` 睇全部） |
 | Host | `hihi usage reset` | `[all] [--project <name>] [--yes]` | 重設目前專案用量（或加 `all` 清空全域） |
-| Host | `hihi agy [args...]` | `--browser` | 啟動可選的 `agy` CLI（預設帶 `--dangerously-skip-permissions` 及 `deny` 規則） |
+| Host | `hihi agy [args...]` | `--browser` | 啟動共用 `agy` CLI（預設帶 `--dangerously-skip-permissions` 及 `deny` 規則） |
 | Host | `hihi safe` | `--save`, 或 `<args>` | 保存或執行上一個穩定版本快照 |
 | Host | `hihi install` | — | 保留供 `https://hihi.sh` 安裝腳本呼叫 |
 | Host | `hihi help` | `-h`, `--help` | 顯示總說明 |
@@ -174,7 +174,9 @@ hihi api                          # 啟動此資料夾的 /v1/ API
 
 ## 更新與 Safe Mode
 
-在任何目錄執行 `hihi update` 即可更新共用的 `hihi-cli` 與 `hihi-vpn` 映像（**Enter** 正常更新、**2** 更新 Pi 與 npm、**3** 無快取重建 CLI、**4** 無快取重建 CLI 與 VPN）。正在運行的容器與 Hub 不會自動重啟。
+在任何目錄執行 `hihi update` 即可更新共用的 `hihi-cli` 與 `hihi-vpn` 映像（**Enter** 正常更新、**2** 更新 Pi、npm 及 agy、**3** 無快取重建 CLI、**4** 無快取重建 CLI 與 VPN）。正在運行的容器與 Hub 不會自動重啟。
+
+新安裝預設包括 `agy`。一般更新直接沿用本機的 `agy`，缺少時才下載。選項 **2–4** 及 `hihi update agy` 會查閱 Google 的發佈清單，版本相同就不會重新下載，即使重建映像亦一樣。下載或 SHA-512 校驗失敗時，hihi 會顯示警告並保留舊版。可執行 `hihi install agy` 重試。
 
 驗證版本正常後，建議保存回復快照：
 

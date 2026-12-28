@@ -1,13 +1,15 @@
 ---
 name: hihi CLI changelog
 description: User-facing changes to hihi CLI.
-version: "2.6.16"
+version: "2.6.17"
 updated: 2026.12.28
 ---
 
 # hihi CLI changelog
 
 ## Unreleased
+
+- Install the shared `agy` CLI by default. Normal updates reuse the local binary. Refresh and rebuild options check for new versions without downloading the same version again.
 
 - Integrate `agy` directly as a provider inside the Remote **Select Model** modal (backed by read-only `GET /api/agy-models`), swapping the `Effort` row for `Mode` (`plan`/`execute`) and `New chat` when `agy` is selected, with one-tap switching between Pi and `agy`.
 
@@ -34,7 +36,7 @@ updated: 2026.12.28
 
 - Add `agents/extensions/usage.ts` (and `agy` tool logging in `agy.ts`) to record token usage metadata (no prompts or replies) to both global `~/.local/state/hihi/usage/usage.jsonl` and per-project `.hihi/usage.jsonl`, plus `hihi usage [--project <name>] [--json]` on the host.
 
-- Move optional `agy` CLI management to the host (`hihi install agy`, `hihi update agy`, `hihi agy`) and remove container-side `hihi install agy`. Store credentials, deny rules and sessions in `~/.config/hihi/settings/agy/` (mode `0700`) and the shared Linux binary in `~/.local/state/hihi/opt/agy/agy`, mounting merged `AGENTS.md` and `skills/` read-only.
+- Move `agy` CLI management to the host (`hihi install agy`, `hihi update agy`, `hihi agy`) and remove container-side `hihi install agy`. Store credentials, deny rules and sessions in `~/.config/hihi/settings/agy/` (mode `0700`) and the shared Linux binary in `~/.local/state/hihi/opt/agy/agy`, mounting merged `AGENTS.md` and `skills/` read-only.
 - Add optional `agents/extensions/agy.ts` Pi extension to delegate heavy, multimodal, or multi-step tasks directly through the official `agy` CLI via `stream-json` (inactive when `agy` is not installed; defaults to read-only `mode="plan"`), including `effort` selection and `agy_models` for live provider/model discovery.
 
 - Move Remote chat UI to `/chat` (with PWA `start_url` and `/pair` redirect updated). Proxied requests to `/` and unknown paths drop the connection (Cloudflare `502 Bad Gateway`), while direct localhost `/` redirects to `/chat`.

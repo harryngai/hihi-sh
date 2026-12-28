@@ -2,7 +2,7 @@
 # ---
 # name: smoke.sh
 # description: Syntax and sandboxed smoke tests for hihi and schedule.sh.
-# version: 2.4.1
+# version: 2.4.2
 # updated: 2026.12.28
 # ---
 set -euo pipefail
@@ -229,7 +229,14 @@ case "$1" in
     ps) exit 0 ;;
     run)
         case "$*" in *:/opt/hihi/app*|*docker.sock*|*HIHI_APP_KEY_FILE*) exit 4 ;; esac
-        [ "${!#}" = pi ] ;;
+        case "${!#}" in
+            --input-type=module)
+                case "$*" in *:/opt/agy-install*) ;; *) exit 5 ;; esac
+                cmp - "$HOME/.local/share/hihi/hub/agy-install.mjs" || exit 6
+                : > "$HOME/agy-checked" ;;
+            pi) exit 0 ;;
+            *) exit 7 ;;
+        esac ;;
     *) exit 2 ;;
 esac
 EOF
@@ -239,6 +246,8 @@ EOF
     cd "$TMP/new-project"
     HIHI_CLI_IMAGE=fixture "$HOME/.local/bin/hihi" pi </dev/null
     [ ! -e "$HOME/.local/state/hihi/apps" ] || fail 'unexpected App state at launch'
+    HIHI_CLI_IMAGE=fixture "$HOME/.local/bin/hihi" install agy </dev/null
+    [ -f "$HOME/agy-checked" ] || fail 'agy installer not supplied to Docker'
 )
 ok "CLI image includes the App tools without a per-project App mount (mock Docker)"
 
