@@ -1,7 +1,7 @@
 ---
 name: hihi CLI changelog
 description: User-facing changes to hihi CLI.
-version: "2.0.0"
+version: "2.3.5"
 updated: 2026.12.25
 ---
 
@@ -13,15 +13,18 @@ updated: 2026.12.25
 
 ### Added
 
-- Shared `hub/` core (`sandbox.mjs`, `app.mjs`, `app-cli.mjs`, `cf-setup.mjs`, `APPS.md`) extracted out of `remote/` for HTTP/WebSocket helpers, JSON-formatted Docker workspace verification with immutable container IDs, and the Pi RPC bridge.
+- Shared `hub/` core (`sandbox.mjs`, `app.mjs`, `app-cli.mjs`, `cf-setup.mjs`) extracted out of `remote/` for HTTP/WebSocket helpers, JSON-formatted Docker workspace verification with immutable container IDs, and the Pi RPC bridge.
 - `remote/` now holds only the built-in browser app (`hub.mjs`, `ui.html`, `voice*`, `gemini.mjs`, `qr.mjs`, `remote.sh`) consuming `hub/`.
 - OpenAI-compatible **Completion** option on the same Hub (`GET /v1/models`, `POST /v1/chat/completions`, streaming SSE with 15-second keepalive) with scoped, revocable Bearer keys stored in `keys.json` (mode `0600`, no SQLite warning) and strict per-folder hostname pinning.
-- `hihi api` CLI with coloured, grouped help and per-folder `hihi api`, `ask`, `ls`, `key` and `docs` on the host, plus `dev`, `ask` and `docs` inside the CLI image (`/opt/hihi/app/`).
+- `hihi api` CLI with coloured, grouped help and per-folder `hihi api`, `ask`, `ls` and `key` on the host, plus `dev` and `ask` inside the CLI image (`/opt/hihi/app/`).
+- `hihi start --quick-tunnel` (and `hihi --quick-tunnel`) to temporarily bypass a configured named tunnel with a `trycloudflare.com` quick tunnel without modifying `hihi.conf`.
+- `hihi api` / `hihi setup api` support `--tunnel`, `--quick-tunnel` (overrides named tunnel) and `--no-tunnel` (localhost only).
 - Unified `hihi setup` entry point (`setup remote [host|revoke]`, `setup api [host|revoke]`, `setup uninstall`), plus `hihi` / `hihi start` / `hihi stop`, `hihi bash`, `hihi run <cmd...>` and `hihi remote` (without `--remote pi`).
 - Hub version reporting in `/_local/health` and `/api/sessions` with a restart warning in `hihi ls` when the running Hub differs from the installed version.
 
 ### Changed
 
+- Consolidated the `/v1/` API guide into `README.md` and removed `hub/APPS.md` and `hihi api docs`.
 - `hihi` (no args) now starts the Hub if stopped and shows status/QR; use `hihi bash` to open interactive bash and `hihi run <cmd...>` to run arbitrary commands.
 - `hihi remote` (Cookie/Passkey, Agent, Files, Voice) and `hihi api` (Bearer, Completion) share `hub/` while keeping credentials, processes and workspace permissions strictly separated.
 - `hihi setup remote revoke` also disables API keys, while `hihi stop` stops the Hub and keeps pairings and keys. Restart existing Hubs after updating to load `/v1/` routes.

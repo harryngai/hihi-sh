@@ -2,7 +2,7 @@
 # ---
 # name: remote.sh
 # description: Remote Hub controller for hihi --remote (Mode 1 LAN + Mode 2 Cloudflare).
-# version: 2.3.4
+# version: 2.3.5
 # updated: 2026.12.25
 # ---
 set -euo pipefail
@@ -21,6 +21,8 @@ MANUAL_FLAG="$STATE_DIR/remote.manual"
 CF_PID_FILE="$STATE_DIR/cf.pid"
 CF_LOG_FILE="$STATE_DIR/cf.log"
 CF_URL_FILE="$STATE_DIR/cf.url"
+CF_QUICK_FLAG="$STATE_DIR/cf.quick"
+CF_QUICK="${HIHI_CF_QUICK:-0}"
 CF_CONTAINER="hihi-cf"
 CLI_IMAGE="${HIHI_CLI_IMAGE:-hihi-cli:latest}"
 USE_CF="${HIHI_REMOTE_CF:-1}"
@@ -112,12 +114,13 @@ ensure_hub() {
     if hub_process_running; then
         die "hub is running but not responding on port $PORT. Check HIHI_REMOTE_PORT."
     fi
-    local bind_host="127.0.0.1"
+    local bind_host="127.0.0.1" hub_cf_url="${HIHI_CF_URL:-}"
     [ "$USE_LAN" -eq 1 ] && bind_host="0.0.0.0"
+    [ "$CF_QUICK" = 1 ] && hub_cf_url=""
     # Do not give the hub tunnel or API credentials from the host environment.
     nohup env -i PATH="$PATH" HOME="$HOME" HIHI_OWNER="$HIHI_OWNER" \
         HIHI_REMOTE_PORT="$PORT" HIHI_REMOTE_HOST="$bind_host" HIHI_REMOTE_AUTH="$AUTH_MODE" \
-        HIHI_CF_URL="${HIHI_CF_URL:-}" HIHI_STATE_DIR="$STATE_DIR" \
+        HIHI_CF_URL="$hub_cf_url" HIHI_STATE_DIR="$STATE_DIR" \
         node "$REMOTE_DIR/hub.mjs" >/dev/null 2>> "$LOG_FILE" < /dev/null &
     local child=$!
     printf '%s\n' "$child" > "$PID_FILE"
@@ -147,7 +150,7 @@ cf_get_url() {
         rm -f "$CF_URL_FILE"
         return 1
     fi
-    if [ -n "${HIHI_CF_URL:-}" ]; then
+    if [ "$CF_QUICK" != 1 ] && [ ! -f "$CF_QUICK_FLAG" ] && [ -n "${HIHI_CF_URL:-}" ]; then
         printf '%s\n' "${HIHI_CF_URL%/}"
         return 0
     fi
@@ -184,7 +187,7 @@ cf_off() {
         docker rm -f "$cid" >/dev/null || die "failed to stop tunnel"
         stopped=1
     fi
-    rm -f "$CF_URL_FILE"
+    rm -f "$CF_URL_FILE" "$CF_QUICK_FLAG"
     if [ "${1:-}" != "--quiet" ]; then
         if [ "$stopped" -eq 1 ]; then
             printf '\033[1;35m[hihi-remote]\033[0m cloudflare tunnel stopped\n\n'
@@ -201,10 +204,12 @@ cf_on() {
         printf '\033[1;35m[hihi-remote]\033[0m cloudflare tunnel already running%s\n' "${cur_url:+ ($cur_url)}"
         return 0
     fi
-    rm -f "$CF_URL_FILE" "$CF_LOG_FILE"
+    local use_token="${HIHI_CF_TOKEN:-}"
+    [ "$CF_QUICK" = 1 ] && use_token=""
+    rm -f "$CF_URL_FILE" "$CF_LOG_FILE" "$CF_QUICK_FLAG"
     if command -v cloudflared >/dev/null 2>&1; then
-        if [ -n "${HIHI_CF_TOKEN:-}" ]; then
-            TUNNEL_TOKEN="$HIHI_CF_TOKEN" nohup cloudflared tunnel --no-autoupdate run > "$CF_LOG_FILE" 2>&1 < /dev/null &
+        if [ -n "$use_token" ]; then
+            TUNNEL_TOKEN="$use_token" nohup cloudflared tunnel --no-autoupdate run > "$CF_LOG_FILE" 2>&1 < /dev/null &
         else
             nohup cloudflared tunnel --no-autoupdate --url "http://127.0.0.1:$PORT" > "$CF_LOG_FILE" 2>&1 < /dev/null &
         fi
@@ -218,8 +223,8 @@ cf_on() {
         if [ -n "$cid" ]; then docker rm "$cid" >/dev/null; fi
         local options=(--name "$CF_CONTAINER" --label "$owner_label" --label hihi.tunnel=1 --label com.docker.compose.project=hihi
                        --add-host=host.docker.internal:host-gateway --log-opt max-size=4m --log-opt max-file=2)
-        if [ -n "${HIHI_CF_TOKEN:-}" ]; then
-            TUNNEL_TOKEN="$HIHI_CF_TOKEN" docker run -d "${options[@]}" -e TUNNEL_TOKEN \
+        if [ -n "$use_token" ]; then
+            TUNNEL_TOKEN="$use_token" docker run -d "${options[@]}" -e TUNNEL_TOKEN \
                 "$CLI_IMAGE" cloudflared tunnel --no-autoupdate run >/dev/null
         else
             docker run -d "${options[@]}" "$CLI_IMAGE" cloudflared tunnel --no-autoupdate --url "http://host.docker.internal:$PORT" >/dev/null
@@ -227,7 +232,7 @@ cf_on() {
     fi
 
     local url="" i=0
-    if [ -n "${HIHI_CF_TOKEN:-}" ]; then
+    if [ -n "$use_token" ]; then
         url="${HIHI_CF_URL:-}"
         sleep 1
         if ! cf_running; then
@@ -235,6 +240,7 @@ cf_on() {
             die "cloudflare tunnel failed"
         fi
     else
+        : > "$CF_QUICK_FLAG"
         while [ "$i" -lt 60 ]; do
             if ! cf_running; then
                 cf_off --quiet
@@ -562,11 +568,26 @@ case "$cmd" in
     _start_hub)
         [ "${HIHI_INTERNAL:-}" = "1" ] || die "unknown remote command '$cmd'"
         mkdir -p "$STATE_DIR"
-        if [ "$USE_CF" = 1 ] && [ -z "${HIHI_CF_TOKEN:-}" ] && [ -n "${HIHI_CF_URL:-}" ]; then
-            printf '\033[1;33m[hihi]\033[0m configured hostname has no tunnel token (run \x27hihi setup remote\x27)\n' >&2
+        if [ "$CF_QUICK" = 1 ] && [ ! -f "$CF_QUICK_FLAG" ] && { cf_running || hub_process_running; }; then
+            cf_off --quiet
+            if [ -f "$PID_FILE" ]; then
+                pid=$(<"$PID_FILE")
+                if owned_pid "$pid" "$REMOTE_DIR/hub.mjs"; then kill "$pid" 2>/dev/null || true; sleep 0.2; fi
+                rm -f "$PID_FILE"
+            fi
+        elif [ "$CF_QUICK" != 1 ] && [ -f "$CF_QUICK_FLAG" ] && [ -n "${HIHI_CF_TOKEN:-}" ] && { cf_running || hub_process_running; }; then
+            cf_off --quiet
+            if [ -f "$PID_FILE" ]; then
+                pid=$(<"$PID_FILE")
+                if owned_pid "$pid" "$REMOTE_DIR/hub.mjs"; then kill "$pid" 2>/dev/null || true; sleep 0.2; fi
+                rm -f "$PID_FILE"
+            fi
+        fi
+        if [ "$CF_QUICK" != 1 ] && [ "$USE_CF" = 1 ] && [ -z "${HIHI_CF_TOKEN:-}" ] && [ -n "${HIHI_CF_URL:-}" ]; then
+            printf '\033[1;33m[hihi]\033[0m configured hostname has no tunnel token (run \x27hihi setup remote\x27 or \x27hihi start --quick-tunnel\x27)\n' >&2
         fi
         ensure_hub
-        if [ "$USE_CF" = 1 ] && { [ -n "${HIHI_CF_TOKEN:-}" ] || [ -z "${HIHI_CF_URL:-}" ]; }; then
+        if [ "$USE_CF" = 1 ] && { [ "$CF_QUICK" = 1 ] || [ -n "${HIHI_CF_TOKEN:-}" ] || [ -z "${HIHI_CF_URL:-}" ]; }; then
             cf_on
         fi
         : > "$MANUAL_FLAG"

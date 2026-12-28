@@ -1,7 +1,7 @@
 ---
 name: README.md
 description: AI, within your boundaries. Run agents in isolated workspaces on your own machine.
-version: 2.3.0
+version: 2.3.5
 updated: 2026.12.25
 ---
 
@@ -20,7 +20,7 @@ Run `hihi pi` in a project folder. Pi starts in a fresh Docker container on your
 
 ## What you control
 
-- **Workspace.** Run `hihi --path ./app pi` to share `./app` instead of the whole repository. Use `hihi` for a shell or `hihi -- <cmd>` for a single command.
+- **Workspace.** Run `hihi --path ./app pi` to share `./app` instead of the whole repository. Use `hihi bash` for a shell or `hihi run <cmd>` for a single command.
 - **Tools and rules.** Set personal defaults once, then add packages, instructions and skills per project. Only your [user configuration](template/hihi.conf.template) can opt in to forwarding host credentials through `[env]`.
 - **Model.** Run a model locally with Ollama or LM Studio, or choose a hosted provider. Hosted models receive the prompts and tool results you send them.
 - **Network.** Choose your VPN exit region by configuring a WireGuard endpoint there. The VPN is on by default, with a kill switch to block direct fallback. Use `--vpn off` for a direct connection.
@@ -29,7 +29,7 @@ Run `hihi pi` in a project folder. Pi starts in a fresh Docker container on your
 
 - **Browse** with `hihi browser` in a disposable Chromium session. Clipboard sharing and a host download folder are opt-in. Use `hihi --browser pi` to give Pi a headless browser instead.
 - **Schedule** a prompt with `hihi schedule daily ./brief.md`. Your own machine runs it using `launchd` or `cron`.
-- **Work from your phone** with `hihi --remote pi`. The [Remote Hub](#remote-hub-details) runs on your machine. Cloudflare Tunnel is on by default and can be turned off for local access.
+- **Work from your phone or apps.** Run `hihi remote` for the mobile browser UI, or `hihi api` for an OpenAI-compatible `/v1/chat/completions` endpoint. The [Hub](#hub-remote--api) runs on your machine. Cloudflare Tunnel is on by default and supports `--quick-tunnel` to override a named tunnel temporarily.
 
 ---
 
@@ -68,62 +68,61 @@ Before your first VPN session, review `~/.config/hihi/hihi.conf` (`0600`) and co
 Run `hihi` on the **host** from your project workspace:
 
 ```sh
-hihi                              # Open interactive bash inside the sandbox
+hihi                              # Start Hub (if stopped) and show status / QR
+hihi bash                         # Open interactive bash inside Docker
 hihi pi                           # Launch the pi coding agent directly
 hihi --browser pi                 # Launch pi with a headless Chromium CDP sidecar
 hihi browser [url...]             # Open a disposable Chromium browser (noVNC + VPN)
-hihi -- <cmd...>                  # Run an arbitrary command inside the sandbox
+hihi run <cmd...>                 # Run an arbitrary command inside Docker
+hihi remote                       # Start Remote container for this folder
+hihi api                          # Start /v1/ API for this folder
 ```
 
-### Core Commands
+### Hub Commands
 
 | Command | Description |
 | --- | --- |
-| `hihi` | Enter interactive `bash` in the container |
-| `hihi pi [args...]` | Launch `pi` coding agent directly |
-| `hihi -- <cmd...>` | Run an arbitrary command inside the container |
-| `hihi status` / `hihi ls` | Show config, running containers, VPN, and Remote Hub status |
-| `hihi stop <id\|remote\|all>` | Stop background container(s) |
-| `hihi install` | Sync files, run guided setup, and build shared images |
-| `hihi update [--all]` | Update shared CLI & VPN across workspaces (`--all`: no-cache rebuild + prune) |
+| `hihi` / `hihi start [--quick-tunnel]` | Start Hub (if stopped) and show status / QR (`--quick-tunnel` overrides named tunnel for this launch) |
+| `hihi stop [id\|remote\|all]` | Stop Hub and tunnel (keeps pairings & API keys), or stop specific/all container(s) |
+| `hihi ls` / `hihi status [-v\|-w]` | Show containers, VPN, Remote and Hub status (`-v` details, `-w` watch) |
+
+### Workspace Commands
+
+All workspace commands support `--path <dir>`, `--vpn on|off` and `--debug`:
+
+| Command | Extra flags | Description |
+| --- | --- | --- |
+| `hihi bash` | — | Enter interactive `bash` in Docker |
+| `hihi pi [args...]` | `--browser` | Launch `pi` coding agent in Docker |
+| `hihi run <cmd...>` | — | Run a command directly in Docker |
+| `hihi remote` | `--browser` | Start Remote container for this folder (starts Hub if stopped) |
+| `hihi browser [url...]` | `--port <port>`, `--clipboard`, `--download`, `--download-dir <dir>` | Launch disposable Chromium browser via noVNC + VPN (`--path` sets download folder) |
+| `hihi api` | `--model P/M`, `--persona TEXT`, `--tunnel`, `--quick-tunnel`, `--no-tunnel` | Start `/v1/` API for this folder (first run configures key & prints it once) |
+
+### API Helper Commands
+
+| Command | Description |
+| --- | --- |
+| `hihi api ask [name] [prompt] [--stream\|--json]` | Test `/v1/chat/completions` (positional prompt or stdin) |
+| `hihi api ls [--json]` | List configured API keys, models, modes and folders |
+| `hihi api key [name] [--path]` | Print raw key (or file path with `--path`) |
+| `hihi api help` | Show coloured `hihi api` help |
+
+### Setup & Maintenance Commands
+
+| Command | Description |
+| --- | --- |
+| `hihi setup` | Interactive menu (install / Remote / API) |
+| `hihi setup remote [host]` | Provision Cloudflare Named Tunnel, DNS and auth |
+| `hihi setup remote revoke` | Revoke **all** paired mobile devices and API keys |
+| `hihi setup api [host]` | Configure `/v1/` model, key and optional dedicated hostname (`--name`, `--model`, `--persona`, `--out`, `--tunnel`, `--quick-tunnel`, `--no-tunnel`) |
+| `hihi setup api revoke [name\|--all]` | Revoke API key(s) without affecting mobile pairings |
+| `hihi setup uninstall` | Remove installed code and hihi-owned resources (keeps settings and logs) |
+| `hihi schedule <sched> <src>` | Schedule a `prompt.md` file or inline prompt via `launchd` / `cron` (`ls\|run\|logs\|rm\|sync`) |
+| `hihi update [--all]` | Update shared CLI & VPN images (`--all`: no-cache rebuild + prune) |
 | `hihi safe [--save\|<args>]` | Snapshot current verified install (`--save`) or run the saved snapshot |
-| `hihi uninstall` | Remove installed code and hihi-owned resources (keeps settings and logs) |
+| `hihi install` | Retained for `https://hihi.sh` installer compatibility |
 | `hihi help` | Show CLI help |
-
-### Browser Commands
-
-| Command / Flag | Description |
-| --- | --- |
-| `hihi browser [opts] [url...]` | Launch disposable Chromium browser via noVNC + VPN |
-| `--port <port>` | Host loopback port for noVNC UI (default: auto) |
-| `--clipboard` | Allow host clipboard sync (disabled by default) |
-| `--download` | Mount launch directory (`$PWD`) at `/tmp/Downloads` |
-
-### Remote Hub Commands
-
-| Command | Description |
-| --- | --- |
-| `hihi remote on` | Start Remote Hub + configured transports and print QR |
-| `hihi remote off` | Stop Remote Hub and Cloudflare Tunnel (clears paired devices) |
-| `hihi remote setup [host]` | Provision Cloudflare Named Tunnel and DNS |
-| `hihi remote revoke` | Revoke all paired devices, TOTP secret, and Passkeys |
-
-### Schedule Commands
-
-| Command | Description |
-| --- | --- |
-| `hihi schedule <sched> <src>` | Schedule a `prompt.md` file or inline prompt via `launchd` / `cron` |
-| `hihi schedule ls\|run\|logs\|rm\|sync` | Inspect, run, tail logs, remove, or re-register saved tasks |
-
-### Global Options
-
-| Option | Description |
-| --- | --- |
-| `--path <dir>` | Mount `<dir>` instead of `$PWD` (also `--path=<dir>`) |
-| `--remote pi` | Start a remote `pi` session in background (`--debug` for foreground logs) |
-| `--vpn on\|off` | Override `HIHI_VPN` for this run |
-| `--browser` | Attach headless Chromium sidecar (`HIHI_BROWSER_CDP`) for `pi` |
-| `--debug` | Print WireGuard/routing/iptables diagnostics, or show logs on `ls` / `remote on` |
 
 > [!NOTE]
 > `hihi ls` lists containers from older or separate installations as read-only (`no owner label` or `other owner`). This installation never probes, stops, or removes unowned containers during cleanup.
@@ -180,9 +179,69 @@ Safe Mode saves the launcher and pins the CLI and VPN images. It does not back u
 
 ---
 
-## Remote Hub Details
+## Hub, Remote & API
 
-One hihi Hub serves standard capability options: **Agent**, **Files** and **Voice** for paired browser sessions (`hihi remote`), and **Completion** (`GET /v1/models`, `POST /v1/chat/completions`) for external apps (`hihi api`) using separate Bearer keys. See [hub/APPS.md](hub/APPS.md) for setup and security boundaries.
+One hihi Hub serves standard capability options from a single Node.js process (`hub/` core + `remote/` browser app):
+
+| Option | Auth | Endpoints | Typical consumer |
+| --- | --- | --- | --- |
+| **Completion** | Bearer key (`hihi_v1_...`) | `GET /v1/models`, `POST /v1/chat/completions` | External apps, backends, workers, CLI scripts |
+| **Agent** | Session Cookie (TOTP / Passkey) | `WS /ws`, `/api/sessions` | `hihi remote` / `chat.hihi.sh` browser UI |
+| **Files** | Session Cookie | `/api/files`, `/api/file`, `/api/import-file` | `hihi remote` / `chat.hihi.sh` browser UI |
+| **Voice** | Session Cookie | `/api/voice/*` | `hihi remote` / `chat.hihi.sh` browser UI |
+
+Every API key grants **Completion only**. It cannot open Remote WebSocket sessions, read or write workspace files, run shell commands, or access Voice.
+
+### `/v1/` API quick start
+
+Keys and configuration stay outside the project folder under `~/.local/state/hihi/apps/` (`keys.json` and `keys/<name>.key`, mode `0600`) so nothing secret lands in Git or cloud-synced project folders.
+
+```sh
+cd ~/projects/my-app
+hihi remote                  # Ensure this folder's Remote container and Hub are running
+hihi api                     # First run asks for model, creates key and prints URLs
+hihi api ask "Hello"         # Test using the folder's saved key
+hihi api ask "Count 1-5" --stream
+```
+
+Call directly with any HTTP client or OpenAI-compatible SDK (`baseURL`: `http://127.0.0.1:8765/v1` or the printed tunnel URL + `/v1`):
+
+```sh
+KEY=$(hihi api key)
+curl -sS http://127.0.0.1:8765/v1/chat/completions \
+  -H "Authorization: Bearer $KEY" \
+  -H "Content-Type: application/json" \
+  -d '{"messages":[{"role":"user","content":"Hello"}]}'
+```
+
+### Tunnel options (Named, Quick & Local-only)
+
+- **`hihi start --quick-tunnel`**: Temporarily bypasses a configured named tunnel (`HIHI_CF_URL` / `HIHI_CF_TOKEN`) and starts a `trycloudflare.com` quick tunnel for that launch without modifying `hihi.conf`. Passkeys require a fixed domain, so quick mode uses QR + TOTP. Running `hihi start` without `--quick-tunnel` returns to the named tunnel.
+- **`hihi api --tunnel` / `hihi setup api --tunnel`**: Reuses the configured named tunnel (or the Hub's active `trycloudflare.com` URL when no named tunnel is running).
+- **`hihi api --quick-tunnel` / `hihi setup api --quick-tunnel`**: Overrides any named tunnel for that API key and binds strictly to the active `trycloudflare.com` URL (starting a dedicated `cloudflared` process if needed, cleaned up on `hihi stop` or `revoke`).
+- **`hihi api --no-tunnel` / `hihi setup api --no-tunnel`**: Restricts that API key to direct localhost (`127.0.0.1`) while keeping the key.
+- **`hihi setup api <hostname>`**: Pins that folder's key to a dedicated hostname (route it to `http://127.0.0.1:8765` in your Cloudflare Tunnel ingress; only one `cloudflared` process is needed).
+
+### Develop inside a workspace
+
+Inside a `hihi pi` workspace, test against a temporary loopback `/v1/` server backed by a separate restricted Pi process (never your coding session):
+
+```sh
+echo "Hello" | hihi api dev --model provider/model -- hihi api ask
+```
+
+`dev` passes `HIHI_APP_URL` (`http://127.0.0.1:<port>`) and a private temporary `HIHI_APP_KEY_FILE` (mode `0600`) to your command, then deletes the key on exit.
+
+### API security and limits
+
+- App requests run in `/tmp` with `--no-session --no-tools --no-mcp --no-extensions --no-prompt-templates --no-skills --no-themes --no-context-files --no-approve --offline`.
+- Requests carrying a browser `Origin` header are rejected (`403`). Keep keys on your backend or device, never in browser code.
+- `model` in the request body must match the key's bound `provider/model`, key name, or `"default"`. Unsupported parameters (such as `tools`, `functions`, `temperature`, `max_tokens`) return `400`.
+- Limits: 64 KiB JSON body, 32 messages / 32 KiB total text, 1 active request per key, 4 globally, 12 requests/minute per key, 120-second deadline. Disconnecting aborts the running Pi task.
+- Streaming (`stream: true`) emits standard SSE `chat.completion.chunk` events with 15-second `: keepalive` comments for Cloudflare compatibility.
+- No automatic model fallback. Provider terms, quotas and billing still apply.
+
+### Remote Hub configuration
 
 Use `hihi setup remote <host>` for a permanent Cloudflare hostname. Setup verifies account, zone, local tunnel credentials, ingress, and DNS before reuse and refuses conflicting or unverified DNS records.
 
@@ -308,7 +367,7 @@ hihi schedule logs digest -f
 - Prompts are re-read on every run; editing `report.md` does not require re-registration.
 - `hihi schedule run <name>` executes immediately and streams progress to `stderr`.
 - Add `--debug` to `run` or `logs` to inspect model turns and tool timings.
-- `hihi uninstall` unregisters OS jobs while preserving task definitions and logs; run `hihi schedule sync` after reinstalling to restore them.
+- `hihi setup uninstall` unregisters OS jobs while preserving task definitions and logs; run `hihi schedule sync` after reinstalling to restore them.
 
 ---
 

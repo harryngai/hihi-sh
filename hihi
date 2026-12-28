@@ -2,7 +2,7 @@
 # ---
 # name: hihi
 # description: Disposable Docker sandbox launcher for CLI agents behind Surfshark WireGuard.
-# version: 2.3.4
+# version: 2.3.5
 # updated: 2026.12.25
 # ---
 set -euo pipefail
@@ -750,6 +750,7 @@ usage() {
     printf '  \033[1;36m--port <port>\033[0m                Host port for noVNC UI (browser)\n'
     printf '  \033[1;36m--clipboard\033[0m                  Allow host clipboard sync (browser)\n'
     printf '  \033[1;36m--download\033[0m                   Mount target directory at /tmp/Downloads (browser)\n'
+    printf '  \033[1;36m--quick-tunnel\033[0m               Override named tunnel with trycloudflare (start / api)\n'
     printf '  \033[1;36m--debug\033[0m                      Extra diagnostics on start/stop/ls/remote\n\n'
     printf '\033[1;36mPaths:\033[0m\n'
     printf '  \033[2m~/.config/hihi/hihi.conf\033[0m     User config & WireGuard [Interface]/[Peer]\n'
@@ -995,10 +996,11 @@ load_safe() {
 
 main() {
 [ -n "${HIHI_CONTAINER:-}" ] && die "already inside a hihi container (use 'hihi' for status/vpn)"
-debug=0 verbose=0 watch=0 remote=0 update_all=0 cli_vpn="" cli_browser="" cli_port="" cli_clipboard="" cli_dl="" cli_dl_pwd=0 cli_path="" cli_args=() mode="hub"
+debug=0 verbose=0 watch=0 remote=0 update_all=0 quick_tunnel=0 cli_vpn="" cli_browser="" cli_port="" cli_clipboard="" cli_dl="" cli_dl_pwd=0 cli_path="" cli_args=() mode="hub"
 while [ $# -gt 0 ]; do
     case "$1" in
         --debug) debug=1; shift ;;
+        --quick-tunnel) quick_tunnel=1; shift ;;
         --browser) cli_browser=1; shift ;;
         --clipboard) cli_clipboard=1; shift ;;
         --download) cli_dl_pwd=1; shift ;;
@@ -1011,7 +1013,7 @@ while [ $# -gt 0 ]; do
         --vpn) [ $# -ge 2 ] || die "--vpn requires on|off"; cli_vpn="$2"; shift 2 ;;
         --vpn=*) cli_vpn="${1#*=}"; shift ;;
         help|--help|-h) usage; exit 0 ;;
-        start) shift; while [ $# -gt 0 ]; do case "$1" in --debug) debug=1; shift ;; *) die "unexpected arg '$1' after start" ;; esac; done; mode="hub"; break ;;
+        start) shift; while [ $# -gt 0 ]; do case "$1" in --debug) debug=1; shift ;; --quick-tunnel) quick_tunnel=1; shift ;; *) die "unexpected arg '$1' after start" ;; esac; done; mode="hub"; break ;;
         ls|status) shift; mode="status"; while [ $# -gt 0 ]; do case "$1" in --debug) debug=1; shift ;; -v|--verbose) verbose=1; shift ;; -w|--watch) watch=1; shift ;; *) die "unexpected arg '$1' after status" ;; esac; done; break ;;
         stop) shift; mode="stop"; while [ $# -gt 0 ]; do case "$1" in --debug) debug=1; shift ;; *) cli_args+=("$1"); shift ;; esac; done; break ;;
         update) shift; mode="update"; while [ $# -gt 0 ]; do case "$1" in --all) update_all=1; shift ;; *) die "unexpected arg '$1' after update" ;; esac; done; break ;;
@@ -1259,7 +1261,7 @@ fi
 if [ "$mode" = "hub" ]; then
     if [ -x "$SHARE_DIR/remote/remote.sh" ] && command -v node >/dev/null 2>&1; then
         [ -n "$CLI_IMAGE" ] || CLI_IMAGE=hihi-cli:latest
-        HIHI_INTERNAL=1 HIHI_DEBUG="$debug" HIHI_STATE_DIR="$STATE_DIR" HIHI_CLI_IMAGE="$CLI_IMAGE" "$SHARE_DIR/remote/remote.sh" _start_hub || true
+        HIHI_INTERNAL=1 HIHI_DEBUG="$debug" HIHI_CF_QUICK="$quick_tunnel" HIHI_STATE_DIR="$STATE_DIR" HIHI_CLI_IMAGE="$CLI_IMAGE" "$SHARE_DIR/remote/remote.sh" _start_hub || true
     fi
     mode="status"
 fi
