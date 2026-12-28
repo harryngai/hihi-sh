@@ -1,13 +1,15 @@
 ---
 name: hihi CLI changelog
 description: User-facing changes to hihi CLI.
-version: "2.6.11"
+version: "2.6.12"
 updated: 2026.12.28
 ---
 
 # hihi CLI changelog
 
 ## Unreleased
+
+- Add `hihi usage reset [--project <name>] [--yes]` to safely clear all or per-project records from the global usage ledger (with confirmation prompt; leaves per-project `.hihi/usage.jsonl` untouched).
 
 - Add `/usage` web dashboard (`remote/usage.html`) and authenticated `/api/usage` endpoint in `remote/hub.mjs` with responsive mobile/laptop layout, daily `pi` vs `agy` stacked SVG bar chart, source split bar, and project/model breakdowns.
 - Add compact `Pi | agy` control strip (`mode`, `model`, `new`) above the Remote composer and a `Usage` link in the Remote menu, plus automatic `ctx.ui.select` + `ctx.ui.confirm` fallback in `agents/extensions/agy.ts` for non-TTY/Remote sessions.
