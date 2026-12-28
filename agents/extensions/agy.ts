@@ -2,7 +2,7 @@
  * ---
  * name: agy
  * description: Delegate tasks or route sticky /agy sessions directly to the official agy CLI via stream-json with step tracking and token usage logging.
- * version: "1.5.0"
+ * version: "1.6.0"
  * updated: "2026.12.28"
  * ---
  */
@@ -21,8 +21,6 @@ const MAX_STEP_SUMMARY = 20;
 const UPDATE_THROTTLE_MS = 800;
 const MODELS_TIMEOUT_MS = 15000;
 
-const AGY_EFFORTS = ["none", "low", "medium", "high", "xhigh", "max"] as const;
-type AgyEffort = (typeof AGY_EFFORTS)[number];
 type AgyMode = "plan" | "execute";
 
 interface AgyUsage {
@@ -54,7 +52,6 @@ interface AgySessionState {
 	sticky: boolean;
 	mode: AgyMode;
 	model?: string;
-	effort?: AgyEffort;
 	conversation_id?: string;
 	busy: boolean;
 }
@@ -254,7 +251,6 @@ function runAgy(
 		mode: AgyMode;
 		conversation_id?: string;
 		model?: string;
-		effort?: AgyEffort;
 		timeout_seconds: number;
 		signal?: AbortSignal;
 		onProgress?: (summary: string, conversationId?: string, steps?: AgyStep[]) => void;
@@ -268,7 +264,6 @@ function runAgy(
 	}
 	if (opts.conversation_id) args.push("--conversation", opts.conversation_id);
 	if (opts.model) args.push("--model", opts.model);
-	if (opts.effort) args.push("--effort", opts.effort);
 	args.push("--print-timeout", `${opts.timeout_seconds}s`);
 
 	return new Promise((resolve) => {
@@ -468,7 +463,6 @@ function runAgy(
 interface AgySavedDefaults {
 	mode?: AgyMode;
 	model?: string;
-	effort?: AgyEffort;
 }
 
 interface PiSettingsShape {
@@ -497,9 +491,6 @@ function loadSavedDefaults(): AgySavedDefaults {
 	const out: AgySavedDefaults = {};
 	if (merged.mode === "plan" || merged.mode === "execute") out.mode = merged.mode;
 	if (typeof merged.model === "string" && merged.model.trim()) out.model = merged.model.trim();
-	if (typeof merged.effort === "string" && (AGY_EFFORTS as readonly string[]).includes(merged.effort)) {
-		out.effort = merged.effort as AgyEffort;
-	}
 	return out;
 }
 
@@ -509,7 +500,6 @@ function saveUserDefaults(state: AgySessionState): boolean {
 		const current = readJsonFile<PiSettingsShape>(filePath) ?? {};
 		const nextAgy: AgySavedDefaults = { mode: state.mode };
 		if (state.model) nextAgy.model = state.model;
-		if (state.effort) nextAgy.effort = state.effort;
 		current.agy = nextAgy;
 		fs.mkdirSync(path.dirname(filePath), { recursive: true, mode: 0o700 });
 		fs.writeFileSync(filePath, `${JSON.stringify(current, null, 2)}\n`, { encoding: "utf8", mode: 0o600 });
@@ -626,7 +616,6 @@ function formatState(state: AgySessionState): string {
 		`agy sticky: ${state.sticky ? "on" : "off"}`,
 		`mode: ${state.mode}`,
 		`model: ${state.model ?? "default"}`,
-		`effort: ${state.effort ?? "default"}`,
 		`conversation_id: ${state.conversation_id ?? "none"}`,
 	].join("\n");
 }
@@ -639,7 +628,6 @@ function helpText(): string {
 		"/agy <prompt>              Send one prompt directly to agy (0 Pi tokens)",
 		"/agy mode [plan|execute]   Pick (Enter=session, Ctrl+S=default) or set",
 		"/agy model [id|default]    Pick (Enter=session, Ctrl+S=default) or set",
-		"/agy effort [level|default] Pick (Enter=session, Ctrl+S=default) or set",
 		"/agy models                List live available models from agy",
 		"/agy new                   Reset conversation_id for a fresh agy session",
 		"/agy help                  Show this help",
@@ -655,7 +643,6 @@ export default function (pi: ExtensionAPI) {
 		sticky: false,
 		mode: saved.mode ?? "plan",
 		model: saved.model,
-		effort: saved.effort,
 		busy: false,
 	};
 
@@ -702,7 +689,6 @@ export default function (pi: ExtensionAPI) {
 				mode: state.mode,
 				conversation_id: state.conversation_id,
 				model: state.model,
-				effort: state.effort,
 				timeout_seconds: DEFAULT_TIMEOUT_SECONDS,
 				onProgress: (summary) => updateStatus(ctx, summary),
 			});
@@ -717,7 +703,7 @@ export default function (pi: ExtensionAPI) {
 	};
 
 	pi.registerCommand("agy", {
-		description: "Direct agy mode (on|off|mode|model|effort|models|new|help|<prompt>)",
+		description: "Direct agy mode (on|off|mode|model|models|new|help|<prompt>)",
 		handler: async (args, ctx) => {
 			const trimmed = (args || "").trim();
 			if (!trimmed) {
@@ -817,49 +803,6 @@ export default function (pi: ExtensionAPI) {
 				notify(ctx, `agy model saved: ${state.model ?? "default"}`, "info");
 				return;
 			}
-			if (sub === "effort") {
-				if (!arg) {
-					const savedNow = loadSavedDefaults();
-					const options: Array<{ label: string; value: string; isDefault?: boolean; isCurrent?: boolean }> = [
-						{
-							label: "default",
-							value: "default",
-							isDefault: !savedNow.effort,
-							isCurrent: !state.effort,
-						},
-						...AGY_EFFORTS.map((e) => ({
-							label: e,
-							value: e,
-							isDefault: savedNow.effort === e,
-							isCurrent: state.effort === e,
-						})),
-					];
-					const picked = await pickWithDefault(ctx, `agy effort (current: ${state.effort ?? "default"})`, options);
-					if (!picked) return;
-					state.effort = picked.value === "default" ? undefined : (picked.value as AgyEffort);
-					if (picked.save) saveUserDefaults(state);
-					notify(
-						ctx,
-						`agy effort: ${state.effort ?? "default"}${picked.save ? " (saved as default)" : " (session only)"}`,
-						"info",
-					);
-					return;
-				}
-				if (arg === "default") {
-					state.effort = undefined;
-					saveUserDefaults(state);
-					notify(ctx, "agy effort saved: default", "info");
-					return;
-				}
-				if (!(AGY_EFFORTS as readonly string[]).includes(arg)) {
-					notify(ctx, `Usage: /agy effort [${AGY_EFFORTS.join("|")}|default]`, "warning");
-					return;
-				}
-				state.effort = arg as AgyEffort;
-				saveUserDefaults(state);
-				notify(ctx, `agy effort saved: ${state.effort}`, "info");
-				return;
-			}
 			if (sub === "models") {
 				const res = await listAgyModels(agyBin);
 				sendDirect(res.text, { isError: res.isError });
@@ -906,7 +849,7 @@ export default function (pi: ExtensionAPI) {
 		promptGuidelines: [
 			"Use agy only for substantial self-contained tasks (broad codebase research, large multimodal files, or heavy multi-step subtasks). Handle simple reads and small edits directly in Pi.",
 			"Always include full task context in prompt because agy cannot see the current Pi conversation.",
-			"Call agy_models if you need the exact provider/model IDs available to this account, and pass optional model and effort (none|low|medium|high|xhigh|max) directly to agy.",
+			"Call agy_models if you need the exact provider/model IDs available to this account (most IDs already include the reasoning effort level).",
 			"Default to mode='plan' for read-only analysis. Set mode='execute' only when agy should modify files or run commands.",
 		],
 		parameters: Type.Object(
@@ -915,7 +858,6 @@ export default function (pi: ExtensionAPI) {
 				mode: Type.Optional(Type.Union([Type.Literal("plan"), Type.Literal("execute")])),
 				conversation_id: Type.Optional(Type.String({ minLength: 1 })),
 				model: Type.Optional(Type.String({ minLength: 1 })),
-				effort: Type.Optional(Type.Union(AGY_EFFORTS.map((e) => Type.Literal(e)))),
 				timeout_seconds: Type.Optional(
 					Type.Integer({ minimum: 10, maximum: MAX_TIMEOUT_SECONDS }),
 				),
@@ -928,7 +870,6 @@ export default function (pi: ExtensionAPI) {
 				mode: params.mode ?? state.mode,
 				conversation_id: params.conversation_id,
 				model: params.model ?? state.model,
-				effort: params.effort ?? state.effort,
 				timeout_seconds: params.timeout_seconds ?? DEFAULT_TIMEOUT_SECONDS,
 				signal,
 				onProgress: (summary, conversation_id, steps) => {

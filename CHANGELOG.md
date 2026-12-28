@@ -1,13 +1,15 @@
 ---
 name: hihi CLI changelog
 description: User-facing changes to hihi CLI.
-version: "2.6.8"
+version: "2.6.9"
 updated: 2026.12.28
 ---
 
 # hihi CLI changelog
 
 ## Unreleased
+
+- Simplify `agents/extensions/agy.ts` by removing redundant `effort` selection (reasoning effort is already encoded in most `agy` model IDs).
 
 - Upgrade `/agy model`, `/agy mode`, and `/agy effort` pickers to custom TUI selectors supporting `Enter` (session only) and `Ctrl+S` (save as default in `settings.json`), with `[default]` and current markers.
 
