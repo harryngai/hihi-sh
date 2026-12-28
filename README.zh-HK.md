@@ -1,7 +1,7 @@
 ---
 name: README.zh-HK.md
 description: hihi 繁體中文（香港）使用指南：在本機隔離工作區內安全運行 AI 代理、Remote 與 OpenAI 相容 /v1/ API。
-version: 2.5.5
+version: 2.5.6
 updated: 2026.12.28
 ---
 
@@ -138,7 +138,8 @@ hihi api                          # 啟動此資料夾的 /v1/ API
 | Host | `hihi update` | `--all` | 更新共用的 CLI 與 VPN 映像（`--all` 跳過快取重建並清理） |
 | Host | `hihi install agy` | — | 按需安裝共用 `agy` CLI（Linux 容器 binary）並建立預設 `deny` 規則 |
 | Host | `hihi update agy` | — | 只更新共用 `agy` CLI binary，不重建 Docker 映像 |
-| Host | `hihi usage` | `[--project <name>] [--json]` | 查看已記錄的 `pi` 與 `agy` token 用量 |
+| Host | `hihi usage` | `[all] [--project <name>] [--json]` | 查看目前專案 token 用量（或加 `all` 睇全部） |
+| Host | `hihi usage reset` | `[all] [--project <name>] [--yes]` | 重設目前專案用量（或加 `all` 清空全域） |
 | Host | `hihi agy [args...]` | `--browser` | 啟動可選的 `agy` CLI（預設帶 `--dangerously-skip-permissions` 及 `deny` 規則） |
 | Host | `hihi safe` | `--save`, 或 `<args>` | 保存或執行上一個穩定版本快照 |
 | Host | `hihi install` | — | 保留供 `https://hihi.sh` 安裝腳本呼叫 |

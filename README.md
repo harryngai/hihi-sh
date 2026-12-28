@@ -1,7 +1,7 @@
 ---
 name: README.md
 description: AI, within your boundaries. Run agents in isolated workspaces on your own machine.
-version: 2.5.5
+version: 2.5.6
 updated: 2026.12.28
 ---
 
@@ -143,7 +143,8 @@ All workspace commands support `--path <dir>`, `--vpn on|off` and `--debug`:
 | Host | `hihi update` | `--all` | Update shared CLI & VPN images (`--all`: no-cache rebuild + prune) |
 | Host | `hihi install agy` | — | Install optional shared `agy` CLI (Linux container binary) and seed default `deny` rules |
 | Host | `hihi update agy` | — | Update only the shared `agy` CLI binary without rebuilding images |
-| Host | `hihi usage` | `[--project <name>] [--json]` | Show recorded token usage across `pi` and `agy` |
+| Host | `hihi usage` | `[all] [--project <name>] [--json]` | Show current project token usage (or `all` projects) |
+| Host | `hihi usage reset` | `[all] [--project <name>] [--yes]` | Reset current project usage (or `all` global records) |
 | Host | `hihi safe` | `--save`, or `<args>` | Save or run last confirmed-good snapshot |
 | Host | `hihi install` | — | Retained for `https://hihi.sh` installer compatibility |
 | Host | `hihi help` | `-h`, `--help` | Show CLI help |

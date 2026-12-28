@@ -1,13 +1,15 @@
 ---
 name: hihi CLI changelog
 description: User-facing changes to hihi CLI.
-version: "2.6.12"
+version: "2.6.13"
 updated: 2026.12.28
 ---
 
 # hihi CLI changelog
 
 ## Unreleased
+
+- Scope `hihi usage` and `hihi usage reset` to the current workspace folder by default, adding `all` (`hihi usage all`, `hihi usage reset all`) for global scope.
 
 - Add `hihi usage reset [--project <name>] [--yes]` to safely clear all or per-project records from the global usage ledger (with confirmation prompt; leaves per-project `.hihi/usage.jsonl` untouched).
 
