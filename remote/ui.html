@@ -1,7 +1,7 @@
 <!--
 name: ui.html
 description: Mobile-first Pi Chat Web App for hihi --remote.
-version: 2.7.8
+version: 2.7.9
 updated: 2026.12.28
 -->
 <!doctype html>
@@ -144,6 +144,7 @@ updated: 2026.12.28
   .pill.agy-pill.active { border-color: #2dd4bf; background: rgba(45,212,191,0.22); color: #ccfbf1; }
   .mini-select.agy-active { border-color: #2dd4bf; color: #5eead4; }
   #agyClearBtn { border-color: rgba(45,212,191,0.45); color: #5eead4; }
+  #agyClearBtn[hidden] { display: none; }
   #agyClearBtn:hover { border-color: #2dd4bf; background: rgba(45,212,191,0.14); }
   .run-status {
     display: flex; flex: none; align-items: center; justify-content: space-between;
@@ -1822,14 +1823,18 @@ updated: 2026.12.28
       const show = agySticky && hasAgyCommand();
       agyClearBtn.hidden = !show;
       agyClearBtn.disabled = !show;
+      agyClearBtn.style.display = show ? '' : 'none';
     }
     if (agySticky) {
       modelBtn.classList.add('agy-active');
-      modelBtn.textContent = `agy / ${agyModelId || 'default'} · ${agyMode} ▾`;
+      const label = `agy / ${agyModelId || 'default'} · ${agyMode}`;
+      modelBtn.textContent = `${label} ▾`;
+      modelBtn.title = label;
       if (modelModal.classList.contains('open')) renderModelModal();
       return;
     }
     modelBtn.classList.remove('agy-active');
+    modelBtn.title = 'Select model';
     const eff = currentThinkingLevel ? ` · ${currentThinkingLevel}` : '';
     if (currentModel && currentModel.id) {
       const p = currentModel.provider ? `${currentModel.provider} / ` : '';
