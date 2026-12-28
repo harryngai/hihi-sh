@@ -2,7 +2,7 @@
  * ---
  * name: agy
  * description: Delegate tasks or route sticky /agy sessions directly to the official agy CLI via stream-json with step tracking and token usage logging.
- * version: "1.7.0"
+ * version: "1.8.0"
  * updated: "2026.12.28"
  * ---
  */
@@ -634,7 +634,7 @@ function helpText(): string {
 		"/agy mode [plan|execute]   Pick (Enter=session, Ctrl+S=default) or set",
 		"/agy model [id|default]    Pick (Enter=session, Ctrl+S=default) or set",
 		"/agy models                List live available models from agy",
-		"/agy new                   Reset conversation_id for a fresh agy session",
+		"/agy clear                 Clear and reset agy context (keeps this chat)",
 		"/agy help                  Show this help",
 	].join("\n");
 }
@@ -708,7 +708,7 @@ export default function (pi: ExtensionAPI) {
 	};
 
 	pi.registerCommand("agy", {
-		description: "Direct agy mode (on|off|mode|model|models|new|help|<prompt>)",
+		description: "Direct agy mode (on|off|mode|model|models|clear|help|<prompt>)",
 		handler: async (args, ctx) => {
 			const trimmed = (args || "").trim();
 			if (!trimmed) {
@@ -734,9 +734,9 @@ export default function (pi: ExtensionAPI) {
 				notify(ctx, "agy sticky mode OFF · back to Pi", "info");
 				return;
 			}
-			if (sub === "new") {
+			if (sub === "clear" || sub === "new") {
 				state.conversation_id = undefined;
-				notify(ctx, "agy conversation reset", "info");
+				notify(ctx, "agy context cleared", "info");
 				return;
 			}
 			if (sub === "mode") {
