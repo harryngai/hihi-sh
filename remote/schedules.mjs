@@ -1,7 +1,7 @@
 // ---
 // name: schedules.mjs
 // description: Authenticated Remote API bridge to host schedule/schedule.sh (launchd / cron).
-// version: 1.2.0
+// version: 1.3.0
 // updated: 2026.12.28
 // ---
 import { execFile, spawn } from 'node:child_process';
@@ -22,7 +22,6 @@ const SCHED_STATE_DIR = path.join(STATE_DIR, 'schedules');
 const ID_RE = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,47}$/;
 const MODEL_RE = /^[a-zA-Z0-9][a-zA-Z0-9_./:+-]{0,159}$/;
 const MAX_PROMPT_BYTES = 128 * 1024;
-const MAX_OUTPUT_BYTES = 256 * 1024;
 const modelsCache = new Map(); // containerId -> { at, models }
 
 function parseModelList(stdout) {
@@ -182,62 +181,6 @@ function stripAnsi(s) {
   return String(s || '').replace(/\x1b\[[0-9;]*m/g, '');
 }
 
-function expandOutDate(template, date = new Date()) {
-  const pad = (n) => String(n).padStart(2, '0');
-  return String(template || '')
-    .replaceAll('%Y', String(date.getFullYear()))
-    .replaceAll('%y', String(date.getFullYear()).slice(-2))
-    .replaceAll('%m', pad(date.getMonth() + 1))
-    .replaceAll('%d', pad(date.getDate()))
-    .replaceAll('%H', pad(date.getHours()))
-    .replaceAll('%M', pad(date.getMinutes()))
-    .replaceAll('%S', pad(date.getSeconds()));
-}
-
-function readOutputSafe(cfg) {
-  if (!cfg.out || !cfg.project) return { status: 404, error: 'No output file configured.' };
-  const last = parseKvFile(path.join(SCHED_STATE_DIR, `${cfg.id}.last`));
-  const candidates = [];
-  if (last.LAST_RUN) {
-    const parsed = new Date(last.LAST_RUN.replace(' ', 'T'));
-    if (!Number.isNaN(parsed.getTime())) candidates.push(expandOutDate(cfg.out, parsed));
-  }
-  candidates.push(expandOutDate(cfg.out, new Date()));
-
-  let realProj;
-  try { realProj = fs.realpathSync(cfg.project); }
-  catch { return { status: 404, error: 'Project directory not found.' }; }
-
-  for (const candidate of candidates) {
-    const resolved = path.isAbsolute(candidate) ? candidate : path.resolve(cfg.project, candidate);
-    const lst = fs.lstatSync(resolved, { throwIfNoEntry: false });
-    if (!lst) continue;
-    if (!lst.isFile() || lst.isSymbolicLink()) return { status: 403, error: 'Unsafe output file path.' };
-    let realTarget;
-    try { realTarget = fs.realpathSync(resolved); }
-    catch { continue; }
-    if (!realTarget.startsWith(realProj + path.sep)) return { status: 403, error: 'Output path escapes project directory.' };
-    const fd = fs.openSync(realTarget, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
-    try {
-      const st = fs.fstatSync(fd);
-      if (!st.isFile()) return { status: 403, error: 'Output is not a regular file.' };
-      const limit = Math.min(st.size, MAX_OUTPUT_BYTES);
-      const buf = Buffer.alloc(limit);
-      const bytesRead = fs.readSync(fd, buf, 0, limit, 0);
-      return {
-        status: 200,
-        id: cfg.id,
-        path: path.relative(realProj, realTarget),
-        truncated: st.size > MAX_OUTPUT_BYTES,
-        text: buf.toString('utf8', 0, bytesRead),
-      };
-    } finally {
-      fs.closeSync(fd);
-    }
-  }
-  return { status: 404, error: 'Output file not generated yet.' };
-}
-
 export async function handleScheduleRequest(req, res, url, { listWorkspaces, jsonRes, readJsonBody }) {
   if (url.pathname === '/api/schedules' && req.method === 'GET') {
     const ws = await listWorkspaces();
@@ -272,15 +215,6 @@ export async function handleScheduleRequest(req, res, url, { listWorkspaces, jso
       const msg = stripAnsi(err?.stderr || '').trim();
       return jsonRes(res, 200, { id, text: msg || 'No logs yet.' });
     }
-  }
-
-  if (url.pathname === '/api/schedules/output' && req.method === 'GET') {
-    const id = url.searchParams.get('id') || '';
-    const cfg = readConf(id);
-    if (!cfg) return jsonRes(res, 404, { error: 'Schedule not found.' });
-    const result = readOutputSafe(cfg);
-    if (result.status !== 200) return jsonRes(res, result.status, { error: result.error });
-    return jsonRes(res, 200, { id: result.id, path: result.path, truncated: result.truncated, text: result.text });
   }
 
   if (url.pathname === '/api/schedules/save' && req.method === 'POST') {

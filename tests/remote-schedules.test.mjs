@@ -1,7 +1,7 @@
 // ---
 // name: remote-schedules.test.mjs
 // description: Offline checks for /chat entry, remote Bad Gateway drop, /schedule UI/API and hihi-schedule proposals.
-// version: 1.2.0
+// version: 1.3.0
 // updated: 2026.12.28
 // ---
 import assert from 'node:assert/strict';
@@ -175,25 +175,6 @@ cat "$1" > "${cronFile}"
 
   const got = await call('GET', '/api/schedules/get?id=digest');
   assert.equal(got.data.prompt.trim(), 'Summarize changes.');
-
-  // Output endpoint serves only regular files strictly inside the schedule's project directory.
-  const pad = (n) => String(n).padStart(2, '0');
-  const now = new Date();
-  const stampDay = `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}`;
-  assert.equal((await call('GET', '/api/schedules/output?id=digest')).status, 404);
-  fs.mkdirSync(join(proj, 'reports'), { recursive: true });
-  fs.writeFileSync(join(proj, 'reports', `${stampDay}.md`), '# Daily report\nAll good.\n');
-  const outRes = await call('GET', '/api/schedules/output?id=digest');
-  assert.equal(outRes.status, 200);
-  assert.equal(outRes.data.path, `reports/${stampDay}.md`);
-  assert.match(outRes.data.text, /# Daily report/);
-
-  // Symlink escaping project directory must be rejected.
-  const secretFile = join(root, 'outside.txt');
-  fs.writeFileSync(secretFile, 'top-secret');
-  fs.unlinkSync(join(proj, 'reports', `${stampDay}.md`));
-  fs.symlinkSync(secretFile, join(proj, 'reports', `${stampDay}.md`));
-  assert.equal((await call('GET', '/api/schedules/output?id=digest')).status, 403);
 
   assert.equal((await call('POST', '/api/schedules/action', { action: 'pause', id: 'digest' })).status, 200);
   assert.doesNotMatch(fs.readFileSync(cronFile, 'utf8'), /hihi-schedule:digest/);

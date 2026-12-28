@@ -1,7 +1,7 @@
 <!--
 name: schedule.html
 description: Mobile-friendly schedule viewer and editor for hihi Remote (/schedule).
-version: 1.2.0
+version: 1.3.0
 updated: 2026.12.28
 -->
 <!doctype html>
@@ -149,9 +149,6 @@ updated: 2026.12.28
       <label class="field">Model (optional)
         <select id="fModel"><option value="">default</option></select>
       </label>
-      <label class="field">Output file (optional, relative to project; supports %Y%m%d)
-        <input id="fOut" placeholder="reports/%Y%m%d.md">
-      </label>
       <label class="check"><input type="checkbox" id="fNotify"> Desktop notification on completion</label>
       <label class="field">Prompt
         <textarea id="fPrompt" required placeholder="Summarize today's changes."></textarea>
@@ -184,7 +181,6 @@ updated: 2026.12.28
 const byId = (id) => document.getElementById(id);
 let workspaces = [];
 let activeLogId = '';
-let activeView = 'logs';
 let toastTimer;
 
 function toast(msg) {
@@ -273,7 +269,6 @@ function render(tasks) {
       }),
       makeBtn('Edit', '', () => openEdit(t.id)),
       makeBtn('Logs', '', () => openLogs(t.id)),
-      ...(t.out ? [makeBtn('Output', '', () => openOutput(t.id))] : []),
       makeBtn(t.enabled ? 'Pause' : 'Resume', '', async () => {
         try {
           await api('/api/schedules/action', { action: t.enabled ? 'pause' : 'resume', id: t.id });
@@ -358,7 +353,6 @@ async function openEdit(id) {
     const proj = workspaces[0]?.workspace || '';
     populateProjects(proj);
     byId('fProject').disabled = false;
-    byId('fOut').value = '';
     byId('fNotify').checked = false;
     byId('fPrompt').value = '';
     byId('editDlg').showModal();
@@ -373,7 +367,6 @@ async function openEdit(id) {
     byId('fSchedule').value = t.schedule || '';
     populateProjects(t.project || '');
     byId('fProject').disabled = true;
-    byId('fOut').value = t.out || '';
     byId('fNotify').checked = Boolean(t.notify);
     byId('fPrompt').value = t.prompt || '';
     byId('editDlg').showModal();
@@ -394,7 +387,6 @@ byId('editForm').onsubmit = async (e) => {
       schedule: byId('fSchedule').value.trim(),
       project: byId('fProject').value,
       model: byId('fModel').value.trim(),
-      out: byId('fOut').value.trim(),
       notify: byId('fNotify').checked,
       prompt: byId('fPrompt').value,
     });
@@ -409,16 +401,10 @@ byId('editForm').onsubmit = async (e) => {
   }
 };
 
-async function refreshViewer() {
+async function refreshLogs() {
   if (!activeLogId) return;
+  const debug = byId('logDebug').checked ? '1' : '0';
   try {
-    if (activeView === 'output') {
-      const data = await api(`/api/schedules/output?id=${encodeURIComponent(activeLogId)}`);
-      byId('logTitle').textContent = `Output · ${data.path || activeLogId}`;
-      byId('logText').textContent = (data.text || '(empty file)') + (data.truncated ? '\n\n[truncated at 256 KiB]' : '');
-      return;
-    }
-    const debug = byId('logDebug').checked ? '1' : '0';
     const data = await api(`/api/schedules/logs?id=${encodeURIComponent(activeLogId)}&debug=${debug}`);
     byId('logText').textContent = data.text || 'No logs yet.';
   } catch (e) {
@@ -428,22 +414,10 @@ async function refreshViewer() {
 
 function openLogs(id) {
   activeLogId = id;
-  activeView = 'logs';
-  byId('logDebug').parentElement.hidden = false;
   byId('logTitle').textContent = `Logs · ${id}`;
   byId('logText').textContent = 'Loading…';
   byId('logDlg').showModal();
-  refreshViewer();
-}
-
-function openOutput(id) {
-  activeLogId = id;
-  activeView = 'output';
-  byId('logDebug').parentElement.hidden = true;
-  byId('logTitle').textContent = `Output · ${id}`;
-  byId('logText').textContent = 'Loading…';
-  byId('logDlg').showModal();
-  refreshViewer();
+  refreshLogs();
 }
 
 byId('newBtn').onclick = () => openEdit('');
@@ -454,7 +428,7 @@ byId('syncBtn').onclick = async () => {
 byId('refreshBtn').onclick = load;
 byId('editClose').onclick = byId('editCancel').onclick = () => byId('editDlg').close();
 byId('logClose').onclick = () => byId('logDlg').close();
-byId('logRefresh').onclick = byId('logDebug').onchange = refreshViewer;
+byId('logRefresh').onclick = byId('logDebug').onchange = refreshLogs;
 
 load();
 </script>
