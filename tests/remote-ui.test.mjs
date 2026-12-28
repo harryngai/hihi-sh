@@ -1,8 +1,8 @@
 // ---
 // name: remote-ui.test.mjs
 // description: Remote chat, workspace uploads and simulated Pi WebSocket events.
-// version: 1.23.0
-// updated: 2026.12.25
+// version: 1.23.1
+// updated: 2026.12.28
 // ---
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -330,6 +330,12 @@ test('reply keeps the draft and sends command-like text only as an explicitly su
   assert.equal(sent[0].type, 'prompt');
   assert.equal(sent[0].message, '> !example\n> /bash example\n\n!my draft');
   assert.equal(el('quoteBar').hidden, true);
+});
+
+test('selection action bar overlays footer without resizing chat or showing Latest', () => {
+  assert.match(html, /<footer>\s*<div id="pickBar"[^>]*hidden>/);
+  assert.match(html, /footer\s*\{\s*position:\s*relative;/);
+  assert.match(html, /#pickBar:not\(\[hidden\]\)\s*\{\s*position:\s*absolute;\s*inset:\s*0;/);
 });
 
 test('highlights are explicit, deduplicated, scoped to the chat and copied together', async () => {

@@ -1,8 +1,8 @@
 <!--
 name: ui.html
 description: Mobile-first Pi Chat Web App for hihi --remote.
-version: 1.23.0
-updated: 2026.12.25
+version: 1.23.1
+updated: 2026.12.28
 -->
 <!doctype html>
 <html lang="en">
@@ -192,11 +192,16 @@ updated: 2026.12.25
     padding: 0 9px; min-height: 34px; border-radius: 7px; cursor: pointer;
   }
   .reply-tools button:hover, .reply-tools button:focus-visible { background: var(--surface2); color: var(--text); }
-  #pickBar:not([hidden]), #quoteBar:not([hidden]) {
+  #pickBar:not([hidden]) {
+    position: absolute; inset: 0; z-index: 25;
+    display: flex; align-items: center; gap: 6px; padding: 8px;
+    background: var(--surface); border-radius: 11px;
+    user-select: none; -webkit-user-select: none;
+  }
+  #pickBar .btn { flex: 1; height: 40px; padding: 0 5px; }
+  #quoteBar:not([hidden]) {
     flex: none; display: flex; align-items: center; gap: 6px; margin: 0 12px 7px;
   }
-  #pickBar { user-select: none; -webkit-user-select: none; }
-  #pickBar .btn { flex: 1; padding: 0 5px; }
   #quoteBar { border-inline-start: 3px solid var(--accent); padding-inline-start: 9px; font-size: 13px; }
   #quoteText { flex: 1; white-space: pre-wrap; max-height: 3em; overflow: auto; overflow-wrap: anywhere; }
   #notesDialog [hidden] { display: none; }
@@ -317,6 +322,7 @@ updated: 2026.12.25
   }
   .ext-actions { display: flex; flex-wrap: wrap; gap: 8px; }
   footer {
+    position: relative;
     margin: 0 12px calc(10px + env(safe-area-inset-bottom)); padding: 8px;
     background: var(--surface); border: 1px solid var(--border); border-radius: 12px;
     display: flex; align-items: flex-end; gap: 8px; flex-shrink: 0;
@@ -598,12 +604,6 @@ updated: 2026.12.25
     <main id="chat"><div id="chatRows"></div></main>
     <button type="button" id="jumpLatest" class="btn" aria-controls="chat" aria-label="Jump to latest message" hidden>↓ Latest</button>
   </div>
-  <div id="pickBar" role="group" aria-label="Selected text" hidden>
-    <button class="btn primary" id="pickMark" title="Keep this highlight in this browser">Highlight</button>
-    <button class="btn" id="pickReply">Reply</button>
-    <button class="btn" id="pickCopy">Copy</button>
-    <button class="btn" id="pickSave">Save…</button>
-  </div>
   <div id="quoteBar" hidden>
     <span id="quoteText"></span>
     <button class="btn icon" id="quoteCancel" aria-label="Remove quoted text">×</button>
@@ -673,6 +673,12 @@ updated: 2026.12.25
     </div>
   </div>
   <footer>
+    <div id="pickBar" role="group" aria-label="Selected text" hidden>
+      <button class="btn primary" id="pickMark" title="Keep this highlight in this browser">Highlight</button>
+      <button class="btn" id="pickReply">Reply</button>
+      <button class="btn" id="pickCopy">Copy</button>
+      <button class="btn" id="pickSave">Save…</button>
+    </div>
     <input id="importInput" type="file" multiple style="display:none">
     <button id="importBtn" class="btn icon" title="Add files to .hihi/import" aria-label="Add files to .hihi/import">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>
