@@ -2,7 +2,7 @@
 # ---
 # name: hihi
 # description: Disposable Docker sandbox launcher for CLI agents behind Surfshark WireGuard.
-# version: 2.5.13
+# version: 2.5.14
 # updated: 2026.12.28
 # ---
 set -euo pipefail
@@ -984,7 +984,7 @@ const section = (title, obj, labelFn) => {
   for (const [k, v] of rows.slice(0, 12)) console.log(line(k, v, labelFn));
 };
 section("By source", bySource, (s) => (s.trim() === "agy" ? mag(s) : yel(s)));
-section("By project", byProject, blu);
+if (!filterProj) section("By project", byProject, blu);
 section("By model", byModel, (m) => (m.startsWith("agy/") ? mag(m) : yel(m)));
 console.log("");
 NODE
