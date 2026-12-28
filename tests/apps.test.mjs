@@ -1,7 +1,7 @@
 // ---
 // name: apps.test.mjs
 // description: Offline checks for hihi api / hihi setup api, /v1/ completions, keys.json and credential isolation.
-// version: 2.3.2
+// version: 2.3.4
 // updated: 2026.12.25
 // ---
 import assert from 'node:assert/strict';
@@ -76,13 +76,17 @@ test('API help stays plain in pipes and shows only commands available in this en
   t.after(() => fs.rmSync(home, { force: true, recursive: true }));
   const { stdout: host } = await runCli(home, ['help']);
   assert.match(host, /hihi api\s+Start \/v1\/ API/);
+  assert.match(host, /--quick-tunnel/);
+  assert.match(host, /--no-tunnel/);
   assert.match(host, /hihi setup api/);
-  assert.doesNotMatch(host, /\x1b|\bdev\b|--container|--url|--key-file/);
+  assert.match(host, /\n\n$/);
+  assert.doesNotMatch(host, /\x1b|\bdev\b|\bdocs\b|--container|--url|--key-file/);
   const { stdout } = await execFileAsync(process.execPath, [appCli, '-h'], {
     env: { HOME: home, HIHI_CONTAINER: 'fixture', COLUMNS: '40' },
   });
   assert.match(stdout, /dev --model P\/M/);
-  assert.doesNotMatch(stdout, /\x1b|--key-file|--container|\b(setup|revoke)\b/);
+  assert.match(stdout, /\n\n$/);
+  assert.doesNotMatch(stdout, /\x1b|\bdocs\b|--key-file|--container|\b(setup|revoke)\b/);
   assert.ok(stdout.split('\n').every((line) => line.length < 40));
 });
 
@@ -114,9 +118,10 @@ test('per-folder api start, ask, ls, key and revoke work without SQLite warnings
   const keyPath = (await cli(['key', '--path'], { cwd: project })).stdout.trim();
   assert.equal(keyPath, join(home, 'apps', 'keys', 'project-1.key'));
 
-  // Pinning quickUrl only authorises that exact trycloudflare hostname.
+  // Pinning quickUrl only authorises that exact trycloudflare hostname when tunnel is enabled.
   const keysPath = join(home, 'apps', 'keys.json');
   const keys = JSON.parse(fs.readFileSync(keysPath, 'utf8'));
+  keys['project-1'].tunnel = true;
   keys['project-1'].quickUrl = 'https://exact-demo.trycloudflare.com';
   fs.writeFileSync(keysPath, JSON.stringify(keys));
   const cfHeaders = (Host) => ({ Authorization: `Bearer ${rawKey}`, Host, 'CF-Ray': 'abc', 'CF-Connecting-IP': '1.2.3.4', 'X-Forwarded-Proto': 'https' });
@@ -128,13 +133,24 @@ test('per-folder api start, ask, ls, key and revoke work without SQLite warnings
   fs.mkdirSync(finProject, { recursive: true });
   await cli(['setup', 'pet.example.test', '--model', 'offline/mock'], { cwd: project });
   const fin = await cli(['setup', 'fin.example.test', '--model', 'offline/mock'], { cwd: finProject });
-  assert.match(fin.stdout, /host\s+https:\/\/fin\.example\.test\/v1/);
+  assert.match(fin.stdout, /host\s+https:\/\/fin\.example\.test\/v1\/chat\/completions/);
   const finKey = (await cli(['key'], { cwd: finProject })).stdout.trim();
   const hostReq = (key, Host) => ({ Authorization: `Bearer ${key}`, Host, 'CF-Ray': 'abc', 'CF-Connecting-IP': '1.2.3.4', 'X-Forwarded-Proto': 'https' });
   assert.equal(await rawGet(hub.origin, '/v1/models', hostReq(rawKey, 'pet.example.test')), 200);
   assert.equal(await rawGet(hub.origin, '/v1/models', hostReq(rawKey, 'fin.example.test')), 401);
   assert.equal(await rawGet(hub.origin, '/v1/models', hostReq(finKey, 'fin.example.test')), 200);
   assert.equal(await rawGet(hub.origin, '/v1/models', hostReq(finKey, 'pet.example.test')), 401);
+
+  // --quick-tunnel overrides the named hostname; --no-tunnel disables all tunnels.
+  await cli(['setup', '--quick-tunnel', '--model', 'offline/mock'], { cwd: project });
+  const cfUrlFile = join(home, 'cf.url');
+  fs.writeFileSync(cfUrlFile, 'https://override-demo.trycloudflare.com\n');
+  assert.equal(await rawGet(hub.origin, '/v1/models', hostReq(rawKey, 'pet.example.test')), 401);
+  assert.equal(await rawGet(hub.origin, '/v1/models', hostReq(rawKey, 'override-demo.trycloudflare.com')), 200);
+  await cli(['setup', '--no-tunnel', '--model', 'offline/mock'], { cwd: project });
+  assert.equal(await rawGet(hub.origin, '/v1/models', hostReq(rawKey, 'pet.example.test')), 401);
+  assert.equal(await rawGet(hub.origin, '/v1/models', hostReq(rawKey, 'override-demo.trycloudflare.com')), 401);
+  fs.unlinkSync(cfUrlFile);
 
   await cli(['revoke', 'project-2']);
   await cli(['revoke'], { cwd: project });
@@ -261,7 +277,7 @@ test('workspace dev runs restricted Pi directly, passes /v1/ env and cleans up t
   const env = { HIHI_CONTAINER: 'hihi-cli-12345', PATH: project, HOME: project };
   const run = (...args) => execFileAsync(process.execPath, [appCli, ...args], { cwd: project, env, timeout: 8000 });
 
-  assert.match((await run('docs')).stdout, /\/v1\/chat\/completions/);
+  await assert.rejects(run('docs'), /Persistent API/);
   await assert.rejects(run('setup'), /host/);
   await assert.rejects(run('ls'), /host/);
 

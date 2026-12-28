@@ -2,7 +2,7 @@
 # ---
 # name: remote.sh
 # description: Remote Hub controller for hihi --remote (Mode 1 LAN + Mode 2 Cloudflare).
-# version: 2.3.0
+# version: 2.3.4
 # updated: 2026.12.25
 # ---
 set -euo pipefail
@@ -432,9 +432,23 @@ show_status() {
     fi
 }
 
+stop_api_tunnels() {
+    local pf pid
+    [ -d "$STATE_DIR/apps/tunnels" ] || return 0
+    for pf in "$STATE_DIR/apps/tunnels/"*.pid; do
+        [ -s "$pf" ] || continue
+        pid=$(<"$pf")
+        if owned_pid "$pid" "cloudflared tunnel --no-autoupdate"; then
+            kill "$pid" 2>/dev/null || true
+        fi
+        rm -f "$pf"
+    done
+}
+
 stop_hub() {
     rm -f "$MANUAL_FLAG"
     cf_off --quiet
+    stop_api_tunnels
     if hub_running; then
         http_post "http://127.0.0.1:$PORT/_local/clear-devices" >/dev/null || die "could not clear paired devices"
     elif hub_process_running; then
@@ -566,6 +580,7 @@ case "$cmd" in
         [ "${HIHI_INTERNAL:-}" = "1" ] || die "unknown remote command '$cmd'"
         rm -f "$MANUAL_FLAG"
         cf_off --quiet
+        stop_api_tunnels
         if [ -f "$PID_FILE" ]; then
             pid=$(<"$PID_FILE")
             if owned_pid "$pid" "$REMOTE_DIR/hub.mjs"; then

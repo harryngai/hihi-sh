@@ -1,7 +1,7 @@
 // ---
 // name: app-cli.mjs
 // description: Per-folder /v1/ completions CLI (hihi api & hihi setup api) and workspace dev.
-// version: 2.3.3
+// version: 2.3.4
 // updated: 2026.12.25
 // ---
 import { execFile, spawn } from 'node:child_process';
@@ -25,8 +25,12 @@ const port = Number(process.env.HIHI_REMOTE_PORT || 8765);
 const cfUrl = String(process.env.HIHI_CF_URL || '').trim().replace(/\/+$/, '');
 const MODEL_RE = /^[\w.-]+\/.+/;
 const KEY_RE = /^hihi_v1_[A-Za-z0-9_-]{43}$/;
+const QUICK_URL_RE = /https:\/\/[a-z0-9-]+\.trycloudflare\.com/i;
 
 const managedKeyFile = (name) => path.join(stateDir, 'apps', 'keys', `${name}.key`);
+const tunnelDir = () => path.join(stateDir, 'apps', 'tunnels');
+const tunnelPidFile = (name) => path.join(tunnelDir(), `${name}.pid`);
+const tunnelLogFile = (name) => path.join(tunnelDir(), `${name}.log`);
 const defaultFolderName = () => {
   const base = path.basename(process.cwd()).replace(/[^a-zA-Z0-9_-]+/g, '-').replace(/^[^a-zA-Z0-9]+/, '').slice(0, 48);
   return validName(base) ? base : 'api';
@@ -59,10 +63,10 @@ function help() {
     section('Develop & test');
     row('dev --model P/M -- CMD ...', 'Run with temporary /v1/ and key');
     row('ask [--stream|--json]', 'Send a prompt from stdin');
-    row('docs', 'Read the /v1/ API guide');
     section('Try it');
     const example = ['echo "Hi" | hihi api dev', '--model provider/model', '-- hihi api ask'];
     console.log('  ' + ink(32, example.join(width > example.join(' ').length + 2 ? ' ' : ' \\\n    ')));
+    console.log('');
     return;
   }
 
@@ -70,19 +74,24 @@ function help() {
   row('hihi api', 'Start /v1/ API for this folder');
   row('  --model P/M', 'Lock exact provider/model');
   row('  --persona TEXT', 'Optional system instructions');
+  row('  --tunnel', 'Use named or Hub quick tunnel');
+  row('  --quick-tunnel', 'Override named with trycloudflare');
+  row('  --no-tunnel', 'Localhost only (disable tunnel)');
   row('ask [name] [prompt]', 'Test /v1/chat/completions');
   row('  --stream | --json', 'Stream SSE or print raw JSON');
   row('ls [--json]', 'List configured API keys');
   row('key [name] [--path]', 'Print raw key (or file path)');
-  row('docs', 'Read the /v1/ API guide');
 
   section('Setup & revoke');
   row('hihi setup api [host]', 'Configure model, key & hostname');
+  row('  --tunnel | --quick-tunnel', 'Enable named or quick tunnel');
+  row('  --no-tunnel', 'Disable tunnel (keep key)');
   row('hihi setup api revoke [name|--all]', 'Revoke API key(s)');
 
   section('Try it');
   const tryCmd = ['hihi api', '&& hihi api ask "Hello"'];
   console.log('  ' + ink(32, tryCmd.join(width > tryCmd.join(' ').length + 2 ? ' ' : ' \\\n    ')));
+  console.log('');
 }
 
 function options(args, strings, flags) {
@@ -161,6 +170,71 @@ async function ensureHub() {
     env: { ...process.env, HIHI_INTERNAL: '1', HIHI_STATE_DIR: stateDir },
     timeout: 15_000,
   });
+}
+
+function readHubQuickUrl() {
+  try {
+    const raw = fs.readFileSync(path.join(stateDir, 'cf.url'), 'utf8').trim().replace(/\/+$/, '');
+    return /^https:\/\/[a-z0-9-]+\.trycloudflare\.com$/i.test(raw) ? raw : '';
+  } catch {
+    return '';
+  }
+}
+
+async function isOwnedCloudflared(pid) {
+  if (!Number.isInteger(pid) || pid <= 1) return false;
+  try {
+    const { stdout } = await execFileAsync('ps', ['-p', String(pid), '-o', 'command='], { timeout: 2000 });
+    return stdout.includes('cloudflared tunnel --no-autoupdate');
+  } catch {
+    return false;
+  }
+}
+
+async function stopQuickTunnel(appName) {
+  const pf = tunnelPidFile(appName);
+  if (!fs.existsSync(pf)) return;
+  const pid = Number(fs.readFileSync(pf, 'utf8').trim());
+  if (await isOwnedCloudflared(pid)) {
+    try { process.kill(pid, 'SIGTERM'); } catch {}
+  }
+  fs.rmSync(pf, { force: true });
+}
+
+async function startQuickTunnel(appName) {
+  await stopQuickTunnel(appName);
+  const hasCloudflared = await execFileAsync('which', ['cloudflared']).then(() => true, () => false);
+  if (!hasCloudflared) fail('cloudflared is required for --quick-tunnel.');
+  fs.mkdirSync(tunnelDir(), { recursive: true, mode: 0o700 });
+  const lf = tunnelLogFile(appName);
+  fs.rmSync(lf, { force: true });
+  const out = fs.openSync(lf, 'a', 0o600);
+  const child = spawn('cloudflared', ['tunnel', '--no-autoupdate', '--url', `http://127.0.0.1:${port}`], {
+    stdio: ['ignore', out, out],
+    detached: true,
+  });
+  fs.closeSync(out);
+  child.unref();
+  fs.writeFileSync(tunnelPidFile(appName), `${child.pid}\n`, { mode: 0o600 });
+  for (let i = 0; i < 60; i++) {
+    await new Promise((r) => setTimeout(r, 250));
+    if (child.exitCode !== null) break;
+    try {
+      const m = QUICK_URL_RE.exec(fs.readFileSync(lf, 'utf8'));
+      if (m) return m[0];
+    } catch {}
+  }
+  await stopQuickTunnel(appName);
+  fail('Timed out waiting for trycloudflare.com URL.');
+}
+
+function resolveTunnelFlags(o, fallback) {
+  const picked = [o.tunnel, o['no-tunnel'], o['quick-tunnel']].filter(Boolean).length;
+  if (picked > 1) fail('Choose only one of --tunnel, --no-tunnel or --quick-tunnel.');
+  if (o['no-tunnel']) return { tunnel: false, quickTunnel: false, quickUrl: '' };
+  if (o['quick-tunnel']) return { tunnel: true, quickTunnel: true };
+  if (o.tunnel) return { tunnel: true, quickTunnel: false, quickUrl: '' };
+  return fallback;
 }
 
 function resolveApp(db, explicitName) {
@@ -318,16 +392,21 @@ async function setupCommand(db, args) {
     hostArg = args[0].trim();
     flagArgs = args.slice(1);
   }
-  const o = options(flagArgs, ['name', 'model', 'persona', 'out'], ['tunnel']);
+  const o = options(flagArgs, ['name', 'model', 'persona', 'out'], ['tunnel', 'no-tunnel', 'quick-tunnel']);
   const existing = db.findByFolder(process.cwd());
   const appName = name(o.name || existing?.name || defaultFolderName());
   const ws = await resolveFolderContainer();
 
   let model = o.model || existing?.model || '';
   let hostname = hostArg || existing?.hostname || '';
-  let useTunnel = Boolean(o.tunnel || hostname || existing?.tunnel);
+  const hasExplicitTunnel = Boolean(o.tunnel || o['no-tunnel'] || o['quick-tunnel']);
+  let tunnelPolicy = resolveTunnelFlags(o, {
+    tunnel: Boolean(hostArg || existing?.tunnel),
+    quickTunnel: Boolean(!hostArg && existing?.quickTunnel),
+    ...(existing?.quickUrl ? { quickUrl: existing.quickUrl } : {}),
+  });
 
-  if (process.stdin.isTTY && !o.model) {
+  if (process.stdin.isTTY && !o.model && !hasExplicitTunnel) {
     const rl = readline.createInterface({ input: process.stdin, output: process.stderr });
     try {
       const m = (await rl.question(`Model (provider/model)${model ? ` [${model}]` : ''}: `)).trim();
@@ -335,7 +414,7 @@ async function setupCommand(db, args) {
       if (!hostArg) {
         const h = (await rl.question(`Hostname (optional, Enter for localhost only)${hostname ? ` [${hostname}]` : ''}: `)).trim();
         hostname = h;
-        useTunnel = Boolean(h || useTunnel);
+        if (h) tunnelPolicy = { tunnel: true, quickTunnel: false, quickUrl: '' };
       }
     } finally {
       rl.close();
@@ -343,6 +422,8 @@ async function setupCommand(db, args) {
   }
   if (!MODEL_RE.test(model)) fail('Provide --model provider/model.');
   if (o.persona && Buffer.byteLength(o.persona) > 1024) fail('Persona exceeds 1024 bytes.');
+
+  if (!tunnelPolicy.quickTunnel) await stopQuickTunnel(appName);
 
   const keyFile = o.out || existing?.keyFile || managedKeyFile(appName);
   const policy = {
@@ -352,7 +433,7 @@ async function setupCommand(db, args) {
     model,
     mode: 'https',
     hostname,
-    tunnel: useTunnel,
+    ...tunnelPolicy,
     ...(o.persona !== undefined ? { persona: o.persona } : existing?.persona ? { persona: existing.persona } : {}),
   };
 
@@ -366,17 +447,22 @@ async function setupCommand(db, args) {
     console.log(`  ${paint(34, 'api key')}   ${paint(33, createdToken)}`);
     console.log(`  ${paint(33, 'note')}      shown once — keep it private and outside source control`);
   }
-  if (hostname) console.log(`  ${paint(34, 'host')}      ${paint(36, `https://${hostname.replace(/^https?:\/\//i, '')}/v1`)}`);
+  if (policy.quickTunnel) console.log(`  ${paint(34, 'tunnel')}    quick (overrides named hostname)`);
+  else if (!policy.tunnel) console.log(`  ${paint(34, 'tunnel')}    off (localhost only)`);
+  else if (hostname) console.log(`  ${paint(34, 'host')}      ${paint(36, `https://${hostname.replace(/^https?:\/\//i, '')}/v1/chat/completions`)}`);
   return db.get(appName);
 }
 
 async function startCommand(db, args) {
-  const o = options(args, ['model', 'persona'], []);
+  const o = options(args, ['model', 'persona'], ['tunnel', 'no-tunnel', 'quick-tunnel']);
   let entry = db.findByFolder(process.cwd());
   if (!entry) {
     entry = await setupCommand(db, [
       ...(o.model ? ['--model', o.model] : []),
       ...(o.persona ? ['--persona', o.persona] : []),
+      ...(o.tunnel ? ['--tunnel'] : []),
+      ...(o['no-tunnel'] ? ['--no-tunnel'] : []),
+      ...(o['quick-tunnel'] ? ['--quick-tunnel'] : []),
     ]);
   } else {
     const ws = await findWorkspace(entry.container, undefined, { fresh: true });
@@ -390,6 +476,8 @@ async function startCommand(db, args) {
       if (Buffer.byteLength(o.persona) > 1024) fail('Persona exceeds 1024 bytes.');
       patch.persona = o.persona;
     }
+    const nextTunnel = resolveTunnelFlags(o, null);
+    if (nextTunnel) Object.assign(patch, nextTunnel);
     if (Object.keys(patch).length) {
       db.update(entry.name, patch);
       entry = db.get(entry.name);
@@ -397,17 +485,36 @@ async function startCommand(db, args) {
   }
   await ensureHub();
   const keyFile = entry.keyFile || managedKeyFile(entry.name);
-  let activeQuick = '';
-  try {
-    const raw = fs.readFileSync(path.join(stateDir, 'cf.url'), 'utf8').trim().replace(/\/+$/, '');
-    if (/^https:\/\/[a-z0-9-]+\.trycloudflare\.com$/i.test(raw)) activeQuick = raw;
-  } catch {}
+  const activeQuick = readHubQuickUrl();
+  let printedTunnel = '';
+  let tunnelNote = '';
+
+  if (!entry.tunnel) {
+    await stopQuickTunnel(entry.name);
+    if (entry.quickUrl) db.update(entry.name, { quickUrl: '' });
+    tunnelNote = `off (run ${paint(32, 'hihi api --tunnel')} or ${paint(32, '--quick-tunnel')})`;
+  } else if (entry.quickTunnel) {
+    printedTunnel = activeQuick || (entry.quickUrl && (await isOwnedCloudflared(Number(fs.existsSync(tunnelPidFile(entry.name)) ? fs.readFileSync(tunnelPidFile(entry.name), 'utf8').trim() : 0))) ? entry.quickUrl : '');
+    if (!printedTunnel) {
+      printedTunnel = await startQuickTunnel(entry.name);
+      db.update(entry.name, { quickUrl: printedTunnel });
+    }
+  } else {
+    await stopQuickTunnel(entry.name);
+    if (entry.quickUrl) db.update(entry.name, { quickUrl: '' });
+    if (entry.hostname) printedTunnel = `https://${entry.hostname.replace(/^https?:\/\//i, '')}`;
+    else if (cfUrl) printedTunnel = cfUrl;
+    else if (activeQuick) printedTunnel = activeQuick;
+  }
+
   console.log(`\n${paint(35, '[hihi-api]')} ${paint(32, entry.name)} ready`);
   console.log(`  ${paint(34, 'local')}     ${paint(36, `http://127.0.0.1:${port}/v1/chat/completions`)}`);
-  if (entry.hostname) console.log(`  ${paint(34, 'host')}      ${paint(36, `https://${entry.hostname.replace(/^https?:\/\//i, '')}/v1/chat/completions`)}`);
-  else if (cfUrl && entry.tunnel) console.log(`  ${paint(34, 'tunnel')}    ${paint(36, `${cfUrl}/v1/chat/completions`)}`);
-  else if (activeQuick && entry.tunnel) console.log(`  ${paint(34, 'tunnel')}    ${paint(36, `${activeQuick}/v1/chat/completions`)}`);
-  else if (activeQuick && !entry.tunnel) console.log(`  ${paint(34, 'tunnel')}    off (run ${paint(32, 'hihi setup api --tunnel')} to reuse ${activeQuick})`);
+  if (printedTunnel) {
+    const label = entry.quickTunnel ? 'quick' : entry.hostname ? 'host' : 'tunnel';
+    console.log(`  ${paint(34, label.padEnd(9))} ${paint(36, `${printedTunnel}/v1/chat/completions`)}`);
+  } else if (tunnelNote) {
+    console.log(`  ${paint(34, 'tunnel')}    ${tunnelNote}`);
+  }
   console.log(`  ${paint(34, 'base url')}  http://127.0.0.1:${port}/v1  (for OpenAI SDKs)`);
   console.log(`  ${paint(34, 'model')}     ${entry.model}`);
   console.log(`  ${paint(34, 'key file')}  ${shortPath(keyFile)}`);
@@ -427,7 +534,7 @@ function listCommand(db, args) {
   }
   console.log(`${paint(36, 'NAME'.padEnd(16))} ${paint(36, 'MODEL'.padEnd(28))} ${paint(36, 'CONTAINER'.padEnd(16))} ${paint(36, 'MODE'.padEnd(8))} ${paint(36, 'FOLDER')}`);
   for (const r of rows) {
-    const mode = r.hostname ? 'tunnel' : r.tunnel ? 'tunnel' : 'local';
+    const mode = !r.tunnel ? 'local' : r.quickTunnel ? 'quick' : 'tunnel';
     console.log(
       `${paint(32, r.name.padEnd(16))} ${String(r.model || '').padEnd(28)} ${String(r.container || '').padEnd(16)} ${mode.padEnd(8)} ${shortPath(r.folder || '')}`
     );
@@ -437,9 +544,6 @@ function listCommand(db, args) {
 
 async function main([cmd, ...args]) {
   if (cmd === 'help' || cmd === '--help' || cmd === '-h') return help();
-  if (cmd === 'docs' && !args.length) {
-    return process.stdout.write(fs.readFileSync(new URL('APPS.md', import.meta.url)));
-  }
   if (!workspace && (!stateDir || !Number.isInteger(port) || port < 1 || port > 65535)) {
     fail('Run through hihi api with a valid port.');
   }
@@ -473,6 +577,7 @@ async function main([cmd, ...args]) {
       if (args.length > 1) fail('Usage: hihi setup api revoke [name|--all]');
       if (args[0] === '--all') {
         for (const row of db.list()) {
+          await stopQuickTunnel(row.name);
           const mkf = managedKeyFile(row.name);
           if (fs.existsSync(mkf)) fs.rmSync(mkf, { force: true });
         }
@@ -480,6 +585,7 @@ async function main([cmd, ...args]) {
         return;
       }
       const entry = resolveApp(db, args[0]);
+      await stopQuickTunnel(entry.name);
       const mkf = managedKeyFile(entry.name);
       if (fs.existsSync(mkf)) fs.rmSync(mkf, { force: true });
       console.log(`Revoked ${db.revoke(entry.name)} key(s).`);

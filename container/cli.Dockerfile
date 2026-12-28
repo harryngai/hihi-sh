@@ -1,7 +1,7 @@
 # ---
 # name: cli.Dockerfile
 # description: Minimal Node/Debian (bookworm-slim) CLI container with pi, colorful bashrc, and status tool.
-# version: 2.3.0
+# version: 2.3.4
 # updated: 2026.12.25
 # ---
 ARG HIHI_BASE=core
@@ -46,12 +46,12 @@ RUN if [ -s /tmp/pkg.pip ]; then \
 # @INCLUDE_SCRIPT cli.scripts/hihi-cdp -> /usr/local/bin/hihi-cdp 0755
 
 # COPY can apply the file mode to newly created directories as well.
-COPY --chmod=0444 sandbox.mjs app.mjs app-cli.mjs APPS.md /opt/hihi/app/
+COPY --chmod=0444 sandbox.mjs app.mjs app-cli.mjs /opt/hihi/app/
 RUN chmod 0755 /opt/hihi /opt/hihi/app
 
 # Fail the build if an unprivileged workspace cannot load the installed API CLI.
 USER 65534:65534
-RUN HIHI_CONTAINER=build /usr/local/bin/hihi api docs >/dev/null
+RUN HIHI_CONTAINER=build /usr/local/bin/hihi api help >/dev/null
 USER root
 
 WORKDIR /home/hihi

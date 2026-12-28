@@ -2,7 +2,7 @@
 # ---
 # name: hihi
 # description: Disposable Docker sandbox launcher for CLI agents behind Surfshark WireGuard.
-# version: 2.3.0
+# version: 2.3.4
 # updated: 2026.12.25
 # ---
 set -euo pipefail
@@ -93,7 +93,7 @@ read_version_file() {
     [ -n "$v" ] && printf '%s' "$v"
 }
 HIHI_VERSION=$(read_version_file "$SCRIPT_DIR/VERSION" || read_version_file "$SHARE_DIR/VERSION" || printf unknown)
-app_files=(sandbox.mjs app.mjs app-cli.mjs APPS.md)
+app_files=(sandbox.mjs app.mjs app-cli.mjs)
 
 render_dockerfile() {
     local src_df="$1" dst_df="$2" base_dir="$3" line spec rel arrow dest mode inc
@@ -189,7 +189,7 @@ validate_tree() {
     done
     # Older recovery snapshots predate the hub/ extraction.
     if [ -d "$base/hub" ]; then
-        for f in hub/cf-setup.mjs hub/sandbox.mjs hub/app.mjs hub/app-cli.mjs hub/APPS.md; do
+        for f in hub/cf-setup.mjs hub/sandbox.mjs hub/app.mjs hub/app-cli.mjs; do
             [ -s "$base/$f" ] || die "incomplete installation: $f"
         done
     else
@@ -730,8 +730,7 @@ usage() {
     printf '\033[1;36mAPI helpers:\033[0m\n'
     printf '  \033[1;32mhihi api ask\033[0m [name] [prompt] Test /v1/chat/completions (--stream | --json)\n'
     printf '  \033[1;32mhihi api ls\033[0m [--json]         List configured API keys\n'
-    printf '  \033[1;32mhihi api key\033[0m [name] [--path] Print raw key (or file path)\n'
-    printf '  \033[1;32mhihi api docs\033[0m                Read the /v1/ API guide\n\n'
+    printf '  \033[1;32mhihi api key\033[0m [name] [--path] Print raw key (or file path)\n\n'
     printf '\033[1;36mSetup:\033[0m\n'
     printf '  \033[1;32mhihi setup\033[0m                   Interactive setup menu\n'
     printf '  \033[1;32mhihi setup remote\033[0m [host]     Configure Cloudflare Named Tunnel and DNS\n'

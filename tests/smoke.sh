@@ -2,7 +2,7 @@
 # ---
 # name: smoke.sh
 # description: Syntax and sandboxed smoke tests for hihi and schedule.sh.
-# version: 2.3.0
+# version: 2.3.4
 # updated: 2026.12.25
 # ---
 set -euo pipefail
@@ -164,8 +164,8 @@ case "$1 $2" in
     "build "*)
         : > "$HOME/build-attempt"
         ctx=${!#}
-        if [ -s "$ctx/cli.Dockerfile" ] && [ -s "$ctx/APPS.md" ]; then
-            HIHI_CONTAINER=fixture node "$ctx/app-cli.mjs" docs >"$HOME/app-docs"
+        if [ -s "$ctx/cli.Dockerfile" ] && [ -s "$ctx/app-cli.mjs" ]; then
+            HIHI_CONTAINER=fixture node "$ctx/app-cli.mjs" help >"$HOME/api-help"
         fi
         exit 1 ;;
     *) : > "$HOME/unexpected-docker"; exit 2 ;;
@@ -205,8 +205,8 @@ chmod +x "$TMP/bin/docker"
 ok "project build command checks and failed update recovery"
 
 # The shared CLI image supplies the App tools. No App mount, credentials or server at launch.
-grep -F 'OpenAI-compatible' "$HOME/app-docs" >/dev/null || fail 'App docs missing from CLI build'
-grep -F 'COPY --chmod=0444 sandbox.mjs app.mjs app-cli.mjs APPS.md /opt/hihi/app/' "$HOME/.local/share/hihi/container/cli.Dockerfile" >/dev/null || fail 'App tooling missing from CLI image'
+grep -F 'OpenAI /v1/' "$HOME/api-help" >/dev/null || fail 'API help missing from CLI build'
+grep -F 'COPY --chmod=0444 sandbox.mjs app.mjs app-cli.mjs /opt/hihi/app/' "$HOME/.local/share/hihi/container/cli.Dockerfile" >/dev/null || fail 'App tooling missing from CLI image'
 grep -F 'RUN chmod 0755 /opt/hihi /opt/hihi/app' "$HOME/.local/share/hihi/container/cli.Dockerfile" >/dev/null || fail 'App directory permissions missing from CLI image'
 cat > "$TMP/bin/docker" <<'EOF'
 #!/usr/bin/env bash

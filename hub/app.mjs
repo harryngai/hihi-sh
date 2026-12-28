@@ -1,7 +1,7 @@
 // ---
 // name: app.mjs
 // description: Completion option for the hihi Hub: scoped Bearer keys (keys.json) and OpenAI-compatible /v1/ routes.
-// version: 2.3.2
+// version: 2.3.3
 // updated: 2026.12.25
 // ---
 import { createHash, randomUUID } from 'node:crypto';
@@ -262,8 +262,8 @@ export function createCompletionHandler(stateDir, { tunnel = '', workspacePi = f
     const device = token && storage()?.authenticate(token);
     const deviceHost = device?.hostname ? `https://${String(device.hostname).replace(/^https?:\/\//i, '').replace(/\/+$/, '').toLowerCase()}` : '';
     const hubQuick = quick ? activeHubQuickUrl(stateDir) : '';
-    const namedOk = (namedGlobal && Boolean(device?.tunnel)) || (cfProxied && Boolean(deviceHost) && reqOrigin === deviceHost);
-    const quickOk = quick && ((Boolean(device?.quickUrl) && device.quickUrl.toLowerCase() === reqOrigin) || (Boolean(device?.tunnel) && hubQuick === reqOrigin));
+    const namedOk = Boolean(device?.tunnel) && !device?.quickTunnel && (namedGlobal || (cfProxied && Boolean(deviceHost) && reqOrigin === deviceHost));
+    const quickOk = quick && Boolean(device?.tunnel) && ((Boolean(device?.quickUrl) && device.quickUrl.toLowerCase() === reqOrigin) || (hubQuick === reqOrigin));
     if (!device || (cfProxied && !(namedOk || quickOk)) || !(device.capabilities || ['completion']).includes('completion')) {
       return apiError(res, 401, 'unauthorized', 'Invalid or unauthorised API key.');
     }

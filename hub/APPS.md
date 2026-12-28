@@ -1,7 +1,7 @@
 ---
 name: hihi Apps
 description: Per-folder setup/on/off/ask for OpenAI-compatible /v1/ completions via sandboxed Pi.
-version: 2.3.0
+version: 2.3.4
 updated: 2026.12.25
 ---
 
@@ -34,8 +34,10 @@ Other commands:
 ```sh
 hihi api ls                       # list configured API keys (use --json for machine output)
 hihi api key [name] [--path]      # print raw key (or file path with --path)
-hihi api docs                     # read this guide
 hihi setup api [host]             # configure model, key and optional dedicated hostname
+hihi setup api --tunnel           # use named tunnel or Hub quick tunnel
+hihi setup api --quick-tunnel     # use trycloudflare.com (overrides named tunnel)
+hihi setup api --no-tunnel        # localhost only (keeps key)
 hihi setup api revoke [name|--all]# revoke key(s) and remove managed key files
 ```
 
