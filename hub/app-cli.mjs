@@ -1,7 +1,7 @@
 // ---
 // name: app-cli.mjs
 // description: Per-folder /v1/ completions CLI (hihi api & hihi setup api) and workspace dev.
-// version: 2.3.2
+// version: 2.3.3
 // updated: 2026.12.25
 // ---
 import { execFile, spawn } from 'node:child_process';
@@ -403,11 +403,12 @@ async function startCommand(db, args) {
     if (/^https:\/\/[a-z0-9-]+\.trycloudflare\.com$/i.test(raw)) activeQuick = raw;
   } catch {}
   console.log(`\n${paint(35, '[hihi-api]')} ${paint(32, entry.name)} ready`);
-  console.log(`  ${paint(34, 'local')}     ${paint(36, `http://127.0.0.1:${port}/v1`)}`);
-  if (entry.hostname) console.log(`  ${paint(34, 'host')}      ${paint(36, `https://${entry.hostname.replace(/^https?:\/\//i, '')}/v1`)}`);
-  else if (cfUrl && entry.tunnel) console.log(`  ${paint(34, 'tunnel')}    ${paint(36, `${cfUrl}/v1`)}`);
-  else if (activeQuick && entry.tunnel) console.log(`  ${paint(34, 'tunnel')}    ${paint(36, `${activeQuick}/v1`)}`);
+  console.log(`  ${paint(34, 'local')}     ${paint(36, `http://127.0.0.1:${port}/v1/chat/completions`)}`);
+  if (entry.hostname) console.log(`  ${paint(34, 'host')}      ${paint(36, `https://${entry.hostname.replace(/^https?:\/\//i, '')}/v1/chat/completions`)}`);
+  else if (cfUrl && entry.tunnel) console.log(`  ${paint(34, 'tunnel')}    ${paint(36, `${cfUrl}/v1/chat/completions`)}`);
+  else if (activeQuick && entry.tunnel) console.log(`  ${paint(34, 'tunnel')}    ${paint(36, `${activeQuick}/v1/chat/completions`)}`);
   else if (activeQuick && !entry.tunnel) console.log(`  ${paint(34, 'tunnel')}    off (run ${paint(32, 'hihi setup api --tunnel')} to reuse ${activeQuick})`);
+  console.log(`  ${paint(34, 'base url')}  http://127.0.0.1:${port}/v1  (for OpenAI SDKs)`);
   console.log(`  ${paint(34, 'model')}     ${entry.model}`);
   console.log(`  ${paint(34, 'key file')}  ${shortPath(keyFile)}`);
   console.log(`\nTry: ${paint(32, 'hihi api ask "Hello"')}\n`);
