@@ -2,7 +2,7 @@
 # ---
 # name: hihi
 # description: Disposable Docker sandbox launcher for CLI agents behind Surfshark WireGuard.
-# version: 2.5.5
+# version: 2.5.6
 # updated: 2026.12.28
 # ---
 set -euo pipefail
@@ -811,18 +811,18 @@ install_or_update_agy() {
     printf '\033[1;35m[hihi]\033[0m %s shared agy CLI (Linux container binary)...\n' "$([ "$action" = update ] && echo Updating || echo Installing)" >&2
     docker run --rm \
         --cap-drop=ALL --security-opt=no-new-privileges:true --read-only \
-        --tmpfs "/tmp:rw,nosuid,nodev,size=1024m,uid=$uid,gid=$gid,mode=0700" \
+        --tmpfs "/tmp:rw,exec,nosuid,nodev,size=1024m,uid=$uid,gid=$gid,mode=0700" \
         --user "$uid:$gid" \
         -e HOME=/tmp/agy-home \
         -v "$AGY_BIN_DIR:/opt/agy-install" \
         "$CLI_IMAGE" \
         sh -eu -c '
-            mkdir -p "$HOME"
-            curl -fsSL https://antigravity.google/cli/install.sh | bash
-            [ -x "$HOME/.local/bin/agy" ] || { echo "agy binary not found after install" >&2; exit 1; }
-            cp -f "$HOME/.local/bin/agy" /opt/agy-install/agy.tmp
-            chmod 755 /opt/agy-install/agy.tmp
-            mv -f /opt/agy-install/agy.tmp /opt/agy-install/agy
+            mkdir -p "$HOME" /opt/agy-install/.staging
+            trap "rm -rf /opt/agy-install/.staging" EXIT
+            curl -fsSL https://antigravity.google/cli/install.sh | bash -s -- --dir /opt/agy-install/.staging
+            [ -s /opt/agy-install/.staging/agy ] || { echo "agy binary not found after install" >&2; exit 1; }
+            chmod 755 /opt/agy-install/.staging/agy
+            mv -f /opt/agy-install/.staging/agy /opt/agy-install/agy
         '
     printf '\033[1;32m[hihi]\033[0m agy ready at %s\n' "$(short_path "$AGY_BIN")" >&2
     printf '\033[1;32m[hihi]\033[0m settings & credentials stored at %s\n\n' "$(short_path "$AGY_DIR")" >&2
