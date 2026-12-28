@@ -2,7 +2,7 @@
 # ---
 # name: hihi
 # description: Disposable Docker sandbox launcher for CLI agents behind Surfshark WireGuard.
-# version: 2.4.0
+# version: 2.5.2
 # updated: 2026.12.28
 # ---
 set -euo pipefail
@@ -723,7 +723,7 @@ usage() {
     printf '\033[1;35mhihi\033[0m \033[2mv%s\033[0m  local AI Hub & WireGuard-isolated Docker workspaces\n\n' "$HIHI_VERSION"
     printf '\033[1;36mHub:\033[0m\n'
     printf '  \033[1;32mhihi\033[0m / \033[1;32mhihi start\033[0m            Start Hub (if stopped) and show status / QR\n'
-    printf '  \033[1;32mhihi stop\033[0m [id|remote|all]    Stop Hub (or stop specific/all container(s))\n'
+    printf '  \033[1;32mhihi stop\033[0m [id|remote|all]    Stop Hub (or container(s); all stops Hub too)\n'
     printf '  \033[1;32mhihi ls\033[0m (or \033[1;32mstatus\033[0m) [-v|-w]  Show pairs, VPN, and Hub status\n\n'
     printf '\033[1;36mWorkspace (current folder):\033[0m\n'
     printf '  \033[1;32mhihi bash\033[0m                    Open interactive bash in Docker\n'
@@ -1260,6 +1260,9 @@ if [ "$mode" = "stop" ]; then
         exit 0
     fi
     stop_containers "${cli_args[0]}"
+    if [ "${cli_args[0]}" = all ] && [ -x "$SHARE_DIR/remote/remote.sh" ]; then
+        HIHI_INTERNAL=1 HIHI_STATE_DIR="$STATE_DIR" "$SHARE_DIR/remote/remote.sh" _stop_hub
+    fi
     exit 0
 fi
 

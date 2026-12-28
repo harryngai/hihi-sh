@@ -1,7 +1,7 @@
 ---
 name: README.md
 description: AI, within your boundaries. Run agents in isolated workspaces on your own machine.
-version: 2.5.0
+version: 2.5.2
 updated: 2026.12.28
 ---
 
@@ -87,7 +87,7 @@ hihi api                          # Start /v1/ API for this folder
 | Command | Options | Description |
 | --- | --- | --- |
 | `hihi` / `hihi start` | `--quick-tunnel`, `--debug` | Start Hub (if stopped) and show status / QR when unpaired (`--quick-tunnel` temporarily overrides named tunnel without changing `hihi.conf`) |
-| `hihi stop [id\|remote\|all]` | `--debug` | Without args, stop Hub and tunnel (keeps pairings & API keys). With args, stop target/remote/all container(s) (`--debug` prints stop timing) |
+| `hihi stop [id\|remote\|all]` | `--debug` | Without args, stop Hub and tunnel (keeps pairings & API keys). With `id`/`remote`, stop matching container(s). With `all`, stop all containers and the Hub (`--debug` prints stop timing) |
 | `hihi ls` / `hihi status` | `-v` / `--verbose`, `-w` / `--watch`, `--debug` | Show containers, VPN, Remote and Hub status (`-v` resource details, `-w` watch mode) |
 
 #### 2. Workspace (current folder)
