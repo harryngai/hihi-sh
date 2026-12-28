@@ -2,7 +2,7 @@
 # ---
 # name: hihi
 # description: Disposable Docker sandbox launcher for CLI agents behind Surfshark WireGuard.
-# version: 2.5.11
+# version: 2.5.12
 # updated: 2026.12.28
 # ---
 set -euo pipefail
@@ -911,7 +911,7 @@ NODE
         if [ "$as_json" -eq 1 ]; then
             printf '{"total":0,"byProject":{},"bySource":{},"byModel":{}}\n'
         else
-            printf '\033[2mNo usage recorded yet at %s\033[0m\n' "$(short_path "$file")"
+            printf '\n\033[2mNo usage recorded yet at %s\033[0m\n\n' "$(short_path "$file")"
         fi
         return 0
     fi
