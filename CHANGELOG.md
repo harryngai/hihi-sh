@@ -1,13 +1,15 @@
 ---
 name: hihi CLI changelog
 description: User-facing changes to hihi CLI.
-version: "2.6.6"
+version: "2.6.7"
 updated: 2026.12.28
 ---
 
 # hihi CLI changelog
 
 ## Unreleased
+
+- Add interactive pickers (`ctx.ui.select`) for `/agy mode`, `/agy model`, and `/agy effort`, and persist defaults under `"agy"` in Pi `settings.json` (with `.pi/settings.json` project override support).
 
 - Add `/agy` command (`on`, `off`, `mode`, `model`, `effort`, `models`, `new`, `help`, and one-shot `<prompt>`) plus `step_update` live progress and step summaries in `agents/extensions/agy.ts` (0 Pi tokens in direct/sticky mode).
 

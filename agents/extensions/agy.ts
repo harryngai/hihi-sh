@@ -2,7 +2,7 @@
  * ---
  * name: agy
  * description: Delegate tasks or route sticky /agy sessions directly to the official agy CLI via stream-json with step tracking and token usage logging.
- * version: "1.3.0"
+ * version: "1.4.0"
  * updated: "2026.12.28"
  * ---
  */
@@ -465,6 +465,60 @@ function runAgy(
 	});
 }
 
+interface AgySavedDefaults {
+	mode?: AgyMode;
+	model?: string;
+	effort?: AgyEffort;
+}
+
+interface PiSettingsShape {
+	agy?: AgySavedDefaults;
+	[key: string]: unknown;
+}
+
+function userSettingsPath(): string {
+	const agentDir = process.env.PI_CODING_AGENT_DIR || path.join(process.env.HOME || "", ".pi", "agent");
+	return path.join(agentDir, "settings.json");
+}
+
+function readJsonFile<T>(filePath: string): T | undefined {
+	try {
+		if (!fs.existsSync(filePath)) return undefined;
+		return JSON.parse(fs.readFileSync(filePath, "utf8")) as T;
+	} catch {
+		return undefined;
+	}
+}
+
+function loadSavedDefaults(): AgySavedDefaults {
+	const userCfg = readJsonFile<PiSettingsShape>(userSettingsPath())?.agy ?? {};
+	const projCfg = readJsonFile<PiSettingsShape>(path.join(process.cwd(), ".pi", "settings.json"))?.agy ?? {};
+	const merged = { ...userCfg, ...projCfg };
+	const out: AgySavedDefaults = {};
+	if (merged.mode === "plan" || merged.mode === "execute") out.mode = merged.mode;
+	if (typeof merged.model === "string" && merged.model.trim()) out.model = merged.model.trim();
+	if (typeof merged.effort === "string" && (AGY_EFFORTS as readonly string[]).includes(merged.effort)) {
+		out.effort = merged.effort as AgyEffort;
+	}
+	return out;
+}
+
+function saveUserDefaults(state: AgySessionState): boolean {
+	try {
+		const filePath = userSettingsPath();
+		const current = readJsonFile<PiSettingsShape>(filePath) ?? {};
+		const nextAgy: AgySavedDefaults = { mode: state.mode };
+		if (state.model) nextAgy.model = state.model;
+		if (state.effort) nextAgy.effort = state.effort;
+		current.agy = nextAgy;
+		fs.mkdirSync(path.dirname(filePath), { recursive: true, mode: 0o700 });
+		fs.writeFileSync(filePath, `${JSON.stringify(current, null, 2)}\n`, { encoding: "utf8", mode: 0o600 });
+		return true;
+	} catch {
+		return false;
+	}
+}
+
 function formatState(state: AgySessionState): string {
 	return [
 		`agy sticky: ${state.sticky ? "on" : "off"}`,
@@ -481,9 +535,9 @@ function helpText(): string {
 		"/agy on                    Route plain messages directly to agy (0 Pi tokens)",
 		"/agy off                   Return to normal Pi chat",
 		"/agy <prompt>              Send one prompt directly to agy (0 Pi tokens)",
-		"/agy mode [plan|execute]   Show or set mode (default: plan)",
-		"/agy model [id|default]    Show or set default model",
-		"/agy effort [level|default] Show or set effort (none|low|medium|high|xhigh|max)",
+		"/agy mode [plan|execute]   Pick or set default mode (saved)",
+		"/agy model [id|default]    Pick or set default model (saved)",
+		"/agy effort [level|default] Pick or set default effort (saved)",
 		"/agy models                List live available models from agy",
 		"/agy new                   Reset conversation_id for a fresh agy session",
 		"/agy help                  Show this help",
@@ -494,9 +548,12 @@ export default function (pi: ExtensionAPI) {
 	const agyBin = findAgyBinary();
 	if (!agyBin) return;
 
+	const saved = loadSavedDefaults();
 	const state: AgySessionState = {
 		sticky: false,
-		mode: "plan",
+		mode: saved.mode ?? "plan",
+		model: saved.model,
+		effort: saved.effort,
 		busy: false,
 	};
 
@@ -591,6 +648,15 @@ export default function (pi: ExtensionAPI) {
 			}
 			if (sub === "mode") {
 				if (!arg) {
+					if (typeof ctx.ui.select === "function") {
+						const picked = await ctx.ui.select("Select default agy mode", ["plan", "execute"]);
+						if (!picked) return;
+						state.mode = picked === "execute" ? "execute" : "plan";
+						saveUserDefaults(state);
+						updateStatus(ctx);
+						notify(ctx, `agy mode saved: ${state.mode}`, "info");
+						return;
+					}
 					notify(ctx, `agy mode: ${state.mode}`, "info");
 					return;
 				}
@@ -599,28 +665,65 @@ export default function (pi: ExtensionAPI) {
 					return;
 				}
 				state.mode = arg;
+				saveUserDefaults(state);
 				updateStatus(ctx);
-				notify(ctx, `agy mode set to ${state.mode}`, "info");
+				notify(ctx, `agy mode saved: ${state.mode}`, "info");
 				return;
 			}
 			if (sub === "model") {
 				if (!arg) {
-					notify(ctx, `agy model: ${state.model ?? "default"}`, "info");
+					const res = await listAgyModels(agyBin);
+					if (res.isError) {
+						sendDirect(res.text, { isError: true });
+						return;
+					}
+					const choices = ["default"];
+					const labelMap = new Map<string, string | undefined>([["default", undefined]]);
+					for (const line of res.text.split("\n")) {
+						const id = line.trim().split(/\s+/)[0];
+						if (!id) continue;
+						const label = line.trim();
+						choices.push(label);
+						labelMap.set(label, id);
+					}
+					if (typeof ctx.ui.select === "function" && choices.length > 1) {
+						const picked = await ctx.ui.select(`Select default agy model (current: ${state.model ?? "default"})`, choices);
+						if (!picked) return;
+						state.model = labelMap.get(picked);
+						saveUserDefaults(state);
+						updateStatus(ctx);
+						notify(ctx, `agy model saved: ${state.model ?? "default"}`, "info");
+						return;
+					}
+					sendDirect(`current model: ${state.model ?? "default"}\n\n${res.text}`);
 					return;
 				}
 				state.model = arg === "default" ? undefined : arg;
+				saveUserDefaults(state);
 				updateStatus(ctx);
-				notify(ctx, `agy model set to ${state.model ?? "default"}`, "info");
+				notify(ctx, `agy model saved: ${state.model ?? "default"}`, "info");
 				return;
 			}
 			if (sub === "effort") {
 				if (!arg) {
+					if (typeof ctx.ui.select === "function") {
+						const picked = await ctx.ui.select(
+							`Select default agy effort (current: ${state.effort ?? "default"})`,
+							["default", ...AGY_EFFORTS],
+						);
+						if (!picked) return;
+						state.effort = picked === "default" ? undefined : (picked as AgyEffort);
+						saveUserDefaults(state);
+						notify(ctx, `agy effort saved: ${state.effort ?? "default"}`, "info");
+						return;
+					}
 					notify(ctx, `agy effort: ${state.effort ?? "default"}`, "info");
 					return;
 				}
 				if (arg === "default") {
 					state.effort = undefined;
-					notify(ctx, "agy effort set to default", "info");
+					saveUserDefaults(state);
+					notify(ctx, "agy effort saved: default", "info");
 					return;
 				}
 				if (!(AGY_EFFORTS as readonly string[]).includes(arg)) {
@@ -628,7 +731,8 @@ export default function (pi: ExtensionAPI) {
 					return;
 				}
 				state.effort = arg as AgyEffort;
-				notify(ctx, `agy effort set to ${state.effort}`, "info");
+				saveUserDefaults(state);
+				notify(ctx, `agy effort saved: ${state.effort}`, "info");
 				return;
 			}
 			if (sub === "models") {
