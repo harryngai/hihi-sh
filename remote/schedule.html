@@ -1,7 +1,7 @@
 <!--
 name: schedule.html
 description: Mobile-friendly schedule viewer and editor for hihi Remote (/schedule).
-version: 1.3.0
+version: 1.4.0
 updated: 2026.12.28
 -->
 <!doctype html>
@@ -319,18 +319,37 @@ function populateProjects(selected) {
 function fillModels(models, selected) {
   const sel = byId('fModel');
   sel.replaceChildren();
-  const seen = new Set();
-  const add = (val, label) => {
-    if (seen.has(val)) return;
-    seen.add(val);
-    const opt = document.createElement('option');
-    opt.value = val;
-    opt.textContent = label || val;
-    sel.appendChild(opt);
-  };
-  add('', 'default');
-  if (selected) add(selected, selected);
-  for (const m of models || []) add(m, m);
+  const def = document.createElement('option');
+  def.value = '';
+  def.textContent = 'default';
+  sel.appendChild(def);
+
+  const all = new Set(models || []);
+  if (selected && !all.has(selected)) {
+    const custom = document.createElement('option');
+    custom.value = selected;
+    custom.textContent = selected;
+    sel.appendChild(custom);
+  }
+  const groups = new Map();
+  for (const m of all) {
+    const slash = m.indexOf('/');
+    const provider = slash > 0 ? m.slice(0, slash) : 'other';
+    if (!groups.has(provider)) groups.set(provider, []);
+    groups.get(provider).push(m);
+  }
+  for (const provider of [...groups.keys()].sort()) {
+    const list = groups.get(provider);
+    const og = document.createElement('optgroup');
+    og.label = `${provider} (${list.length})`;
+    for (const m of list) {
+      const opt = document.createElement('option');
+      opt.value = m;
+      opt.textContent = m.slice(provider.length + 1) || m;
+      og.appendChild(opt);
+    }
+    sel.appendChild(og);
+  }
   sel.value = selected || '';
 }
 

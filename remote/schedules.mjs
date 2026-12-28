@@ -1,7 +1,7 @@
 // ---
 // name: schedules.mjs
 // description: Authenticated Remote API bridge to host schedule/schedule.sh (launchd / cron).
-// version: 1.3.0
+// version: 1.4.0
 // updated: 2026.12.28
 // ---
 import { execFile, spawn } from 'node:child_process';
@@ -20,7 +20,7 @@ const STATE_DIR = process.env.HIHI_STATE_DIR || path.join(process.env.XDG_STATE_
 const SCHED_CFG_DIR = path.join(CFG_DIR, 'schedules');
 const SCHED_STATE_DIR = path.join(STATE_DIR, 'schedules');
 const ID_RE = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,47}$/;
-const MODEL_RE = /^[a-zA-Z0-9][a-zA-Z0-9_./:+-]{0,159}$/;
+const MODEL_RE = /^[a-zA-Z0-9][a-zA-Z0-9_./:+~-]{0,159}$/;
 const MAX_PROMPT_BYTES = 128 * 1024;
 const modelsCache = new Map(); // containerId -> { at, models }
 
@@ -44,7 +44,12 @@ function listModelsInContainer(containerId) {
   return new Promise((resolve) => {
     let out = '';
     let done = false;
-    const child = execWorkspace(containerId, ['pi', '--list-models'], { stdio: ['ignore', 'pipe', 'ignore'], timeout: 10_000 });
+    // Capture via temp file so pi --list-models cannot truncate async stdout on exit.
+    const child = execWorkspace(
+      containerId,
+      ['sh', '-c', 't=$(mktemp) && trap "rm -f \\"$t\\"" EXIT && pi --list-models > "$t" && cat "$t"'],
+      { stdio: ['ignore', 'pipe', 'ignore'], timeout: 15_000 }
+    );
     const finish = (models) => {
       if (done) return;
       done = true;
@@ -52,7 +57,7 @@ function listModelsInContainer(containerId) {
       resolve(models);
     };
     child.stdout?.on('data', (chunk) => {
-      if (out.length < 512 * 1024) out += chunk.toString('utf8');
+      if (out.length < 1024 * 1024) out += chunk.toString('utf8');
     });
     child.once('error', () => finish([]));
     child.once('close', (code) => finish(code === 0 ? parseModelList(out) : []));
