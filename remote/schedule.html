@@ -1,7 +1,7 @@
 <!--
 name: schedule.html
 description: Mobile-friendly schedule viewer and editor for hihi Remote (/schedule).
-version: 1.4.0
+version: 1.5.0
 updated: 2026.12.28
 -->
 <!doctype html>
@@ -103,6 +103,8 @@ updated: 2026.12.28
     }
     .field textarea { height: auto; min-height: 120px; padding: 10px; resize: vertical; line-height: 1.45; }
     .field input:disabled, .field select:disabled { opacity: .5; cursor: not-allowed; }
+    .row2 { display: grid; grid-template-columns: 1fr 1.6fr; gap: 8px; }
+    @media (max-width: 420px) { .row2 { grid-template-columns: 1fr; } }
     .check { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--text); }
     .log-box {
       margin: 0; padding: 12px; background: var(--bg); border-radius: 8px;
@@ -146,9 +148,14 @@ updated: 2026.12.28
       <label class="field">Workspace project
         <select id="fProject" required></select>
       </label>
-      <label class="field">Model (optional)
-        <select id="fModel"><option value="">default</option></select>
-      </label>
+      <div class="row2">
+        <label class="field">Provider (optional)
+          <select id="fProvider"><option value="">default</option></select>
+        </label>
+        <label class="field">Model
+          <select id="fModel" disabled><option value="">default</option></select>
+        </label>
+      </div>
       <label class="check"><input type="checkbox" id="fNotify"> Desktop notification on completion</label>
       <label class="field">Prompt
         <textarea id="fPrompt" required placeholder="Summarize today's changes."></textarea>
@@ -316,42 +323,65 @@ function populateProjects(selected) {
   if (selected) sel.value = selected;
 }
 
+let modelGroups = new Map();
+
+function fillModelNames(provider, selectedModel) {
+  const mSel = byId('fModel');
+  mSel.replaceChildren();
+  if (!provider) {
+    const opt = document.createElement('option');
+    opt.value = '';
+    opt.textContent = 'default';
+    mSel.appendChild(opt);
+    mSel.disabled = true;
+    mSel.value = '';
+    return;
+  }
+  mSel.disabled = false;
+  const list = [...(modelGroups.get(provider) || [])];
+  if (selectedModel && !list.includes(selectedModel)) list.unshift(selectedModel);
+  for (const name of list) {
+    const opt = document.createElement('option');
+    opt.value = `${provider}/${name}`;
+    opt.textContent = name;
+    mSel.appendChild(opt);
+  }
+  mSel.value = selectedModel ? `${provider}/${selectedModel}` : (list[0] ? `${provider}/${list[0]}` : '');
+}
+
 function fillModels(models, selected) {
-  const sel = byId('fModel');
-  sel.replaceChildren();
+  const groups = new Map();
+  for (const full of models || []) {
+    const slash = full.indexOf('/');
+    if (slash <= 0) continue;
+    const prov = full.slice(0, slash);
+    const name = full.slice(slash + 1);
+    if (!groups.has(prov)) groups.set(prov, []);
+    groups.get(prov).push(name);
+  }
+  const selSlash = selected ? selected.indexOf('/') : -1;
+  const selProv = selSlash > 0 ? selected.slice(0, selSlash) : '';
+  const selName = selSlash > 0 ? selected.slice(selSlash + 1) : '';
+  if (selProv && !groups.has(selProv)) groups.set(selProv, selName ? [selName] : []);
+  modelGroups = groups;
+
+  const pSel = byId('fProvider');
+  pSel.replaceChildren();
   const def = document.createElement('option');
   def.value = '';
   def.textContent = 'default';
-  sel.appendChild(def);
-
-  const all = new Set(models || []);
-  if (selected && !all.has(selected)) {
-    const custom = document.createElement('option');
-    custom.value = selected;
-    custom.textContent = selected;
-    sel.appendChild(custom);
+  pSel.appendChild(def);
+  for (const prov of [...groups.keys()].sort()) {
+    const opt = document.createElement('option');
+    opt.value = prov;
+    opt.textContent = `${prov} (${groups.get(prov).length})`;
+    pSel.appendChild(opt);
   }
-  const groups = new Map();
-  for (const m of all) {
-    const slash = m.indexOf('/');
-    const provider = slash > 0 ? m.slice(0, slash) : 'other';
-    if (!groups.has(provider)) groups.set(provider, []);
-    groups.get(provider).push(m);
-  }
-  for (const provider of [...groups.keys()].sort()) {
-    const list = groups.get(provider);
-    const og = document.createElement('optgroup');
-    og.label = `${provider} (${list.length})`;
-    for (const m of list) {
-      const opt = document.createElement('option');
-      opt.value = m;
-      opt.textContent = m.slice(provider.length + 1) || m;
-      og.appendChild(opt);
-    }
-    sel.appendChild(og);
-  }
-  sel.value = selected || '';
+  pSel.value = selProv;
+  fillModelNames(selProv, selName);
 }
+
+byId('fProvider').onchange = () => fillModelNames(byId('fProvider').value, '');
 
 async function loadModels(project, selected) {
   fillModels([], selected);
