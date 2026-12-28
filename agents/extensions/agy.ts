@@ -2,7 +2,7 @@
  * ---
  * name: agy
  * description: Delegate heavy research, multimodal, or multi-step tasks from Pi to the optional agy CLI via stream-json.
- * version: "1.1.1"
+ * version: "1.2.0"
  * updated: "2026.12.28"
  * ---
  */
@@ -55,6 +55,49 @@ function findAgyBinary(): string | undefined {
 		}
 	}
 	return undefined;
+}
+
+function appendAgyUsage(modelName: string, usage: AgyUsage) {
+	const input = typeof usage.input_tokens === "number" ? usage.input_tokens : 0;
+	const output = typeof usage.output_tokens === "number" ? usage.output_tokens : 0;
+	const cacheRead = typeof usage.cache_read_tokens === "number" ? usage.cache_read_tokens : 0;
+	const thinking = typeof usage.thinking_tokens === "number" ? usage.thinking_tokens : 0;
+	const total = typeof usage.total_tokens === "number" ? usage.total_tokens : input + output + cacheRead;
+	if (total === 0) return;
+
+	const provider = modelName.startsWith("claude-")
+		? "anthropic"
+		: modelName.startsWith("gemini-")
+			? "google"
+			: "agy";
+	const project = process.env.HIHI_PROJECT?.trim() || path.basename(process.cwd()) || "unknown";
+	const line = `${JSON.stringify({
+		ts: new Date().toISOString(),
+		project,
+		source: "agy",
+		provider,
+		model: modelName || "default",
+		input,
+		output,
+		cache_read: cacheRead,
+		cache_write: 0,
+		thinking,
+		total,
+		cost: 0,
+	})}\n`;
+
+	const targets = [path.join(process.cwd(), ".hihi", "usage.jsonl")];
+	const globalDir = process.env.HIHI_USAGE_DIR?.trim();
+	if (globalDir) targets.unshift(path.join(globalDir, "usage.jsonl"));
+
+	for (const filePath of targets) {
+		try {
+			fs.mkdirSync(path.dirname(filePath), { recursive: true, mode: 0o700 });
+			fs.appendFileSync(filePath, line, { encoding: "utf8", mode: 0o600 });
+		} catch {
+			// Ignore logging errors so delegation still returns normally
+		}
+	}
 }
 
 function truncateText(text: string, limit: number): string {
@@ -357,6 +400,9 @@ export default function (pi: ExtensionAPI) {
 					}
 
 					const ok = code === 0 && (!finalResult.status || finalResult.status === "SUCCESS");
+					if (finalResult.usage) {
+						appendAgyUsage(params.model || "default", finalResult.usage);
+					}
 					let text = formatResult(finalResult, streamedText);
 					if (!ok && stderrTail.trim()) {
 						text = `${text}\n\nstderr:\n${stderrTail.trim()}`;

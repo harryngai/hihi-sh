@@ -1,13 +1,15 @@
 ---
 name: hihi CLI changelog
 description: User-facing changes to hihi CLI.
-version: "2.6.4"
+version: "2.6.5"
 updated: 2026.12.28
 ---
 
 # hihi CLI changelog
 
 ## Unreleased
+
+- Add `agents/extensions/usage.ts` (and `agy` tool logging in `agy.ts`) to record token usage metadata (no prompts or replies) to both global `~/.local/state/hihi/usage/usage.jsonl` and per-project `.hihi/usage.jsonl`, plus `hihi usage [--project <name>] [--json]` on the host.
 
 - Move optional `agy` CLI management to the host (`hihi install agy`, `hihi update agy`, `hihi agy`) and remove container-side `hihi install agy`. Store credentials, deny rules and sessions in `~/.config/hihi/settings/agy/` (mode `0700`) and the shared Linux binary in `~/.local/state/hihi/opt/agy/agy`, mounting merged `AGENTS.md` and `skills/` read-only.
 - Add optional `agents/extensions/agy.ts` Pi extension to delegate heavy, multimodal, or multi-step tasks directly through the official `agy` CLI via `stream-json` (inactive when `agy` is not installed; defaults to read-only `mode="plan"`), including `effort` selection and `agy_models` for live provider/model discovery.
