@@ -1,7 +1,7 @@
 ---
 name: README.zh-HK.md
 description: hihi 繁體中文（香港）使用指南：在本機隔離工作區內安全運行 AI 代理、Remote 與 OpenAI 相容 /v1/ API。
-version: 2.5.2
+version: 2.5.3
 updated: 2026.12.28
 ---
 
@@ -83,7 +83,7 @@ hihi api                          # 啟動此資料夾的 /v1/ API
 | 指令 | 選項 | 作用 |
 | --- | --- | --- |
 | `hihi` / `hihi start` | `--quick-tunnel`, `--debug` | 如 Hub 未開會自動啟動，並顯示狀態及未配對時的配對 URL / QR（`--quick-tunnel` 臨時繞過固定域名，不修改 `hihi.conf`） |
-| `hihi stop [id\|remote\|all]` | `--debug` | 無參數時停止 Hub 與 Tunnel（保留配對與 API 金鑰）；指定 `id`/`remote` 停止對應容器；`all` 會一併停止全部容器與 Hub（`--debug` 顯示停止耗時） |
+| `hihi stop [hub\|id\|remote\|containers\|all]` | `--debug` | 無參數或 `hub`：停止 Hub 與 Tunnel（保留容器、配對與 API 金鑰）；`id` / `remote` / `containers`：停止對應容器並保留 Hub；`all`：一併停止全部容器與 Hub（`--debug` 顯示停止耗時） |
 | `hihi ls` / `hihi status` | `-v` / `--verbose`, `-w` / `--watch`, `--debug` | 顯示容器、VPN、Remote 與 Hub 狀態（`-v` 資源詳情、`-w` 持續監控） |
 
 #### 2. Workspace（當前資料夾）

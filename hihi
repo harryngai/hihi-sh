@@ -2,7 +2,7 @@
 # ---
 # name: hihi
 # description: Disposable Docker sandbox launcher for CLI agents behind Surfshark WireGuard.
-# version: 2.5.2
+# version: 2.5.3
 # updated: 2026.12.28
 # ---
 set -euo pipefail
@@ -685,14 +685,14 @@ show_unmanaged_containers() {
 stop_containers() {
     local target="${1:-}" rows cid name id remote_flag dir kind count=0 t0 t_all=$SECONDS
     target=${target#hihi-cli-}; target=${target#hihi-gw-}; target=${target#hihi-browser-}
-    [[ "$target" =~ ^(all|remote|[0-9]{5})$ ]] || die "Usage: hihi stop <id|remote|all>"
+    [[ "$target" =~ ^(all|containers|remote|[0-9]{5})$ ]] || die "Usage: hihi stop [hub|id|remote|containers|all]"
     rows=$(docker ps -a --no-trunc --filter "label=$owner_label" \
         --format '{{.ID}} {{.Names}} {{.Label "hihi.remote"}} {{.Label "hihi.session"}}') || die "cannot list hihi containers"
     for kind in cli browser gw; do
         while read -r cid name remote_flag dir; do
             [[ "$cid" =~ ^[0-9a-f]{64}$ && "$name" =~ ^hihi-$kind-[0-9]{5}$ ]] || continue
             id=${name##*-}
-            [ "$target" = all ] || [ "$target" = "$id" ] || { [ "$target" = remote ] && [ "$remote_flag" = 1 ]; } || continue
+            [ "$target" = all ] || [ "$target" = containers ] || [ "$target" = "$id" ] || { [ "$target" = remote ] && [ "$remote_flag" = 1 ]; } || continue
             t0=$SECONDS
             docker rm -f "$cid" >/dev/null || die "could not stop $name"
             if [ "${debug:-0}" -eq 1 ]; then
@@ -711,10 +711,8 @@ stop_containers() {
     t0=$SECONDS
     prune_sessions || true
     [ "${debug:-0}" -eq 1 ] && printf '[hihi:debug] prune_sessions %ds\n' "$((SECONDS - t0))" >&2 || true
-    t0=$SECONDS
-    [ ! -x "$SHARE_DIR/remote/remote.sh" ] || HIHI_INTERNAL=1 HIHI_STATE_DIR="$STATE_DIR" "$SHARE_DIR/remote/remote.sh" _cleanup
+    # Only stop, stop hub and stop all stop the Hub.
     if [ "${debug:-0}" -eq 1 ]; then
-        printf '[hihi:debug] remote_cleanup %ds\n' "$((SECONDS - t0))" >&2
         printf '[hihi:debug] stop total %ds\n' "$((SECONDS - t_all))" >&2
     fi
 }
@@ -723,7 +721,7 @@ usage() {
     printf '\033[1;35mhihi\033[0m \033[2mv%s\033[0m  local AI Hub & WireGuard-isolated Docker workspaces\n\n' "$HIHI_VERSION"
     printf '\033[1;36mHub:\033[0m\n'
     printf '  \033[1;32mhihi\033[0m / \033[1;32mhihi start\033[0m            Start Hub (if stopped) and show status / QR\n'
-    printf '  \033[1;32mhihi stop\033[0m [id|remote|all]    Stop Hub (or container(s); all stops Hub too)\n'
+    printf '  \033[1;32mhihi stop\033[0m [hub|id|remote|containers|all]  Stop Hub (default) or containers\n'
     printf '  \033[1;32mhihi ls\033[0m (or \033[1;32mstatus\033[0m) [-v|-w]  Show pairs, VPN, and Hub status\n\n'
     printf '\033[1;36mWorkspace (current folder):\033[0m\n'
     printf '  \033[1;32mhihi bash\033[0m                    Open interactive bash in Docker\n'
@@ -1253,14 +1251,15 @@ case "$USE_VPN" in 0|off|OFF|false|FALSE|no|NO) USE_VPN=0 ;; 1|on|ON|true|TRUE|y
 init_hash_cmd
 
 if [ "$mode" = "stop" ]; then
-    [ "${#cli_args[@]}" -le 1 ] || die "Usage: hihi stop [id|remote|all] (no args stops the Hub)"
-    if [ "${#cli_args[@]}" -eq 0 ]; then
+    [ "${#cli_args[@]}" -le 1 ] || die "Usage: hihi stop [hub|id|remote|containers|all]"
+    stop_target="${cli_args[0]:-hub}"
+    if [ "$stop_target" = hub ]; then
         [ -x "$SHARE_DIR/remote/remote.sh" ] || die "remote module not installed"
         HIHI_INTERNAL=1 HIHI_STATE_DIR="$STATE_DIR" "$SHARE_DIR/remote/remote.sh" _stop_hub
         exit 0
     fi
-    stop_containers "${cli_args[0]}"
-    if [ "${cli_args[0]}" = all ] && [ -x "$SHARE_DIR/remote/remote.sh" ]; then
+    stop_containers "$stop_target"
+    if [ "$stop_target" = all ] && [ -x "$SHARE_DIR/remote/remote.sh" ]; then
         HIHI_INTERNAL=1 HIHI_STATE_DIR="$STATE_DIR" "$SHARE_DIR/remote/remote.sh" _stop_hub
     fi
     exit 0
