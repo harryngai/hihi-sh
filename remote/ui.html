@@ -1,7 +1,7 @@
 <!--
 name: ui.html
 description: Mobile-first Pi Chat Web App for hihi --remote.
-version: 2.7.5
+version: 2.7.6
 updated: 2026.12.28
 -->
 <!doctype html>
@@ -140,9 +140,9 @@ updated: 2026.12.28
   }
   .subbar span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   #workspacePath { flex: 1; min-width: 0; cursor: pointer; }
-  .pill.agy-pill { border-color: rgba(192,132,252,0.5); color: #c084fc; }
-  .pill.agy-pill.active { border-color: #c084fc; background: rgba(192,132,252,0.22); color: #e9d5ff; }
-  .mini-select.agy-active { border-color: #c084fc; color: #c084fc; }
+  .pill.agy-pill { border-color: rgba(45,212,191,0.32); color: #5eead4; }
+  .pill.agy-pill.active { border-color: #2dd4bf; background: rgba(45,212,191,0.22); color: #ccfbf1; }
+  .mini-select.agy-active { border-color: #2dd4bf; color: #5eead4; }
   .run-status {
     display: flex; flex: none; align-items: center; justify-content: space-between;
     flex-wrap: wrap; column-gap: 10px; margin: 0 16px; font-size: 12px;
@@ -1902,7 +1902,7 @@ updated: 2026.12.28
         : (!agySticky && currentModel && currentModel.id === m.id && (!currentModel.provider || currentModel.provider === m.provider));
       const btn = document.createElement('button');
       btn.className = 'hist-item' + (isCur ? ' active' : '');
-      const provStyle = isAgy ? ' style="color:#c084fc"' : '';
+      const provStyle = isAgy ? ' style="color:#5eead4"' : '';
       btn.innerHTML = `<div class="mdl-row"><span class="hist-prev">${esc(m.id || m.name || 'model')}</span><span class="mdl-prov"${provStyle}>${esc(m.provider || 'unknown')}</span></div>${m.name && m.name !== m.id ? `<div class="hist-meta" style="margin:2px 0 0">${esc(m.name)}</div>` : ''}`;
       btn.onclick = () => {
         modelModal.classList.remove('open');
