@@ -1,7 +1,7 @@
 <!--
 name: ui.html
 description: Mobile-first Pi Chat Web App for hihi --remote.
-version: 2.7.3
+version: 2.7.4
 updated: 2026.12.28
 -->
 <!doctype html>
@@ -1862,10 +1862,11 @@ updated: 2026.12.28
       }
       const newPill = document.createElement('button');
       newPill.className = 'pill';
-      newPill.textContent = 'New chat';
+      newPill.textContent = 'Reset context';
+      newPill.title = 'Clear agy conversation context (keeps this chat screen)';
       newPill.onclick = () => {
         sendAgyCmd('/agy new');
-        notice('Started a fresh agy conversation.');
+        notice('agy context reset. Next message starts a fresh agy thread.');
       };
       effortPills.appendChild(newPill);
     } else {
