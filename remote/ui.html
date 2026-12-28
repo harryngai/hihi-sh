@@ -1,7 +1,7 @@
 <!--
 name: ui.html
 description: Mobile-first Pi Chat Web App for hihi remote.
-version: 2.7.14
+version: 2.7.15
 updated: 2026.12.28
 -->
 <!doctype html>
@@ -346,6 +346,17 @@ updated: 2026.12.28
   }
   details.tool summary::-webkit-details-marker { display: none; }
   details.tool .tool-body { padding: 0 10px 8px; }
+  details.tool.agy-steps { border-color: rgba(45,212,191,0.32); max-width: 100%; }
+  details.tool.agy-steps summary { color: #5eead4; gap: 8px; }
+  html[data-mode="light"] details.tool.agy-steps summary { color: #0f766e; }
+  .agy-step-hdr { font-family: var(--mono); font-size: 11.5px; color: var(--muted); padding: 0 0 6px; overflow-wrap: anywhere; }
+  .agy-step-list { display: flex; flex-direction: column; gap: 2px; font-family: var(--mono); font-size: 12px; color: var(--muted); }
+  .agy-step-row { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 8px; align-items: baseline; padding: 3px 0; border-top: 1px solid rgba(127,127,127,0.12); }
+  .agy-step-row:first-child { border-top: none; }
+  .agy-step-idx { color: var(--muted); opacity: 0.75; white-space: nowrap; }
+  .agy-step-main { min-width: 0; overflow-wrap: anywhere; color: var(--text); }
+  .agy-step-sub { color: var(--muted); margin-left: 6px; font-size: 11.5px; }
+  .agy-step-meta { white-space: nowrap; color: var(--muted); font-size: 11.5px; }
   .ext-ui {
     background: var(--surface2); border: 1px solid var(--accent); border-radius: 10px;
     padding: 10px 12px; display: flex; flex-direction: column; gap: 8px;
@@ -1723,6 +1734,45 @@ updated: 2026.12.28
     addMessage('error', `<strong>Error:</strong> ${esc(detail || 'Pi could not complete the request.')}`);
   }
 
+  function fmtAgyDur(seconds) {
+    if (typeof seconds !== 'number' || !Number.isFinite(seconds)) return '';
+    return seconds < 10 ? `${seconds.toFixed(1)}s` : `${Math.round(seconds)}s`;
+  }
+
+  function renderAgyStepsCard(details) {
+    const steps = Array.isArray(details?.steps)
+      ? details.steps.filter((s) => s && s.type !== 'user_input')
+      : [];
+    const status = details?.status || '';
+    const dur = fmtAgyDur(details?.duration_seconds);
+    const totalTok = typeof details?.usage?.total_tokens === 'number'
+      ? details.usage.total_tokens.toLocaleString()
+      : '';
+    const leftParts = ['agy'];
+    if (status) leftParts.push(status);
+    if (steps.length) leftParts.push(`${steps.length} step${steps.length === 1 ? '' : 's'}`);
+    const rightParts = [];
+    if (dur) rightParts.push(dur);
+    if (totalTok) rightParts.push(`${totalTok} tok`);
+    rightParts.push('▾');
+    const hdrParts = [];
+    if (details?.conversation_id) hdrParts.push(`conversation_id: ${details.conversation_id}`);
+    if (typeof details?.num_turns === 'number') hdrParts.push(`turns: ${details.num_turns}`);
+    if (details?.mode) hdrParts.push(`mode: ${details.mode}`);
+    const rows = steps.map((s) => {
+      const label = s.tool_name || s.type || 'step';
+      const sub = s.tool_summary ? `<span class="agy-step-sub">${esc(s.tool_summary)}</span>` : '';
+      const metaParts = [];
+      const sd = fmtAgyDur(s.duration_seconds);
+      if (sd) metaParts.push(sd);
+      if (typeof s.tokens === 'number') metaParts.push(`${s.tokens.toLocaleString()} tok`);
+      return `<div class="agy-step-row"><span class="agy-step-idx">#${esc(String(s.index ?? '?'))}</span><span class="agy-step-main">${esc(label)}${sub}</span><span class="agy-step-meta">${esc(metaParts.join(' · '))}</span></div>`;
+    }).join('');
+    const hdr = hdrParts.length ? `<div class="agy-step-hdr">${esc(hdrParts.join(' | '))}</div>` : '';
+    const body = rows ? `<div class="agy-step-list">${rows}</div>` : '';
+    return `<details class="tool agy-steps"><summary><span>${esc(leftParts.join(' · '))}</span><span>${esc(rightParts.join(' · '))}</span></summary><div class="tool-body">${hdr}${body}</div></details>`;
+  }
+
   function renderCustomMessage(m, live = false) {
     if (!m || m.display === false) return;
     const txt = extractText(m.content);
@@ -1734,6 +1784,16 @@ updated: 2026.12.28
     }
     const empty = chat.querySelector('.empty');
     if (empty) empty.remove();
+    if (m.customType === 'agy' && m.details && Array.isArray(m.details.steps)) {
+      const hasCard = m.details.steps.some((s) => s && s.type !== 'user_input') || m.details.conversation_id || m.details.status;
+      if (hasCard) addMessage('assistant', renderAgyStepsCard(m.details));
+      const body = typeof m.details.response === 'string' && m.details.response.trim()
+        ? m.details.response
+        : (m.details.error ? `Error: ${m.details.error}` : '');
+      if (body) textMessage('assistant', body, m.timestamp);
+      else if (!hasCard) textMessage('assistant', txt, m.timestamp);
+      return;
+    }
     textMessage('assistant', txt, m.timestamp);
   }
 

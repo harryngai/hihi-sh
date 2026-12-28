@@ -2,7 +2,7 @@
  * ---
  * name: agy
  * description: Delegate tasks or route sticky /agy sessions directly to the official agy CLI via stream-json with step tracking and token usage logging.
- * version: "1.8.2"
+ * version: "1.8.3"
  * updated: "2026.12.28"
  * ---
  */
@@ -36,6 +36,9 @@ interface AgyStep {
 	type: string;
 	state: string;
 	duration_seconds?: number;
+	tool_name?: string;
+	tool_summary?: string;
+	tokens?: number;
 }
 
 interface AgyResult {
@@ -68,6 +71,8 @@ interface AgyRunOutcome {
 		num_turns?: number;
 		usage?: AgyUsage;
 		steps: AgyStep[];
+		response?: string;
+		error?: string;
 	};
 }
 
@@ -136,13 +141,52 @@ function fmtDur(seconds?: number): string {
 	return seconds < 10 ? `${seconds.toFixed(1)}s` : `${Math.round(seconds)}s`;
 }
 
+function extractToolSummary(toolInfo: Record<string, unknown> | undefined): string | undefined {
+	if (!toolInfo) return undefined;
+	const params = toolInfo.parameters;
+	if (!params || typeof params !== "object" || Array.isArray(params)) return undefined;
+	const p = params as Record<string, unknown>;
+	const preferredKeys = [
+		"toolSummary",
+		"CommandLine",
+		"Path",
+		"AbsolutePath",
+		"TargetFile",
+		"Query",
+		"Url",
+		"SearchPath",
+		"DirectoryPath",
+		"Prompt",
+		"Description",
+	];
+	let raw = "";
+	for (const key of preferredKeys) {
+		if (typeof p[key] === "string" && p[key].trim()) {
+			raw = p[key];
+			break;
+		}
+	}
+	if (!raw) {
+		for (const val of Object.values(p)) {
+			if (typeof val === "string" && val.trim()) {
+				raw = val;
+				break;
+			}
+		}
+	}
+	if (!raw) return undefined;
+	const oneLine = raw.replace(/\s+/g, " ").trim();
+	return oneLine.length > 120 ? `${oneLine.slice(0, 117)}...` : oneLine;
+}
+
 function formatStepsSummary(steps: AgyStep[]): string {
 	const interesting = steps.filter((s) => s.type !== "user_input");
 	if (!interesting.length) return "";
 	const tail = interesting.slice(-MAX_STEP_SUMMARY);
 	const parts = tail.map((s) => {
 		const dur = fmtDur(s.duration_seconds);
-		return `#${s.index} ${s.type}${dur ? ` (${dur})` : ""}`;
+		const label = s.tool_name || s.type;
+		return `#${s.index} ${label}${dur ? ` (${dur})` : ""}`;
 	});
 	const prefix = interesting.length > tail.length ? `... (${interesting.length - tail.length} earlier), ` : "";
 	return `steps: ${prefix}${parts.join(" -> ")}`;
@@ -333,6 +377,22 @@ function runAgy(
 				const stepType = typeof su.step_type === "string" ? su.step_type : "step";
 				const stepState = typeof su.state === "string" ? su.state : "";
 				const stepDur = typeof su.duration_seconds === "number" ? su.duration_seconds : undefined;
+				const toolInfo =
+					su.tool_info && typeof su.tool_info === "object" && !Array.isArray(su.tool_info)
+						? (su.tool_info as Record<string, unknown>)
+						: undefined;
+				const toolName =
+					typeof su.tool_name === "string" && su.tool_name.trim()
+						? su.tool_name.trim()
+						: typeof toolInfo?.name === "string" && toolInfo.name.trim()
+							? toolInfo.name.trim()
+							: undefined;
+				const toolSummary = extractToolSummary(toolInfo);
+				const stepUsage =
+					su.usage && typeof su.usage === "object" && !Array.isArray(su.usage)
+						? (su.usage as Record<string, unknown>)
+						: undefined;
+				const stepTokens = typeof stepUsage?.total_tokens === "number" ? stepUsage.total_tokens : undefined;
 				if (idx !== undefined) {
 					const prev = stepMap.get(idx);
 					stepMap.set(idx, {
@@ -340,6 +400,9 @@ function runAgy(
 						type: stepType || prev?.type || "step",
 						state: stepState || prev?.state || "",
 						duration_seconds: stepDur ?? prev?.duration_seconds,
+						tool_name: toolName ?? prev?.tool_name,
+						tool_summary: toolSummary ?? prev?.tool_summary,
+						tokens: stepTokens ?? prev?.tokens,
 					});
 				}
 				if (typeof su.text_delta === "string") {
@@ -347,8 +410,9 @@ function runAgy(
 					emitProgress(`agy (${opts.mode}) step #${idx ?? "?"} writing...`);
 				} else if (stepType !== "user_input") {
 					const dur = fmtDur(stepDur);
+					const label = toolName || stepType;
 					emitProgress(
-						`agy (${opts.mode}) step #${idx ?? "?"} ${stepType}${stepState ? ` (${stepState}${dur ? ` ${dur}` : ""})` : ""}`,
+						`agy (${opts.mode}) step #${idx ?? "?"} ${label}${stepState ? ` (${stepState}${dur ? ` ${dur}` : ""})` : ""}`,
 						stepState === "DONE",
 					);
 				}
@@ -430,6 +494,7 @@ function runAgy(
 			if (finalResult.usage) {
 				appendAgyUsage(opts.model || "default", finalResult.usage);
 			}
+			const cleanBody = (finalResult.response ?? streamedText).trim();
 			let text = formatResult(finalResult, streamedText, steps);
 			if (!ok && stderrTail.trim()) {
 				text = `${text}\n\nstderr:\n${stderrTail.trim()}`;
@@ -446,6 +511,8 @@ function runAgy(
 					num_turns: finalResult.num_turns,
 					usage: finalResult.usage,
 					steps,
+					...(cleanBody ? { response: truncateText(cleanBody, MAX_RESPONSE_CHARS) } : {}),
+					...(finalResult.error ? { error: finalResult.error } : {}),
 				},
 			});
 		};
