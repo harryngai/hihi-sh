@@ -1,7 +1,7 @@
 <!--
 name: ui.html
 description: Mobile-first Pi Chat Web App for hihi remote.
-version: 2.7.15
+version: 2.7.16
 updated: 2026.12.28
 -->
 <!doctype html>
@@ -1773,6 +1773,15 @@ updated: 2026.12.28
     return `<details class="tool agy-steps"><summary><span>${esc(leftParts.join(' · '))}</span><span>${esc(rightParts.join(' · '))}</span></summary><div class="tool-body">${hdr}${body}</div></details>`;
   }
 
+  function extractAgyBody(txt) {
+    const lines = txt.split('\n');
+    let i = 0;
+    if (i < lines.length && /^(?:status|conversation_id|turns|time|tokens):\s/.test(lines[i])) i++;
+    if (i < lines.length && /^steps:\s/.test(lines[i])) i++;
+    while (i < lines.length && !lines[i].trim()) i++;
+    return lines.slice(i).join('\n').trim();
+  }
+
   function renderCustomMessage(m, live = false) {
     if (!m || m.display === false) return;
     const txt = extractText(m.content);
@@ -1789,9 +1798,8 @@ updated: 2026.12.28
       if (hasCard) addMessage('assistant', renderAgyStepsCard(m.details));
       const body = typeof m.details.response === 'string' && m.details.response.trim()
         ? m.details.response
-        : (m.details.error ? `Error: ${m.details.error}` : '');
+        : (m.details.error ? `Error: ${m.details.error}` : (hasCard ? extractAgyBody(txt) : txt));
       if (body) textMessage('assistant', body, m.timestamp);
-      else if (!hasCard) textMessage('assistant', txt, m.timestamp);
       return;
     }
     textMessage('assistant', txt, m.timestamp);
