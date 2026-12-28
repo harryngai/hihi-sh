@@ -1,7 +1,7 @@
 <!--
 name: schedule.html
 description: Mobile-friendly schedule viewer and editor for hihi Remote (/schedule).
-version: 1.0.0
+version: 1.1.0
 updated: 2026.12.28
 -->
 <!doctype html>
@@ -184,6 +184,7 @@ updated: 2026.12.28
 const byId = (id) => document.getElementById(id);
 let workspaces = [];
 let activeLogId = '';
+let activeView = 'logs';
 let toastTimer;
 
 function toast(msg) {
@@ -272,6 +273,7 @@ function render(tasks) {
       }),
       makeBtn('Edit', '', () => openEdit(t.id)),
       makeBtn('Logs', '', () => openLogs(t.id)),
+      ...(t.out ? [makeBtn('Output', '', () => openOutput(t.id))] : []),
       makeBtn(t.enabled ? 'Pause' : 'Resume', '', async () => {
         try {
           await api('/api/schedules/action', { action: t.enabled ? 'pause' : 'resume', id: t.id });
@@ -377,10 +379,16 @@ byId('editForm').onsubmit = async (e) => {
   }
 };
 
-async function refreshLogs() {
+async function refreshViewer() {
   if (!activeLogId) return;
-  const debug = byId('logDebug').checked ? '1' : '0';
   try {
+    if (activeView === 'output') {
+      const data = await api(`/api/schedules/output?id=${encodeURIComponent(activeLogId)}`);
+      byId('logTitle').textContent = `Output · ${data.path || activeLogId}`;
+      byId('logText').textContent = (data.text || '(empty file)') + (data.truncated ? '\n\n[truncated at 256 KiB]' : '');
+      return;
+    }
+    const debug = byId('logDebug').checked ? '1' : '0';
     const data = await api(`/api/schedules/logs?id=${encodeURIComponent(activeLogId)}&debug=${debug}`);
     byId('logText').textContent = data.text || 'No logs yet.';
   } catch (e) {
@@ -390,10 +398,22 @@ async function refreshLogs() {
 
 function openLogs(id) {
   activeLogId = id;
+  activeView = 'logs';
+  byId('logDebug').parentElement.hidden = false;
   byId('logTitle').textContent = `Logs · ${id}`;
   byId('logText').textContent = 'Loading…';
   byId('logDlg').showModal();
-  refreshLogs();
+  refreshViewer();
+}
+
+function openOutput(id) {
+  activeLogId = id;
+  activeView = 'output';
+  byId('logDebug').parentElement.hidden = true;
+  byId('logTitle').textContent = `Output · ${id}`;
+  byId('logText').textContent = 'Loading…';
+  byId('logDlg').showModal();
+  refreshViewer();
 }
 
 byId('newBtn').onclick = () => openEdit('');
@@ -404,7 +424,7 @@ byId('syncBtn').onclick = async () => {
 byId('refreshBtn').onclick = load;
 byId('editClose').onclick = byId('editCancel').onclick = () => byId('editDlg').close();
 byId('logClose').onclick = () => byId('logDlg').close();
-byId('logRefresh').onclick = byId('logDebug').onchange = refreshLogs;
+byId('logRefresh').onclick = byId('logDebug').onchange = refreshViewer;
 
 load();
 </script>
