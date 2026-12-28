@@ -1,13 +1,15 @@
 ---
 name: hihi CLI changelog
 description: User-facing changes to hihi CLI.
-version: "2.6.15"
+version: "2.6.16"
 updated: 2026.12.28
 ---
 
 # hihi CLI changelog
 
 ## Unreleased
+
+- Integrate `agy` directly as a provider inside the Remote **Select Model** modal (backed by read-only `GET /api/agy-models`), swapping the `Effort` row for `Mode` (`plan`/`execute`) and `New chat` when `agy` is selected, with one-tap switching between Pi and `agy`.
 
 - Handle non-interactive Pi `extension_ui_request` events (`notify`, `setStatus`, etc.) properly in Remote `/chat` instead of rendering them as `Action required` input dialogs with a `Submit` button.
 

@@ -1,7 +1,7 @@
 <!--
 name: ui.html
 description: Mobile-first Pi Chat Web App for hihi --remote.
-version: 2.7.2
+version: 2.7.3
 updated: 2026.12.28
 -->
 <!doctype html>
@@ -140,12 +140,9 @@ updated: 2026.12.28
   }
   .subbar span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   #workspacePath { flex: 1; min-width: 0; cursor: pointer; }
-  .agy-pill-btn {
-    border: 1px solid var(--border); background: var(--surface); color: var(--muted);
-    border-radius: 999px; padding: 4px 10px; font-size: 12px; font-weight: 600; cursor: pointer;
-  }
-  .agy-pill-btn.active { border-color: #c084fc; background: rgba(192,132,252,0.2); color: #c084fc; }
-  .agy-pill-btn:hover { border-color: #c084fc; color: var(--text); }
+  .pill.agy-pill { border-color: rgba(192,132,252,0.5); color: #c084fc; }
+  .pill.agy-pill.active { border-color: #c084fc; background: rgba(192,132,252,0.22); color: #e9d5ff; }
+  .mini-select.agy-active { border-color: #c084fc; color: #c084fc; }
   .run-status {
     display: flex; flex: none; align-items: center; justify-content: space-between;
     flex-wrap: wrap; column-gap: 10px; margin: 0 16px; font-size: 12px;
@@ -848,19 +845,8 @@ updated: 2026.12.28
         <div id="providerPills" class="provider-pills"></div>
       </div>
       <div class="effort-row">
-        <span class="effort-lbl">Effort</span>
+        <span id="effortRowLbl" class="effort-lbl">Effort</span>
         <div id="effortPills" class="provider-pills"></div>
-      </div>
-      <div id="agyModalRow" class="effort-row" hidden>
-        <span class="effort-lbl">agy</span>
-        <div class="provider-pills">
-          <button type="button" id="agyOffBtn" class="agy-pill-btn active">Pi</button>
-          <button type="button" id="agyOnBtn" class="agy-pill-btn">agy</button>
-          <button type="button" id="agyModePlanBtn" class="agy-pill-btn">plan</button>
-          <button type="button" id="agyModeExecBtn" class="agy-pill-btn">execute</button>
-          <button type="button" id="agyModelBtn" class="agy-pill-btn">model</button>
-          <button type="button" id="agyNewBtn" class="agy-pill-btn">new</button>
-        </div>
       </div>
     </div>
     <div id="modelList" class="modal-list"></div>
@@ -1785,8 +1771,46 @@ updated: 2026.12.28
     streamingEl = null;
   }
 
+  let agyModels = [];
+  let agyModelsLoadedFor = '';
+  let agySticky = false;
+  let agyModelId = '';
+  let agyMode = 'plan';
+
+  function hasAgyCommand() {
+    return Boolean(ws && ws.commands && ws.commands.has('agy'));
+  }
+
+  function sendAgyCmd(cmd) {
+    if (!ws || ws.readyState !== 1) return false;
+    ws.send(JSON.stringify({ id: `agy-${Date.now()}`, type: 'prompt', message: cmd, streamingBehavior: 'followUp' }));
+    return true;
+  }
+
+  async function ensureAgyModelsLoaded() {
+    if (!currentContainer || !hasAgyCommand()) return;
+    if (agyModelsLoadedFor === currentContainer && agyModels.length) return;
+    agyModelsLoadedFor = currentContainer;
+    try {
+      const res = await fetch(`/api/agy-models?container=${encodeURIComponent(currentContainer)}`, { cache: 'no-store' });
+      if (!res.ok) return;
+      const data = await res.json();
+      if (Array.isArray(data.models)) {
+        agyModels = data.models;
+        if (modelModal.classList.contains('open')) renderModelModal();
+      }
+    } catch {}
+  }
+
   function renderModelSelect(model) {
     if (model) currentModel = model;
+    if (agySticky) {
+      modelBtn.classList.add('agy-active');
+      modelBtn.textContent = `agy / ${agyModelId || 'default'} · ${agyMode} ▾`;
+      if (modelModal.classList.contains('open')) renderModelModal();
+      return;
+    }
+    modelBtn.classList.remove('agy-active');
     const eff = currentThinkingLevel ? ` · ${currentThinkingLevel}` : '';
     if (currentModel && currentModel.id) {
       const p = currentModel.provider ? `${currentModel.provider} / ` : '';
@@ -1807,26 +1831,55 @@ updated: 2026.12.28
 
   function renderModelModal() {
     const q = (modelSearch.value || '').trim().toLowerCase();
-    const providers = Array.from(new Set(availableModels.map(m => m.provider).filter(Boolean))).sort();
+    const showAgy = hasAgyCommand();
+    if (showAgy && agyModelsLoadedFor !== currentContainer) ensureAgyModelsLoaded();
+
+    const combined = showAgy ? [...availableModels, ...agyModels] : availableModels;
+    const providers = Array.from(new Set(combined.map(m => m.provider).filter(Boolean))).sort();
     providerPills.innerHTML = '';
     for (const p of ['all', ...providers]) {
       const pill = document.createElement('button');
-      pill.className = 'pill' + (selectedProviderFilter === p ? ' active' : '');
+      pill.className = 'pill' + (p === 'agy' ? ' agy-pill' : '') + (selectedProviderFilter === p ? ' active' : '');
       pill.textContent = p === 'all' ? 'All' : p;
       pill.onclick = () => { selectedProviderFilter = p; renderModelModal(); };
       providerPills.appendChild(pill);
     }
 
+    const effortRowLbl = document.getElementById('effortRowLbl');
     effortPills.innerHTML = '';
-    for (const lvl of thinkingLevels) {
-      const pill = document.createElement('button');
-      pill.className = 'pill' + (currentThinkingLevel === lvl ? ' active' : '');
-      pill.textContent = lvl;
-      pill.onclick = () => setThinking(lvl);
-      effortPills.appendChild(pill);
+    if (selectedProviderFilter === 'agy') {
+      if (effortRowLbl) effortRowLbl.textContent = 'Mode';
+      for (const mode of ['plan', 'execute']) {
+        const pill = document.createElement('button');
+        pill.className = 'pill agy-pill' + (agyMode === mode ? ' active' : '');
+        pill.textContent = mode;
+        pill.onclick = () => {
+          agyMode = mode;
+          sendAgyCmd(`/agy mode ${mode}`);
+          renderModelSelect(null);
+        };
+        effortPills.appendChild(pill);
+      }
+      const newPill = document.createElement('button');
+      newPill.className = 'pill';
+      newPill.textContent = 'New chat';
+      newPill.onclick = () => {
+        sendAgyCmd('/agy new');
+        notice('Started a fresh agy conversation.');
+      };
+      effortPills.appendChild(newPill);
+    } else {
+      if (effortRowLbl) effortRowLbl.textContent = 'Effort';
+      for (const lvl of thinkingLevels) {
+        const pill = document.createElement('button');
+        pill.className = 'pill' + (currentThinkingLevel === lvl ? ' active' : '');
+        pill.textContent = lvl;
+        pill.onclick = () => setThinking(lvl);
+        effortPills.appendChild(pill);
+      }
     }
 
-    const filtered = availableModels.filter(m => {
+    const filtered = combined.filter(m => {
       if (selectedProviderFilter !== 'all' && m.provider !== selectedProviderFilter) return false;
       if (!q) return true;
       const hay = `${m.provider || ''} ${m.id || ''} ${m.provider || ''}/${m.id || ''} ${m.name || ''}`.toLowerCase();
@@ -1835,18 +1888,38 @@ updated: 2026.12.28
 
     modelList.innerHTML = '';
     if (!filtered.length) {
-      modelList.innerHTML = '<div style="padding:12px;color:var(--muted)">No matching models.</div>';
+      const msg = selectedProviderFilter === 'agy' && showAgy && !agyModels.length
+        ? 'Loading agy models…'
+        : 'No matching models.';
+      modelList.innerHTML = `<div style="padding:12px;color:var(--muted)">${msg}</div>`;
       return;
     }
     for (const m of filtered) {
-      const isCur = currentModel && currentModel.id === m.id && (!currentModel.provider || currentModel.provider === m.provider);
+      const isAgy = m.provider === 'agy';
+      const isCur = isAgy
+        ? (agySticky && agyModelId === m.id)
+        : (!agySticky && currentModel && currentModel.id === m.id && (!currentModel.provider || currentModel.provider === m.provider));
       const btn = document.createElement('button');
       btn.className = 'hist-item' + (isCur ? ' active' : '');
-      btn.innerHTML = `<div class="mdl-row"><span class="hist-prev">${esc(m.id || m.name || 'model')}</span><span class="mdl-prov">${esc(m.provider || 'unknown')}</span></div>${m.name && m.name !== m.id ? `<div class="hist-meta" style="margin:2px 0 0">${esc(m.name)}</div>` : ''}`;
+      const provStyle = isAgy ? ' style="color:#c084fc"' : '';
+      btn.innerHTML = `<div class="mdl-row"><span class="hist-prev">${esc(m.id || m.name || 'model')}</span><span class="mdl-prov"${provStyle}>${esc(m.provider || 'unknown')}</span></div>${m.name && m.name !== m.id ? `<div class="hist-meta" style="margin:2px 0 0">${esc(m.name)}</div>` : ''}`;
       btn.onclick = () => {
         modelModal.classList.remove('open');
-        if (ws && ws.readyState === 1) {
-          ws.send(JSON.stringify({ id: `mdl-${Date.now()}`, type: 'set_model', provider: m.provider, modelId: m.id }));
+        if (isAgy) {
+          agySticky = true;
+          agyModelId = m.id;
+          sendAgyCmd(`/agy model ${m.id}`);
+          sendAgyCmd('/agy on');
+          renderModelSelect(null);
+        } else {
+          if (agySticky) {
+            agySticky = false;
+            sendAgyCmd('/agy off');
+          }
+          if (ws && ws.readyState === 1) {
+            ws.send(JSON.stringify({ id: `mdl-${Date.now()}`, type: 'set_model', provider: m.provider, modelId: m.id }));
+          }
+          renderModelSelect(null);
         }
       };
       modelList.appendChild(btn);
@@ -2533,40 +2606,10 @@ updated: 2026.12.28
     if (includeFiles) clearImports();
   }
 
-  // agy controls live inside the Select Model modal and only appear when /agy is loaded.
-  const agyModalRow = document.getElementById('agyModalRow');
-  let agySticky = false;
   function syncAgyModal() {
-    if (!agyModalRow) return;
-    const loaded = Boolean(ws && ws.commands && ws.commands.has('agy'));
-    agyModalRow.hidden = !loaded;
+    if (hasAgyCommand()) ensureAgyModelsLoaded();
+    if (modelModal.classList.contains('open')) renderModelModal();
   }
-  (function initAgyModal() {
-    const offBtn = document.getElementById('agyOffBtn');
-    const onBtn = document.getElementById('agyOnBtn');
-    const planBtn = document.getElementById('agyModePlanBtn');
-    const execBtn = document.getElementById('agyModeExecBtn');
-    const modelBtn = document.getElementById('agyModelBtn');
-    const newBtn = document.getElementById('agyNewBtn');
-    if (!offBtn || !onBtn || !planBtn || !execBtn || !modelBtn || !newBtn) return;
-
-    const syncSticky = () => {
-      offBtn.classList.toggle('active', !agySticky);
-      onBtn.classList.toggle('active', agySticky);
-    };
-    const sendCmd = (cmd) => {
-      if (!ws || ws.readyState !== 1) return notice('Connect to a chat session first.');
-      if (!ws.commands || !ws.commands.has('agy')) return notice('agy extension is not loaded. Restart this Remote container.');
-      modelModal.classList.remove('open');
-      ws.send(JSON.stringify({ id: `agy-${Date.now()}`, type: 'prompt', message: cmd, streamingBehavior: 'followUp' }));
-    };
-    offBtn.addEventListener('click', () => { agySticky = false; syncSticky(); sendCmd('/agy off'); });
-    onBtn.addEventListener('click', () => { agySticky = true; syncSticky(); sendCmd('/agy on'); });
-    planBtn.addEventListener('click', () => sendCmd('/agy mode plan'));
-    execBtn.addEventListener('click', () => sendCmd('/agy mode execute'));
-    modelBtn.addEventListener('click', () => sendCmd('/agy model'));
-    newBtn.addEventListener('click', () => sendCmd('/agy new'));
-  })();
 
   sessionSelect.addEventListener('change', () => selectContainer(sessionSelect.value));
 
