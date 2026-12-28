@@ -1,7 +1,7 @@
 <!--
 name: ui.html
 description: Mobile-first Pi Chat Web App for hihi remote.
-version: 2.7.11
+version: 2.7.12
 updated: 2026.12.28
 -->
 <!doctype html>
@@ -151,6 +151,7 @@ updated: 2026.12.28
     flex-wrap: wrap; column-gap: 10px; margin: 0 16px; font-size: 12px;
   }
   #statusText { color: var(--accent); padding-block: 3px; }
+  #statusText.agy-status { color: #5eead4; }
   #statusText:empty { display: none; }
   #contextUsage {
     padding: 4px 0; border: 0; background: none; font: inherit; font-variant-numeric: tabular-nums;
@@ -160,6 +161,7 @@ updated: 2026.12.28
   #contextUsage.warn { color: var(--warn); }
   #contextUsage.high { color: var(--err); }
   html[data-mode="light"] #statusText { color: var(--inline-code-fg); }
+  html[data-mode="light"] #statusText.agy-status { color: #0f766e; }
   html[data-mode="light"] #contextUsage.warn { color: #935500; }
   html[data-mode="light"] #contextUsage.high { color: #b42318; }
   .chat-pane { position: relative; flex: 1; min-height: 0; }
@@ -1200,6 +1202,7 @@ updated: 2026.12.28
     sendBtn.title = manual ? 'Wait for compaction to finish' : busy ? 'Queue a follow-up' : 'Send';
     const status = compaction ? (manual ? 'compacting…' : 'auto-compacting…')
       : retrying ? 'retrying…' : running ? 'thinking…' : '';
+    statusText.classList.remove('agy-status');
     statusText.textContent = [status, queued ? queued + ' queued' : ''].filter(Boolean).join(' · ');
   }
 
@@ -2213,7 +2216,9 @@ updated: 2026.12.28
     }
     if (req.method === 'setStatus') {
       if (statusText && req.statusText !== undefined) {
-        statusText.textContent = req.statusText || '';
+        const clean = String(req.statusText || '').replace(/\x1b\[[0-9;]*m/g, '');
+        statusText.textContent = clean;
+        statusText.classList.toggle('agy-status', Boolean(clean) && req.statusKey === 'agy');
       }
       return;
     }

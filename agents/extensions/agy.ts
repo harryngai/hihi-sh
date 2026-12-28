@@ -2,7 +2,7 @@
  * ---
  * name: agy
  * description: Delegate tasks or route sticky /agy sessions directly to the official agy CLI via stream-json with step tracking and token usage logging.
- * version: "1.8.0"
+ * version: "1.8.1"
  * updated: "2026.12.28"
  * ---
  */
@@ -651,10 +651,13 @@ export default function (pi: ExtensionAPI) {
 		busy: false,
 	};
 
+	const styleStatus = (s: string) =>
+		process.stdout.isTTY && !process.env.NO_COLOR ? `\x1b[38;2;94;234;212m${s}\x1b[0m` : s;
+
 	const updateStatus = (ctx: ExtensionContext, text?: string) => {
 		try {
-			if (text) ctx.ui.setStatus("agy", text);
-			else if (state.sticky) ctx.ui.setStatus("agy", `agy:ON (${state.mode}${state.model ? ` · ${state.model}` : ""})`);
+			if (text) ctx.ui.setStatus("agy", styleStatus(text));
+			else if (state.sticky) ctx.ui.setStatus("agy", styleStatus(`agy:ON (${state.mode}${state.model ? ` · ${state.model}` : ""})`));
 			else ctx.ui.setStatus("agy", undefined);
 		} catch {
 			// UI status may be unavailable in non-interactive modes
