@@ -1,13 +1,15 @@
 ---
 name: hihi CLI changelog
 description: User-facing changes to hihi CLI.
-version: "2.6.7"
+version: "2.6.8"
 updated: 2026.12.28
 ---
 
 # hihi CLI changelog
 
 ## Unreleased
+
+- Upgrade `/agy model`, `/agy mode`, and `/agy effort` pickers to custom TUI selectors supporting `Enter` (session only) and `Ctrl+S` (save as default in `settings.json`), with `[default]` and current markers.
 
 - Add interactive pickers (`ctx.ui.select`) for `/agy mode`, `/agy model`, and `/agy effort`, and persist defaults under `"agy"` in Pi `settings.json` (with `.pi/settings.json` project override support).
 

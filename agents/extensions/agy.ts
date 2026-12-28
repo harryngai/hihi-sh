@@ -2,7 +2,7 @@
  * ---
  * name: agy
  * description: Delegate tasks or route sticky /agy sessions directly to the official agy CLI via stream-json with step tracking and token usage logging.
- * version: "1.4.0"
+ * version: "1.5.0"
  * updated: "2026.12.28"
  * ---
  */
@@ -519,6 +519,108 @@ function saveUserDefaults(state: AgySessionState): boolean {
 	}
 }
 
+interface PickerResult {
+	value: string;
+	save: boolean;
+}
+
+async function pickWithDefault(
+	ctx: ExtensionContext,
+	title: string,
+	options: Array<{ label: string; value: string; isDefault?: boolean; isCurrent?: boolean }>,
+): Promise<PickerResult | undefined> {
+	if (!options.length) return undefined;
+	if (typeof ctx.ui.custom === "function") {
+		return await ctx.ui.custom<PickerResult | undefined>((tui, theme, _kb, done) => {
+			let idx = Math.max(
+				0,
+				options.findIndex((o) => o.isCurrent),
+			);
+			const maxVisible = 12;
+
+			const fg = (token: string, text: string) => {
+				try {
+					return typeof theme?.fg === "function" ? theme.fg(token as never, text) : text;
+				} catch {
+					return text;
+				}
+			};
+			const bold = (text: string) => {
+				try {
+					return typeof theme?.bold === "function" ? theme.bold(text) : text;
+				} catch {
+					return text;
+				}
+			};
+
+			return {
+				render(width: number): string[] {
+					const lines: string[] = [];
+					const safeW = Math.max(20, width || 80);
+					const clip = (s: string) => (s.length > safeW ? `${s.slice(0, safeW - 1)}…` : s);
+
+					lines.push(bold(clip(title)));
+					let start = 0;
+					if (options.length > maxVisible) {
+						start = Math.max(0, Math.min(idx - Math.floor(maxVisible / 2), options.length - maxVisible));
+					}
+					const end = Math.min(options.length, start + maxVisible);
+					for (let i = start; i < end; i++) {
+						const o = options[i];
+						const cursor = i === idx ? ">" : " ";
+						const tags = [
+							o.isDefault ? "[default]" : "",
+							o.isCurrent ? "*" : "",
+						]
+							.filter(Boolean)
+							.join(" ");
+						const raw = `${cursor} ${o.label}${tags ? `  ${tags}` : ""}`;
+						const row = clip(raw);
+						lines.push(i === idx ? fg("accent", bold(row)) : row);
+					}
+					if (options.length > maxVisible) {
+						lines.push(fg("muted", clip(`  (${idx + 1}/${options.length})`)));
+					}
+					lines.push(fg("muted", clip("↑/↓ move · Enter: session · Ctrl+S: save default · Esc: cancel")));
+					return lines;
+				},
+				invalidate() {},
+				handleInput(data: string) {
+					if (data === "\x1b[A" || data === "\x1bOA" || data === "k") {
+						idx = (idx - 1 + options.length) % options.length;
+						tui.requestRender?.();
+						return;
+					}
+					if (data === "\x1b[B" || data === "\x1bOB" || data === "j") {
+						idx = (idx + 1) % options.length;
+						tui.requestRender?.();
+						return;
+					}
+					if (data === "\r" || data === "\n") {
+						done({ value: options[idx].value, save: false });
+						return;
+					}
+					if (data === "\x13" || data === "\x1b[115;5u") {
+						done({ value: options[idx].value, save: true });
+						return;
+					}
+					if (data === "\x1b" || data === "\x03" || data === "q") {
+						done(undefined);
+					}
+				},
+			};
+		});
+	}
+	if (typeof ctx.ui.select === "function") {
+		const labels = options.map((o) => o.label);
+		const picked = await ctx.ui.select(title, labels);
+		if (!picked) return undefined;
+		const match = options.find((o) => o.label === picked);
+		return match ? { value: match.value, save: false } : undefined;
+	}
+	return undefined;
+}
+
 function formatState(state: AgySessionState): string {
 	return [
 		`agy sticky: ${state.sticky ? "on" : "off"}`,
@@ -535,9 +637,9 @@ function helpText(): string {
 		"/agy on                    Route plain messages directly to agy (0 Pi tokens)",
 		"/agy off                   Return to normal Pi chat",
 		"/agy <prompt>              Send one prompt directly to agy (0 Pi tokens)",
-		"/agy mode [plan|execute]   Pick or set default mode (saved)",
-		"/agy model [id|default]    Pick or set default model (saved)",
-		"/agy effort [level|default] Pick or set default effort (saved)",
+		"/agy mode [plan|execute]   Pick (Enter=session, Ctrl+S=default) or set",
+		"/agy model [id|default]    Pick (Enter=session, Ctrl+S=default) or set",
+		"/agy effort [level|default] Pick (Enter=session, Ctrl+S=default) or set",
 		"/agy models                List live available models from agy",
 		"/agy new                   Reset conversation_id for a fresh agy session",
 		"/agy help                  Show this help",
@@ -648,16 +750,16 @@ export default function (pi: ExtensionAPI) {
 			}
 			if (sub === "mode") {
 				if (!arg) {
-					if (typeof ctx.ui.select === "function") {
-						const picked = await ctx.ui.select("Select default agy mode", ["plan", "execute"]);
-						if (!picked) return;
-						state.mode = picked === "execute" ? "execute" : "plan";
-						saveUserDefaults(state);
-						updateStatus(ctx);
-						notify(ctx, `agy mode saved: ${state.mode}`, "info");
-						return;
-					}
-					notify(ctx, `agy mode: ${state.mode}`, "info");
+					const savedNow = loadSavedDefaults();
+					const picked = await pickWithDefault(ctx, "agy mode", [
+						{ label: "plan", value: "plan", isDefault: (savedNow.mode ?? "plan") === "plan", isCurrent: state.mode === "plan" },
+						{ label: "execute", value: "execute", isDefault: savedNow.mode === "execute", isCurrent: state.mode === "execute" },
+					]);
+					if (!picked) return;
+					state.mode = picked.value === "execute" ? "execute" : "plan";
+					if (picked.save) saveUserDefaults(state);
+					updateStatus(ctx);
+					notify(ctx, `agy mode: ${state.mode}${picked.save ? " (saved as default)" : " (session only)"}`, "info");
 					return;
 				}
 				if (arg !== "plan" && arg !== "execute") {
@@ -677,25 +779,36 @@ export default function (pi: ExtensionAPI) {
 						sendDirect(res.text, { isError: true });
 						return;
 					}
-					const choices = ["default"];
-					const labelMap = new Map<string, string | undefined>([["default", undefined]]);
+					const savedNow = loadSavedDefaults();
+					const options: Array<{ label: string; value: string; isDefault?: boolean; isCurrent?: boolean }> = [
+						{
+							label: "default",
+							value: "default",
+							isDefault: !savedNow.model,
+							isCurrent: !state.model,
+						},
+					];
 					for (const line of res.text.split("\n")) {
-						const id = line.trim().split(/\s+/)[0];
-						if (!id) continue;
 						const label = line.trim();
-						choices.push(label);
-						labelMap.set(label, id);
+						const id = label.split(/\s+/)[0];
+						if (!id) continue;
+						options.push({
+							label,
+							value: id,
+							isDefault: savedNow.model === id,
+							isCurrent: state.model === id,
+						});
 					}
-					if (typeof ctx.ui.select === "function" && choices.length > 1) {
-						const picked = await ctx.ui.select(`Select default agy model (current: ${state.model ?? "default"})`, choices);
-						if (!picked) return;
-						state.model = labelMap.get(picked);
-						saveUserDefaults(state);
-						updateStatus(ctx);
-						notify(ctx, `agy model saved: ${state.model ?? "default"}`, "info");
-						return;
-					}
-					sendDirect(`current model: ${state.model ?? "default"}\n\n${res.text}`);
+					const picked = await pickWithDefault(ctx, `agy model (current: ${state.model ?? "default"})`, options);
+					if (!picked) return;
+					state.model = picked.value === "default" ? undefined : picked.value;
+					if (picked.save) saveUserDefaults(state);
+					updateStatus(ctx);
+					notify(
+						ctx,
+						`agy model: ${state.model ?? "default"}${picked.save ? " (saved as default)" : " (session only)"}`,
+						"info",
+					);
 					return;
 				}
 				state.model = arg === "default" ? undefined : arg;
@@ -706,18 +819,30 @@ export default function (pi: ExtensionAPI) {
 			}
 			if (sub === "effort") {
 				if (!arg) {
-					if (typeof ctx.ui.select === "function") {
-						const picked = await ctx.ui.select(
-							`Select default agy effort (current: ${state.effort ?? "default"})`,
-							["default", ...AGY_EFFORTS],
-						);
-						if (!picked) return;
-						state.effort = picked === "default" ? undefined : (picked as AgyEffort);
-						saveUserDefaults(state);
-						notify(ctx, `agy effort saved: ${state.effort ?? "default"}`, "info");
-						return;
-					}
-					notify(ctx, `agy effort: ${state.effort ?? "default"}`, "info");
+					const savedNow = loadSavedDefaults();
+					const options: Array<{ label: string; value: string; isDefault?: boolean; isCurrent?: boolean }> = [
+						{
+							label: "default",
+							value: "default",
+							isDefault: !savedNow.effort,
+							isCurrent: !state.effort,
+						},
+						...AGY_EFFORTS.map((e) => ({
+							label: e,
+							value: e,
+							isDefault: savedNow.effort === e,
+							isCurrent: state.effort === e,
+						})),
+					];
+					const picked = await pickWithDefault(ctx, `agy effort (current: ${state.effort ?? "default"})`, options);
+					if (!picked) return;
+					state.effort = picked.value === "default" ? undefined : (picked.value as AgyEffort);
+					if (picked.save) saveUserDefaults(state);
+					notify(
+						ctx,
+						`agy effort: ${state.effort ?? "default"}${picked.save ? " (saved as default)" : " (session only)"}`,
+						"info",
+					);
 					return;
 				}
 				if (arg === "default") {
