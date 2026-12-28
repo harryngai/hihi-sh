@@ -1,7 +1,7 @@
 <!--
 name: ui.html
-description: Mobile-first Pi Chat Web App for hihi --remote.
-version: 2.7.10
+description: Mobile-first Pi Chat Web App for hihi remote.
+version: 2.7.11
 updated: 2026.12.28
 -->
 <!doctype html>
@@ -2284,7 +2284,7 @@ updated: 2026.12.28
     if (!container) {
       setNoteSession('');
       dot.className = 'dot err';
-      chatRows.innerHTML = '<div class="empty">No running <code>hihi --remote pi</code> container found.<br><br>Start one on your MacBook with:<br><code>hihi --remote pi</code></div>';
+      chatRows.innerHTML = '<div class="empty">No running <code>hihi remote</code> container found.<br><br>Start one on your MacBook with:<br><code>hihi remote</code></div>';
       return;
     }
 
@@ -2341,11 +2341,11 @@ updated: 2026.12.28
       sessionSelect.innerHTML = '';
       if (!sessions.length) {
         const opt = document.createElement('option');
-        opt.textContent = 'No active --remote pi sessions';
+        opt.textContent = 'No active remote sessions';
         opt.value = '';
         sessionSelect.appendChild(opt);
         currentContainer = '';
-        workspacePath.textContent = 'Run hihi --remote pi in a project';
+        workspacePath.textContent = 'Run hihi remote in a project';
         connectWs('');
         return;
       }
