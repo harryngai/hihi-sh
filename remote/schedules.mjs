@@ -1,7 +1,7 @@
 // ---
 // name: schedules.mjs
 // description: Authenticated Remote API bridge to host schedule/schedule.sh (launchd / cron).
-// version: 1.5.0
+// version: 1.6.0
 // updated: 2026.12.28
 // ---
 import { execFile, spawn } from 'node:child_process';
@@ -21,6 +21,7 @@ const SCHED_CFG_DIR = path.join(CFG_DIR, 'schedules');
 const SCHED_STATE_DIR = path.join(STATE_DIR, 'schedules');
 const ID_RE = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,47}$/;
 const MODEL_RE = /^[a-zA-Z0-9][a-zA-Z0-9_./:+~-]{0,159}$/;
+const THINKING_LEVELS = new Set(['', 'off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max']);
 const MAX_PROMPT_BYTES = 128 * 1024;
 const modelsCache = new Map(); // containerId -> { at, models }
 
@@ -109,6 +110,7 @@ function readConf(id) {
     promptFile: kv.PROMPT_FILE || '',
     vpn: kv.VPN || '',
     model: kv.MODEL || '',
+    thinking: kv.THINKING || '',
     out: kv.OUT || '',
     notify: kv.NOTIFY === '1',
     enabled: kv.ENABLED !== '0',
@@ -234,6 +236,7 @@ export async function handleScheduleRequest(req, res, url, { listWorkspaces, jso
     const prompt = String(body.prompt || '');
     const project = String(body.project || '').trim();
     const model = String(body.model || '').trim();
+    const thinking = String(body.thinking || '').trim();
     const out = sanitizeOut(body.out);
     const notify = Boolean(body.notify);
 
@@ -241,6 +244,7 @@ export async function handleScheduleRequest(req, res, url, { listWorkspaces, jso
     if (!schedule || /[\r\n\0]/.test(schedule) || schedule.length > 80) return jsonRes(res, 400, { error: 'Invalid schedule expression.' });
     if (!prompt.trim() || Buffer.byteLength(prompt) > MAX_PROMPT_BYTES) return jsonRes(res, 400, { error: 'Prompt is required (max 128 KiB).' });
     if (model && !MODEL_RE.test(model)) return jsonRes(res, 400, { error: 'Invalid model identifier.' });
+    if (!THINKING_LEVELS.has(thinking)) return jsonRes(res, 400, { error: 'Invalid effort level.' });
     if (out === null) return jsonRes(res, 400, { error: 'Output path must be relative to the project without "..".' });
 
     const existing = id ? readConf(id) : null;
@@ -272,6 +276,7 @@ export async function handleScheduleRequest(req, res, url, { listWorkspaces, jso
     args.push(promptArg);
     if (id) args.push('--name', id);
     if (model) args.push('--model', model);
+    if (thinking) args.push('--thinking', thinking);
     if (out) args.push('--out', out);
     if (notify) args.push('--notify');
 

@@ -2,7 +2,7 @@
 # ---
 # name: schedule.sh
 # description: Host-side scheduler for hihi (launchd on macOS, cron on Linux).
-# version: 1.24.0
+# version: 1.25.0
 # updated: 2026.12.28
 # ---
 set -euo pipefail
@@ -118,6 +118,7 @@ usage() {
     printf '\033[1;36mOptions (for add):\033[0m\n'
     printf '  %-47s %s\n' "--name <id>" "Custom task ID"
     printf '  %-47s %s\n' "--model <pattern>" "Pass --model to pi"
+    printf '  %-47s %s\n' "--thinking <level>" "Pass --thinking to pi (off|minimal|low|medium|high|xhigh|max)"
     printf '  %-47s %s\n' "--out <file>" "Write output to file (supports %Y%m%d; default: screen on run)"
     printf '  %-47s %s\n' "--notify" "Desktop notification on background completion/failure"
     printf '  (Also respects global hihi --path <dir> and --vpn on|off)\n\n'
@@ -219,7 +220,7 @@ parse_schedule() {
 read_sched_conf() {
     local f="$1" k="" v=""
     SCHED_ID="" SCHED_SCHEDULE="" SCHED_PROJECT="" SCHED_PROMPT=""
-    SCHED_VPN="" SCHED_MODEL="" SCHED_OUT="" SCHED_NOTIFY="0" SCHED_ENABLED="1" SCHED_CREATED=""
+    SCHED_VPN="" SCHED_MODEL="" SCHED_THINKING="" SCHED_OUT="" SCHED_NOTIFY="0" SCHED_ENABLED="1" SCHED_CREATED=""
     [ -r "$f" ] || return 1
     while IFS='=' read -r k v || [ -n "$k" ]; do
         v="${v%$'\r'}"
@@ -230,6 +231,7 @@ read_sched_conf() {
             PROMPT_FILE) SCHED_PROMPT="$v" ;;
             VPN) SCHED_VPN="$v" ;;
             MODEL) SCHED_MODEL="$v" ;;
+            THINKING) SCHED_THINKING="$v" ;;
             OUT) SCHED_OUT="$v" ;;
             NOTIFY) SCHED_NOTIFY="$v" ;;
             ENABLED) SCHED_ENABLED="$v" ;;
@@ -504,7 +506,7 @@ is_os_job_loaded() {
 }
 
 cmd_add() {
-    local sched_raw="" prompt_arg="" custom_name="" model="" out_arg="" notify="0"
+    local sched_raw="" prompt_arg="" custom_name="" model="" thinking="" out_arg="" notify="0"
     local pos=()
     while [ $# -gt 0 ]; do
         case "$1" in
@@ -512,6 +514,8 @@ cmd_add() {
             --name=*) custom_name="${1#*=}"; shift ;;
             --model) [ $# -ge 2 ] || die "--model requires a pattern"; model="$2"; shift 2 ;;
             --model=*) model="${1#*=}"; shift ;;
+            --thinking) [ $# -ge 2 ] || die "--thinking requires a level"; thinking="$2"; shift 2 ;;
+            --thinking=*) thinking="${1#*=}"; shift ;;
             --out) [ $# -ge 2 ] || die "--out requires a file path"; out_arg="$2"; shift 2 ;;
             --out=*) out_arg="${1#*=}"; shift ;;
             --notify) notify="1"; shift ;;
@@ -519,12 +523,13 @@ cmd_add() {
             *) pos+=("$1"); shift ;;
         esac
     done
-    [ "${#pos[@]}" -eq 2 ] || die 'Usage: hihi schedule <schedule> <file|"prompt"> [--name <id>] [--model <pattern>] [--out <file>] [--notify]'
+    [ "${#pos[@]}" -eq 2 ] || die 'Usage: hihi schedule <schedule> <file|"prompt"> [--name <id>] [--model <pattern>] [--thinking <level>] [--out <file>] [--notify]'
     sched_raw="${pos[0]}"
     prompt_arg="${pos[1]}"
     [ -n "$prompt_arg" ] || die "prompt cannot be empty"
 
-    case "$sched_raw$model$out_arg$HIHI_VPN_OPT$PWD" in *$'\n'*|*$'\r'*) die "schedule fields must be single lines" ;; esac
+    case "$sched_raw$model$thinking$out_arg$HIHI_VPN_OPT$PWD" in *$'\n'*|*$'\r'*) die "schedule fields must be single lines" ;; esac
+    case "$thinking" in ""|off|minimal|low|medium|high|xhigh|max) ;; *) die "invalid --thinking '$thinking'" ;; esac
     case "$HIHI_VPN_OPT" in ""|on|off|1|0) ;; *) die "invalid --vpn (expected on or off)" ;; esac
     parse_schedule "$sched_raw" >/dev/null
 
@@ -597,6 +602,7 @@ PROJECT_DIR=$proj_abs
 PROMPT_FILE=$prompt_abs
 VPN=$HIHI_VPN_OPT
 MODEL=$model
+THINKING=$thinking
 OUT=$out_abs
 NOTIFY=$notify
 ENABLED=1
@@ -675,7 +681,7 @@ cmd_ls() {
         if [ "$SCHED_ENABLED" = "0" ]; then os_st="paused"; fi
         printf '  \033[1;36m%-22s\033[0m %-16s OS: %-8s  ' "$SCHED_ID" "$SCHED_SCHEDULE" "$os_st"
         show_run "$SCHED_STATE_DIR/$SCHED_ID"
-        printf '    \033[2m%s  ->  %s%s%s\033[0m\n' "$(short_path "$SCHED_PROJECT")" "$(short_path "$SCHED_PROMPT")" "${SCHED_MODEL:+  [model: $SCHED_MODEL]}" "${SCHED_OUT:+  [out: $(short_path "$SCHED_OUT")]}"
+        printf '    \033[2m%s  ->  %s%s%s%s\033[0m\n' "$(short_path "$SCHED_PROJECT")" "$(short_path "$SCHED_PROMPT")" "${SCHED_MODEL:+  [model: $SCHED_MODEL]}" "${SCHED_THINKING:+  [effort: $SCHED_THINKING]}" "${SCHED_OUT:+  [out: $(short_path "$SCHED_OUT")]}"
     done
     [ "$cnt" -eq 0 ] && printf '  \033[2mnone\033[0m\n'
     printf '\n'
@@ -712,6 +718,7 @@ PROJECT_DIR=$SCHED_PROJECT
 PROMPT_FILE=$SCHED_PROMPT
 VPN=$SCHED_VPN
 MODEL=$SCHED_MODEL
+THINKING=$SCHED_THINKING
 OUT=$SCHED_OUT
 NOTIFY=$SCHED_NOTIFY
 ENABLED=$target
@@ -911,6 +918,7 @@ cmd_run() {
         [ -n "$SCHED_VPN" ] && run_cmd+=(--vpn "$SCHED_VPN")
         run_cmd+=(pi -p --no-session)
         [ -n "$SCHED_MODEL" ] && run_cmd+=(--model "$SCHED_MODEL")
+        [ -n "$SCHED_THINKING" ] && run_cmd+=(--thinking "$SCHED_THINKING")
         run_cmd+=(-- "$prompt_text")
         export HIHI_SCHEDULE_RUN=1
         if [ "$interactive" = 1 ]; then

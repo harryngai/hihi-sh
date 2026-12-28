@@ -1,7 +1,7 @@
 <!--
 name: ui.html
 description: Mobile-first Pi Chat Web App for hihi --remote.
-version: 2.6.0
+version: 2.6.1
 updated: 2026.12.28
 -->
 <!doctype html>
@@ -1310,7 +1310,7 @@ updated: 2026.12.28
       title.textContent = spec.id ? `Schedule proposal: ${spec.id}` : 'Schedule proposal';
       const meta = document.createElement('div');
       meta.className = 'sched-meta';
-      meta.textContent = [spec.schedule, spec.model, spec.out].filter(Boolean).join(' · ');
+      meta.textContent = [spec.schedule, spec.model, spec.thinking, spec.out].filter(Boolean).join(' · ');
       const body = document.createElement('div');
       body.className = 'sched-prompt';
       body.textContent = spec.prompt;

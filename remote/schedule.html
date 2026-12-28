@@ -1,7 +1,7 @@
 <!--
 name: schedule.html
 description: Mobile-friendly schedule viewer and editor for hihi Remote (/schedule).
-version: 1.5.0
+version: 1.6.0
 updated: 2026.12.28
 -->
 <!doctype html>
@@ -149,13 +149,25 @@ updated: 2026.12.28
         <select id="fProject" required></select>
       </label>
       <div class="row2">
-        <label class="field">Provider (optional)
+        <label class="field">Provider
           <select id="fProvider"><option value="">default</option></select>
         </label>
         <label class="field">Model
           <select id="fModel" disabled><option value="">default</option></select>
         </label>
       </div>
+      <label class="field">Effort
+        <select id="fThinking">
+          <option value="">default</option>
+          <option value="off">off</option>
+          <option value="minimal">minimal</option>
+          <option value="low">low</option>
+          <option value="medium">medium</option>
+          <option value="high">high</option>
+          <option value="xhigh">xhigh</option>
+          <option value="max">max</option>
+        </select>
+      </label>
       <label class="check"><input type="checkbox" id="fNotify"> Desktop notification on completion</label>
       <label class="field">Prompt
         <textarea id="fPrompt" required placeholder="Summarize today's changes."></textarea>
@@ -258,6 +270,7 @@ function render(tasks) {
       `when: ${t.schedule}`,
       `project: ${t.project}`,
       t.model ? `model: ${t.model}` : '',
+      t.thinking ? `effort: ${t.thinking}` : '',
       t.out ? `out: ${t.out}` : '',
       t.lastRun ? `last: ${t.lastRun}${t.durationSec !== null ? ` (${t.durationSec}s)` : ''}` : '',
     ].filter(Boolean);
@@ -402,6 +415,7 @@ async function openEdit(id) {
     const proj = workspaces[0]?.workspace || '';
     populateProjects(proj);
     byId('fProject').disabled = false;
+    byId('fThinking').value = '';
     byId('fNotify').checked = false;
     byId('fPrompt').value = '';
     byId('editDlg').showModal();
@@ -416,6 +430,7 @@ async function openEdit(id) {
     byId('fSchedule').value = t.schedule || '';
     populateProjects(t.project || '');
     byId('fProject').disabled = true;
+    byId('fThinking').value = t.thinking || '';
     byId('fNotify').checked = Boolean(t.notify);
     byId('fPrompt').value = t.prompt || '';
     byId('editDlg').showModal();
@@ -436,6 +451,7 @@ byId('editForm').onsubmit = async (e) => {
       schedule: byId('fSchedule').value.trim(),
       project: byId('fProject').value,
       model: byId('fModel').value.trim(),
+      thinking: byId('fThinking').value,
       notify: byId('fNotify').checked,
       prompt: byId('fPrompt').value,
     });

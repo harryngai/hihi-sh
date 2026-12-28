@@ -1,7 +1,7 @@
 // ---
 // name: remote-schedules.test.mjs
 // description: Offline checks for /chat entry, remote Bad Gateway drop, /schedule UI/API and hihi-schedule proposals.
-// version: 1.6.0
+// version: 1.7.0
 // updated: 2026.12.28
 // ---
 import assert from 'node:assert/strict';
@@ -71,6 +71,8 @@ test('Remote drops / and unknown paths for proxied traffic while serving /chat a
   assert.match(sched.body, /hihi · schedules/);
   assert.match(sched.body, /<select id="fProvider">/);
   assert.match(sched.body, /<select id="fModel" disabled>/);
+  assert.match(sched.body, /<select id="fThinking">/);
+  assert.doesNotMatch(sched.body, /Provider \(optional\)/);
 
   // /api/schedules/models returns models list cleanly (fixture returns empty/valid array without error).
   const modelsRes = await rawGet(hub.origin, '/api/schedules/models', { cookie });
@@ -164,6 +166,7 @@ cat "$1" > "${cronFile}"
     schedule: 'daily',
     project: proj,
     model: 'openai-codex/gpt-6.3-astra',
+    thinking: 'high',
     out: 'reports/%Y%m%d.md',
     prompt: 'Summarize changes.',
   });
@@ -171,12 +174,23 @@ cat "$1" > "${cronFile}"
   assert.equal(saved.data.id, 'digest');
   assert.match(fs.readFileSync(cronFile, 'utf8'), /hihi-schedule:digest/);
 
+  const badEffort = await call('POST', '/api/schedules/save', {
+    id: 'bad-effort',
+    schedule: 'daily',
+    project: proj,
+    thinking: 'turbo',
+    prompt: 'hi',
+  });
+  assert.equal(badEffort.status, 400);
+
   const list1 = await call('GET', '/api/schedules');
   assert.equal(list1.data.tasks.length, 1);
   assert.equal(list1.data.tasks[0].enabled, true);
+  assert.equal(list1.data.tasks[0].thinking, 'high');
 
   const got = await call('GET', '/api/schedules/get?id=digest');
   assert.equal(got.data.prompt.trim(), 'Summarize changes.');
+  assert.equal(got.data.thinking, 'high');
 
   // Cross-project schedule ID collision must be rejected (409) without overwriting.
   const otherProj = join(root, 'other-project');
@@ -213,13 +227,14 @@ cat "$1" > "${cronFile}"
   assert.equal((await call('POST', '/api/schedules/action', { action: 'resume', id: 'digest' })).status, 200);
   assert.match(fs.readFileSync(cronFile, 'utf8'), /hihi-schedule:digest/);
   assert.equal((await call('GET', '/api/schedules')).data.tasks[0].enabled, true);
+  assert.equal((await call('GET', '/api/schedules')).data.tasks[0].thinking, 'high');
 
   assert.equal((await call('POST', '/api/schedules/action', { action: 'rm', id: 'digest' })).status, 200);
   assert.equal((await call('GET', '/api/schedules')).data.tasks.length, 0);
 });
 
 test('hihi-schedule emits a validated proposal block for Remote approval', async () => {
-  const { stdout } = await execFileAsync(process.execPath, [helper, '0 9 * * 1-5', 'Check status', '--name', 'morning-check', '--model', 'openai/gpt-5-mini', '--out', 'reports/%Y%m%d.md', '--notify']);
+  const { stdout } = await execFileAsync(process.execPath, [helper, '0 9 * * 1-5', 'Check status', '--name', 'morning-check', '--model', 'openai/gpt-5-mini', '--thinking', 'medium', '--out', 'reports/%Y%m%d.md', '--notify']);
   const m = stdout.match(/```hihi-schedule\n([\s\S]+?)\n```/);
   assert.ok(m, stdout);
   const parsed = JSON.parse(m[1]);
@@ -228,6 +243,7 @@ test('hihi-schedule emits a validated proposal block for Remote approval', async
     schedule: '0 9 * * 1-5',
     prompt: 'Check status',
     model: 'openai/gpt-5-mini',
+    thinking: 'medium',
     out: 'reports/%Y%m%d.md',
     notify: true,
   });
