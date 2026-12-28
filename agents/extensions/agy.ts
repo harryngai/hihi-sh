@@ -2,7 +2,7 @@
  * ---
  * name: agy
  * description: Delegate heavy research, multimodal, or multi-step tasks from Pi to the optional agy CLI via stream-json.
- * version: "1.0.0"
+ * version: "1.1.0"
  * updated: "2026.12.28"
  * ---
  */
@@ -18,6 +18,9 @@ const MAX_TIMEOUT_SECONDS = 1800;
 const MAX_RESPONSE_CHARS = 24000;
 const MAX_STDERR_CHARS = 2000;
 const UPDATE_THROTTLE_MS = 1000;
+
+const AGY_EFFORTS = ["none", "low", "medium", "high", "xhigh", "max"] as const;
+const MODELS_TIMEOUT_MS = 15000;
 
 interface AgyUsage {
 	input_tokens?: number;
@@ -71,19 +74,108 @@ function formatResult(res: AgyResult, fallbackText: string): string {
 	return lines.join("\n").trim() || "No response returned from agy.";
 }
 
+function listAgyModels(agyBin: string, signal?: AbortSignal): Promise<{ text: string; isError: boolean }> {
+	return new Promise((resolve) => {
+		const child = spawn(agyBin, ["models"], {
+			stdio: ["ignore", "pipe", "pipe"],
+			env: { ...process.env, HIHI_AGY_SUBPROCESS: "1" },
+		});
+		let stdout = "";
+		let stderr = "";
+		let settled = false;
+		const timer = setTimeout(() => {
+			if (!settled) {
+				try {
+					child.kill("SIGTERM");
+				} catch {
+					// Already exited
+				}
+			}
+		}, MODELS_TIMEOUT_MS);
+		timer.unref?.();
+
+		const onAbort = () => {
+			try {
+				child.kill("SIGTERM");
+			} catch {
+				// Already exited
+			}
+		};
+		if (signal?.aborted) onAbort();
+		else signal?.addEventListener("abort", onAbort, { once: true });
+
+		child.stdout.setEncoding("utf8");
+		child.stdout.on("data", (c: string) => {
+			stdout += c;
+		});
+		child.stderr.setEncoding("utf8");
+		child.stderr.on("data", (c: string) => {
+			stderr = (stderr + c).slice(-MAX_STDERR_CHARS);
+		});
+
+		const done = (code: number | null, err?: Error) => {
+			if (settled) return;
+			settled = true;
+			clearTimeout(timer);
+			signal?.removeEventListener("abort", onAbort);
+			if (err) {
+				resolve({ text: `Failed to list agy models: ${err.message}`, isError: true });
+				return;
+			}
+			const clean = stdout
+				.split("\n")
+				.map((line) => {
+					const idx = line.lastIndexOf("\r");
+					return (idx === -1 ? line : line.slice(idx + 1)).trim();
+				})
+				.filter(Boolean)
+				.join("\n");
+			if (code !== 0) {
+				const msg = [clean, stderr.trim()].filter(Boolean).join("\n") || `agy models exited with code ${code}`;
+				resolve({ text: msg, isError: true });
+				return;
+			}
+			resolve({
+				text: clean || "No models returned by agy models.",
+				isError: false,
+			});
+		};
+		child.on("error", (err) => done(null, err));
+		child.on("close", (code) => done(code));
+	});
+}
+
 export default function (pi: ExtensionAPI) {
 	const agyBin = findAgyBinary();
 	if (!agyBin) return;
 
 	pi.registerTool({
+		name: "agy_models",
+		label: "List agy models",
+		description:
+			"List all live providers and models available to the official agy CLI for this account (e.g. Gemini, Orchestrator, Claude). Use before passing model or effort to the agy tool.",
+		promptSnippet: "List live models and providers available in agy",
+		parameters: Type.Object({}, { additionalProperties: false }),
+		async execute(_toolCallId, _params, signal) {
+			const res = await listAgyModels(agyBin, signal);
+			return {
+				content: [{ type: "text", text: res.text }],
+				details: {},
+				isError: res.isError,
+			};
+		},
+	});
+
+	pi.registerTool({
 		name: "agy",
 		label: "Delegate to agy",
 		description:
-			"Delegate a heavy, self-contained task to the Antigravity CLI (agy). Use for cross-module research, large PDF/spreadsheet/media inspection, or independent multi-step subtasks. Keep mode='plan' for read-only work and pass mode='execute' only when file edits or commands are intended.",
+			"Delegate a heavy, self-contained task directly to the official Antigravity CLI (agy). Use for cross-module research, large PDF/spreadsheet/media inspection, or independent multi-step subtasks. Call agy_models to inspect all available providers and models. Keep mode='plan' for read-only work and pass mode='execute' only when file edits or commands are intended.",
 		promptSnippet: "Delegate heavy research, multimodal, or multi-step work to agy",
 		promptGuidelines: [
 			"Use agy only for substantial self-contained tasks (broad codebase research, large multimodal files, or heavy multi-step subtasks). Handle simple reads and small edits directly in Pi.",
 			"Always include full task context in prompt because agy cannot see the current Pi conversation.",
+			"Call agy_models if you need the exact provider/model IDs available to this account, and pass optional model and effort (none|low|medium|high|xhigh|max) directly to agy.",
 			"Default to mode='plan' for read-only analysis. Set mode='execute' only when agy should modify files or run commands.",
 		],
 		parameters: Type.Object(
@@ -92,6 +184,7 @@ export default function (pi: ExtensionAPI) {
 				mode: Type.Optional(Type.Union([Type.Literal("plan"), Type.Literal("execute")])),
 				conversation_id: Type.Optional(Type.String({ minLength: 1 })),
 				model: Type.Optional(Type.String({ minLength: 1 })),
+				effort: Type.Optional(Type.Union(AGY_EFFORTS.map((e) => Type.Literal(e)))),
 				timeout_seconds: Type.Optional(
 					Type.Integer({ minimum: 10, maximum: MAX_TIMEOUT_SECONDS }),
 				),
@@ -113,6 +206,9 @@ export default function (pi: ExtensionAPI) {
 			}
 			if (params.model) {
 				args.push("--model", params.model);
+			}
+			if (params.effort) {
+				args.push("--effort", params.effort);
 			}
 			args.push("--print-timeout", `${timeoutSeconds}s`);
 

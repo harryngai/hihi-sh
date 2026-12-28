@@ -1,7 +1,7 @@
 ---
 name: hihi CLI changelog
 description: User-facing changes to hihi CLI.
-version: "2.6.3"
+version: "2.6.4"
 updated: 2026.12.28
 ---
 
@@ -10,7 +10,7 @@ updated: 2026.12.28
 ## Unreleased
 
 - Move optional `agy` CLI management to the host (`hihi install agy`, `hihi update agy`, `hihi agy`) and remove container-side `hihi install agy`. Store credentials, deny rules and sessions in `~/.config/hihi/settings/agy/` (mode `0700`) and the shared Linux binary in `~/.local/state/hihi/opt/agy/agy`, mounting merged `AGENTS.md` and `skills/` read-only.
-- Add optional `agents/extensions/agy.ts` Pi extension to delegate heavy, multimodal, or multi-step tasks to `agy` via `stream-json` (inactive when `agy` is not installed; defaults to read-only `mode="plan"`).
+- Add optional `agents/extensions/agy.ts` Pi extension to delegate heavy, multimodal, or multi-step tasks directly through the official `agy` CLI via `stream-json` (inactive when `agy` is not installed; defaults to read-only `mode="plan"`), including `effort` selection and `agy_models` for live provider/model discovery.
 
 - Move Remote chat UI to `/chat` (with PWA `start_url` and `/pair` redirect updated). Proxied requests to `/` and unknown paths drop the connection (Cloudflare `502 Bad Gateway`), while direct localhost `/` redirects to `/chat`.
 - Add `/schedule` web UI and authenticated `/api/schedules*` endpoints backed directly by `schedule/schedule.sh` (view, create, edit, linked Provider/Model dropdowns with full `pi --list-models` output, run, logs, pause, resume, remove and sync). Add `pause` and `resume` subcommands to `hihi schedule`.
