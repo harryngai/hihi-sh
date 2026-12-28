@@ -1,7 +1,7 @@
 <!--
 name: ui.html
 description: Mobile-first Pi Chat Web App for hihi --remote.
-version: 2.7.1
+version: 2.7.2
 updated: 2026.12.28
 -->
 <!doctype html>
@@ -2097,6 +2097,26 @@ updated: 2026.12.28
   }
 
   function renderExtUi(req) {
+    if (req.method === 'notify') {
+      const msg = req.message || req.title || '';
+      if (msg) notice(msg);
+      return;
+    }
+    if (req.method === 'setStatus') {
+      if (statusText && req.statusText !== undefined) {
+        statusText.textContent = req.statusText || '';
+      }
+      return;
+    }
+    if (req.method === 'setTitle' || req.method === 'setWidget' ||
+        req.method === 'setWorkingMessage' || req.method === 'setWorkingVisible' ||
+        req.method === 'setEditorText') {
+      return;
+    }
+    if (req.method !== 'confirm' && req.method !== 'select' &&
+        req.method !== 'input' && req.method !== 'editor') {
+      return;
+    }
     const box = document.createElement('div');
     box.className = 'ext-ui';
     const title = document.createElement('div');

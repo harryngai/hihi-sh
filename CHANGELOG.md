@@ -1,13 +1,15 @@
 ---
 name: hihi CLI changelog
 description: User-facing changes to hihi CLI.
-version: "2.6.14"
+version: "2.6.15"
 updated: 2026.12.28
 ---
 
 # hihi CLI changelog
 
 ## Unreleased
+
+- Handle non-interactive Pi `extension_ui_request` events (`notify`, `setStatus`, etc.) properly in Remote `/chat` instead of rendering them as `Action required` input dialogs with a `Submit` button.
 
 - Move Remote `agy` controls (`Pi`/`agy`, `plan`/`execute`, `model`, `new`) into the existing **Select Model** modal and show them only when the `/agy` extension command is loaded in the active session.
 
