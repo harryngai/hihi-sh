@@ -2,7 +2,7 @@
 # ---
 # name: hihi
 # description: Disposable Docker sandbox launcher for CLI agents behind Surfshark WireGuard.
-# version: 2.6.0
+# version: 2.6.1
 # updated: 2026.12.28
 # ---
 set -euo pipefail
@@ -811,7 +811,7 @@ install_or_update_agy() {
     [ ! -L "$AGY_BIN_DIR" ] || die "refusing linked agy bin dir: $AGY_BIN_DIR"
     [ ! -L "$AGY_BIN" ] || die "refusing linked agy binary: $AGY_BIN"
     if [ "$action" = normal ] && [ -f "$AGY_BIN" ] && [ -s "$AGY_BIN" ] && [ -x "$AGY_BIN" ]; then
-        printf '[hihi] Using cached agy CLI\n' >&2
+        printf '\033[1;32m[hihi]\033[0m Using cached agy CLI\n\n' >&2
         return 0
     fi
     mkdir -p "$AGY_BIN_DIR"
