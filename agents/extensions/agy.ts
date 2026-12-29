@@ -2,12 +2,12 @@
  * ---
  * name: agy
  * description: Use the official Antigravity CLI as a Pi provider and delegation tool.
- * version: "2.0.1"
+ * version: "2.1.0"
  * updated: "2026.12.29"
  * ---
  */
 
-import { spawn } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
@@ -105,12 +105,21 @@ function findAgyBinary(): string | undefined {
 	return undefined;
 }
 
+const PREFERRED_TOOL_KEYS = [
+	"toolSummary", "CommandLine", "Path", "AbsolutePath", "TargetFile",
+	"Query", "Url", "SearchPath", "DirectoryPath", "Prompt", "Description",
+];
+
+function nonNeg(value: unknown): number {
+	return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : 0;
+}
+
 function appendAgyUsage(modelName: string, usage: AgyUsage) {
-	const input = typeof usage.input_tokens === "number" ? usage.input_tokens : 0;
-	const output = typeof usage.output_tokens === "number" ? usage.output_tokens : 0;
-	const cacheRead = typeof usage.cache_read_tokens === "number" ? usage.cache_read_tokens : 0;
-	const thinking = typeof usage.thinking_tokens === "number" ? usage.thinking_tokens : 0;
-	const total = typeof usage.total_tokens === "number" ? usage.total_tokens : input + output + cacheRead;
+	const input = nonNeg(usage.input_tokens);
+	const output = nonNeg(usage.output_tokens);
+	const cacheRead = nonNeg(usage.cache_read_tokens);
+	const thinking = nonNeg(usage.thinking_tokens);
+	const total = nonNeg(usage.total_tokens) || input + output + cacheRead;
 	if (total === 0) return;
 
 	const project = process.env.HIHI_PROJECT?.trim() || path.basename(process.cwd()) || "unknown";
@@ -158,38 +167,11 @@ function safeLabel(value: unknown): string {
 }
 
 function extractToolSummary(toolInfo: Record<string, unknown> | undefined): string | undefined {
-	if (!toolInfo) return undefined;
-	const params = toolInfo.parameters;
+	const params = toolInfo?.parameters;
 	if (!params || typeof params !== "object" || Array.isArray(params)) return undefined;
 	const p = params as Record<string, unknown>;
-	const preferredKeys = [
-		"toolSummary",
-		"CommandLine",
-		"Path",
-		"AbsolutePath",
-		"TargetFile",
-		"Query",
-		"Url",
-		"SearchPath",
-		"DirectoryPath",
-		"Prompt",
-		"Description",
-	];
-	let raw = "";
-	for (const key of preferredKeys) {
-		if (typeof p[key] === "string" && p[key].trim()) {
-			raw = p[key];
-			break;
-		}
-	}
-	if (!raw) {
-		for (const val of Object.values(p)) {
-			if (typeof val === "string" && val.trim()) {
-				raw = val;
-				break;
-			}
-		}
-	}
+	const pick = (v: unknown) => (typeof v === "string" && v.trim() ? v : "");
+	const raw = PREFERRED_TOOL_KEYS.map((k) => pick(p[k])).find(Boolean) || Object.values(p).map(pick).find(Boolean);
 	if (!raw) return undefined;
 	const oneLine = raw.replace(/\s+/g, " ").trim();
 	return oneLine.length > 120 ? `${oneLine.slice(0, 117)}...` : oneLine;
@@ -228,82 +210,51 @@ function formatResult(res: AgyResult, fallbackText: string, steps: AgyStep[]): s
 	return lines.join("\n").trim() || "No response returned from agy.";
 }
 
+function applyResultFields(target: AgyResult, src: Record<string, unknown>): boolean {
+	if (typeof src.conversation_id === "string" && CONVERSATION_ID.test(src.conversation_id)) {
+		target.conversation_id = src.conversation_id;
+	}
+	const hasResponse = typeof src.response === "string";
+	if (hasResponse) target.response = src.response as string;
+	if (typeof src.status === "string") target.status = src.status;
+	if (typeof src.error === "string") target.error = src.error;
+	if (typeof src.duration_seconds === "number") target.duration_seconds = src.duration_seconds;
+	if (typeof src.num_turns === "number") target.num_turns = src.num_turns;
+	if (src.usage && typeof src.usage === "object") target.usage = src.usage as AgyUsage;
+	return hasResponse;
+}
+
 function listAgyModels(agyBin: string, signal?: AbortSignal): Promise<{ text: string; isError: boolean }> {
 	return new Promise((resolve) => {
-		const child = spawn(agyBin, ["models"], {
-			stdio: ["ignore", "pipe", "pipe"],
-			env: { ...process.env, HIHI_AGY_SUBPROCESS: "1" },
-		});
-		let stdout = "";
-		let stderr = "";
-		let settled = false;
-		const timer = setTimeout(() => {
-			if (!settled) {
-				try {
-					child.kill("SIGKILL");
-				} catch {
-					// Already exited
+		execFile(
+			agyBin,
+			["models"],
+			{
+				timeout: MODELS_TIMEOUT_MS,
+				maxBuffer: 512 * 1024,
+				killSignal: "SIGKILL",
+				signal,
+				encoding: "utf8",
+				env: { ...process.env, HIHI_AGY_SUBPROCESS: "1" },
+			},
+			(err, stdout, stderr) => {
+				const clean = (stdout || "")
+					.split("\n")
+					.map((line) => {
+						const idx = line.lastIndexOf("\r");
+						return (idx === -1 ? line : line.slice(idx + 1)).trim();
+					})
+					.filter(Boolean)
+					.join("\n");
+				if (err) {
+					const errTail = (stderr || "").slice(-MAX_STDERR_CHARS).trim();
+					const msg = [clean, errTail].filter(Boolean).join("\n") || `Failed to list agy models: ${err.message}`;
+					resolve({ text: msg, isError: true });
+					return;
 				}
-			}
-		}, MODELS_TIMEOUT_MS);
-		timer.unref?.();
-
-		const onAbort = () => {
-			try {
-				child.kill("SIGKILL");
-			} catch {
-				// Already exited
-			}
-		};
-		if (signal?.aborted) onAbort();
-		else signal?.addEventListener("abort", onAbort, { once: true });
-
-		child.stdout.setEncoding("utf8");
-		child.stdout.on("data", (c: string) => {
-			if (stdout.length + c.length > 512 * 1024) {
-				try {
-					child.kill("SIGKILL");
-				} catch {
-					// Already exited
-				}
-			} else {
-				stdout += c;
-			}
-		});
-		child.stderr.setEncoding("utf8");
-		child.stderr.on("data", (c: string) => {
-			stderr = (stderr + c).slice(-MAX_STDERR_CHARS);
-		});
-
-		const done = (code: number | null, err?: Error) => {
-			if (settled) return;
-			settled = true;
-			clearTimeout(timer);
-			signal?.removeEventListener("abort", onAbort);
-			if (err) {
-				resolve({ text: `Failed to list agy models: ${err.message}`, isError: true });
-				return;
-			}
-			const clean = stdout
-				.split("\n")
-				.map((line) => {
-					const idx = line.lastIndexOf("\r");
-					return (idx === -1 ? line : line.slice(idx + 1)).trim();
-				})
-				.filter(Boolean)
-				.join("\n");
-			if (code !== 0) {
-				const msg = [clean, stderr.trim()].filter(Boolean).join("\n") || `agy models exited with code ${code}`;
-				resolve({ text: msg, isError: true });
-				return;
-			}
-			resolve({
-				text: clean || "No models returned by agy models.",
-				isError: false,
-			});
-		};
-		child.on("error", (err) => done(null, err));
-		child.on("close", (code) => done(code));
+				resolve({ text: clean || "No models returned by agy models.", isError: false });
+			},
+		);
 	});
 }
 
@@ -461,29 +412,12 @@ function runAgy(
 				return;
 			}
 			if (evt.event === "result" && evt.result && typeof evt.result === "object") {
-				const r = evt.result as Record<string, unknown>;
 				sawResult = true;
-				if (typeof r.conversation_id === "string" && CONVERSATION_ID.test(r.conversation_id)) {
-					finalResult.conversation_id = r.conversation_id;
-				}
-				if (typeof r.response === "string") finalResult.response = r.response;
-				if (typeof r.status === "string") finalResult.status = r.status;
-				if (typeof r.error === "string") finalResult.error = r.error;
-				if (typeof r.duration_seconds === "number") finalResult.duration_seconds = r.duration_seconds;
-				if (typeof r.num_turns === "number") finalResult.num_turns = r.num_turns;
-				if (r.usage && typeof r.usage === "object") finalResult.usage = r.usage as AgyUsage;
+				applyResultFields(finalResult, evt.result as Record<string, unknown>);
 				await opts.onEvent?.({ event: "result", status: finalResult.status });
 				return;
 			}
-			if (typeof evt.response === "string") {
-				sawResult = true;
-				finalResult.response = evt.response;
-			}
-			if (typeof evt.status === "string") finalResult.status = evt.status;
-			if (typeof evt.error === "string") finalResult.error = evt.error;
-			if (typeof evt.duration_seconds === "number") finalResult.duration_seconds = evt.duration_seconds;
-			if (typeof evt.num_turns === "number") finalResult.num_turns = evt.num_turns;
-			if (evt.usage && typeof evt.usage === "object") finalResult.usage = evt.usage as AgyUsage;
+			if (applyResultFields(finalResult, evt)) sawResult = true;
 		};
 
 		const lines = createInterface({ input: child.stdout, crlfDelay: Infinity });
@@ -623,116 +557,22 @@ function saveUserMode(mode: AgyMode): boolean {
 	}
 }
 
-interface PickerResult {
-	value: string;
-	save: boolean;
-}
-
-async function pickWithDefault(
-	ctx: ExtensionContext,
-	title: string,
-	options: Array<{ label: string; value: string; isDefault?: boolean; isCurrent?: boolean }>,
-): Promise<PickerResult | undefined> {
-	if (!options.length) return undefined;
-	const isInteractiveTty = Boolean(process.stdin.isTTY && process.stdout.isTTY);
-	if (isInteractiveTty && typeof ctx.ui.custom === "function") {
-		return await ctx.ui.custom<PickerResult | undefined>((tui, theme, _kb, done) => {
-			let idx = Math.max(
-				0,
-				options.findIndex((o) => o.isCurrent),
-			);
-			const maxVisible = 12;
-
-			const fg = (token: string, text: string) => {
-				try {
-					return typeof theme?.fg === "function" ? theme.fg(token as never, text) : text;
-				} catch {
-					return text;
-				}
-			};
-			const bold = (text: string) => {
-				try {
-					return typeof theme?.bold === "function" ? theme.bold(text) : text;
-				} catch {
-					return text;
-				}
-			};
-
-			return {
-				render(width: number): string[] {
-					const lines: string[] = [];
-					const safeW = Math.max(20, width || 80);
-					const clip = (s: string) => (s.length > safeW ? `${s.slice(0, safeW - 1)}…` : s);
-
-					lines.push(bold(clip(title)));
-					let start = 0;
-					if (options.length > maxVisible) {
-						start = Math.max(0, Math.min(idx - Math.floor(maxVisible / 2), options.length - maxVisible));
-					}
-					const end = Math.min(options.length, start + maxVisible);
-					for (let i = start; i < end; i++) {
-						const o = options[i];
-						const cursor = i === idx ? ">" : " ";
-						const tags = [
-							o.isDefault ? "[default]" : "",
-							o.isCurrent ? "*" : "",
-						]
-							.filter(Boolean)
-							.join(" ");
-						const raw = `${cursor} ${o.label}${tags ? `  ${tags}` : ""}`;
-						const row = clip(raw);
-						lines.push(i === idx ? fg("accent", bold(row)) : row);
-					}
-					if (options.length > maxVisible) {
-						lines.push(fg("muted", clip(`  (${idx + 1}/${options.length})`)));
-					}
-					lines.push(fg("muted", clip("↑/↓ move · Enter: session · Ctrl+S: save default · Esc: cancel")));
-					return lines;
-				},
-				invalidate() {},
-				handleInput(data: string) {
-					if (data === "\x1b[A" || data === "\x1bOA" || data === "k") {
-						idx = (idx - 1 + options.length) % options.length;
-						tui.requestRender?.();
-						return;
-					}
-					if (data === "\x1b[B" || data === "\x1bOB" || data === "j") {
-						idx = (idx + 1) % options.length;
-						tui.requestRender?.();
-						return;
-					}
-					if (data === "\r" || data === "\n") {
-						done({ value: options[idx].value, save: false });
-						return;
-					}
-					if (data === "\x13" || data === "\x1b[115;5u") {
-						done({ value: options[idx].value, save: true });
-						return;
-					}
-					if (data === "\x1b" || data === "\x03" || data === "q") {
-						done(undefined);
-					}
-				},
-			};
-		});
-	}
-	if (typeof ctx.ui.select === "function") {
-		const labels = options.map((o) => {
-			const tags = [o.isDefault ? "[default]" : "", o.isCurrent ? "*" : ""].filter(Boolean).join(" ");
-			return tags ? `${o.label}  ${tags}` : o.label;
-		});
-		const picked = await ctx.ui.select(title, labels);
-		if (!picked) return undefined;
-		const idx = labels.indexOf(picked);
-		const match = idx >= 0 ? options[idx] : undefined;
-		if (!match) return undefined;
-		let save = false;
-		if (typeof ctx.ui.confirm === "function") {
-			save = await ctx.ui.confirm("Save as default?", `Use "${match.value}" as the default for new sessions?`);
-		}
-		return { value: match.value, save };
-	}
-	return undefined;
+async function pickMode(ctx: ExtensionContext, current: AgyMode): Promise<{ mode: AgyMode; save: boolean } | undefined> {
+	if (typeof ctx.ui?.select !== "function") return undefined;
+	const savedMode = loadSavedDefaults().mode ?? "plan";
+	const modes: AgyMode[] = ["plan", "execute"];
+	const labels = modes.map((m) => {
+		const tags = [savedMode === m ? "[default]" : "", current === m ? "*" : ""].filter(Boolean).join(" ");
+		return tags ? `${m}  ${tags}` : m;
+	});
+	const picked = await ctx.ui.select("agy mode", labels);
+	const idx = picked ? labels.indexOf(picked) : -1;
+	if (idx < 0) return undefined;
+	const mode = modes[idx];
+	const save = typeof ctx.ui.confirm === "function"
+		? await ctx.ui.confirm("Save as default?", `Use "${mode}" as the default for new sessions?`)
+		: false;
+	return { mode, save };
 }
 
 type BranchEntry = ReturnType<ExtensionContext["sessionManager"]["getBranch"]>[number];
@@ -986,12 +826,11 @@ export default async function (pi: ExtensionAPI) {
 					if (lost) output.rawStopReason = LOST_CONVERSATION;
 					else if (sessionCtx) output.responseId = details.conversation_id;
 					if (usage) {
-						const num = (n?: number) => typeof n === "number" && Number.isFinite(n) && n >= 0 ? n : 0;
-						output.usage.input = num(usage.input_tokens);
-						output.usage.output = num(usage.output_tokens);
-						output.usage.cacheRead = num(usage.cache_read_tokens);
-						output.usage.reasoning = num(usage.thinking_tokens);
-						output.usage.totalTokens = num(usage.total_tokens) || output.usage.input + output.usage.output + output.usage.cacheRead;
+						output.usage.input = nonNeg(usage.input_tokens);
+						output.usage.output = nonNeg(usage.output_tokens);
+						output.usage.cacheRead = nonNeg(usage.cache_read_tokens);
+						output.usage.reasoning = nonNeg(usage.thinking_tokens);
+						output.usage.totalTokens = nonNeg(usage.total_tokens) || output.usage.input + output.usage.output + output.usage.cacheRead;
 					}
 					options?.signal?.throwIfAborted();
 					const failure = lost ? "agy could not resume this conversation. The next message will start a new agy conversation."
@@ -1097,13 +936,9 @@ export default async function (pi: ExtensionAPI) {
 			}
 			if (sub === "mode") {
 				if (!arg) {
-					const savedNow = loadSavedDefaults();
-					const picked = await pickWithDefault(ctx, "agy mode", [
-						{ label: "plan", value: "plan", isDefault: (savedNow.mode ?? "plan") === "plan", isCurrent: mode === "plan" },
-						{ label: "execute", value: "execute", isDefault: savedNow.mode === "execute", isCurrent: mode === "execute" },
-					]);
+					const picked = await pickMode(ctx, mode);
 					if (!picked) return;
-					mode = picked.value === "execute" ? "execute" : "plan";
+					mode = picked.mode;
 					const persisted = picked.save && saveUserMode(mode);
 					sync(ctx);
 					notify(ctx, `agy mode: ${mode}${persisted ? " (saved as default)" : " (session only)"}`);
