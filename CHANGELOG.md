@@ -1,13 +1,17 @@
 ---
 name: hihi CLI changelog
 description: User-facing changes to hihi CLI.
-version: "2.6.22"
+version: "2.6.23"
 updated: 2026.12.29
 ---
 
 # hihi CLI changelog
 
 ## Unreleased
+
+## 2.2.1 - 2026.12.29
+
+- Tighten default `agents/AGENTS.md` and `agents/ENVIRONMENT.md` (cutting combined prompt size by ~53%) by merging overlapping rules and moving low-frequency schedule/API manuals to `--help` and tool schemas.
 
 ## 2.2.0 - 2026.12.29
 
