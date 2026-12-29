@@ -1,13 +1,15 @@
 ---
 name: hihi CLI changelog
 description: User-facing changes to hihi CLI.
-version: "2.6.19"
+version: "2.6.20"
 updated: 2026.12.29
 ---
 
 # hihi CLI changelog
 
 ## Unreleased
+
+- Add inline **Rename**, **Download Markdown**, and **Delete** buttons (with open-chat protection) to the Remote **Resume Chat Session** list.
 
 ## 2.1.0 - 2026.12.29
 

@@ -1,12 +1,12 @@
 // ---
 // name: remote-ui.test.mjs
 // description: Remote chat, workspace uploads and simulated Pi WebSocket events.
-// version: 1.24.1
+// version: 1.25.0
 // updated: 2026.12.29
 // ---
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { mkdir, readFile, readdir, stat, symlink, unlink } from 'node:fs/promises';
+import { mkdir, readFile, readdir, stat, symlink, unlink, writeFile } from 'node:fs/promises';
 import { request } from 'node:http';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -18,8 +18,8 @@ const html = readFileSync(new URL('../remote/ui.html', import.meta.url), 'utf8')
 const script = html.match(/<script>([\s\S]*?)<\/script>/)[1];
 
 // Run the page's own message handler without a browser, network or Pi credentials.
-async function openChat() {
-  const rows = [], sent = [], copied = [], uploads = [], fetched = [];
+async function openChat(opts = {}) {
+  const rows = [], sent = [], copied = [], uploads = [], fetched = [], downloads = [];
   const timers = new Set();
   function tick() {
     const pending = [...timers];
@@ -64,8 +64,15 @@ async function openChat() {
   function type(text) { editor.innerText = text; editor.fire('input'); }
   function submit(text) { type(text); el('sendBtn').fire('click'); }
   const window = { ...control(), getSelection: () => null, innerHeight: 760, scrollY: 0, visualViewport: { ...control(), height: 760 } };
+  const body = control();
+  body.appendChild = node => { body.children.push(node); };
   const document = {
-    ...control(), documentElement: control(), createElement: control, getElementById: el,
+    ...control(), body, documentElement: control(), createElement: tag => {
+      const node = control();
+      node.tagName = String(tag || '').toUpperCase();
+      if (node.tagName === 'A') node.click = () => downloads.push({ href: node.href, download: node.download });
+      return node;
+    }, getElementById: el,
     createRange: () => ({ selectNodeContents() {}, setEnd() {}, toString: () => '' }),
   };
   function pick(text, action) {
@@ -83,10 +90,17 @@ async function openChat() {
     document, window, navigator: { clipboard: { writeText: text => copied.push(text) } },
     location: { protocol: 'http:', host: 'localhost' },
     localStorage: { getItem: key => saved.get(key), setItem: (key, value) => saved.set(key, value), removeItem: key => saved.delete(key) },
-    fetch: async url => {
+    fetch: async (url, init) => {
       fetched.push(url);
+      if (opts.fetch) {
+        const custom = await opts.fetch(url, init);
+        if (custom) return custom;
+      }
       return { ok: true, json: async () => ({ sessions: [{ name: 'test' }], importMaxBytes: 32 * 1024 * 1024 }) };
     },
+    prompt: opts.prompt || (() => null),
+    confirm: opts.confirm || (() => false),
+    URL: { createObjectURL: file => `blob:${file?.name || 'file'}`, revokeObjectURL() {} },
     AbortController, DOMException, File, crypto, NodeFilter: { SHOW_TEXT: 4 },
     XMLHttpRequest: class {
       upload = {}; headers = {};
@@ -105,7 +119,7 @@ async function openChat() {
     },
   });
   await new Promise(setImmediate);
-  return { document, window, rows, el, type, submit, pick, sent, copied, uploads, fetched, tick, rpc: event => socket.onmessage({ data: JSON.stringify(event) }) };
+  return { document, window, rows, el, type, submit, pick, sent, copied, uploads, fetched, downloads, tick, rpc: event => socket.onmessage({ data: JSON.stringify(event) }) };
 }
 
 test('paired uploads stream exact bytes and return the final workspace path without overwriting', async t => {
@@ -966,4 +980,124 @@ test('a failure keeps pending text and reports missing details without flagging 
   assert.match(rows[0].innerHTML, /Partial reply/);
   assert.match(rows[1].innerHTML, /Error:/);
   assert.match(rows[2].innerHTML, /Done/);
+});
+
+test('chat session export streams Markdown and delete protects open chats and rejects symlinks', async t => {
+  const { origin, pair, stop, workspace } = await startHub();
+  t.after(stop);
+  const cookie = await pair();
+  const chatDir = join(workspace, '.chat', 'pi');
+  await mkdir(chatDir, { recursive: true });
+  const jsonlA = [
+    JSON.stringify({ type: 'session', id: 's1', timestamp: '2026-12-29T00:00:00Z' }),
+    JSON.stringify({ type: 'message', id: 'm1', parentId: 's1', message: { role: 'user', content: 'Hello Pi' } }),
+    JSON.stringify({ type: 'message', id: 'm2', parentId: 'm1', message: { role: 'assistant', content: [{ type: 'text', text: 'Hi from **agy**' }] } }),
+    JSON.stringify({ type: 'session_info', id: 'n1', parentId: 'm2', name: 'My Chat' }),
+  ].join('\n') + '\n';
+  await writeFile(join(chatDir, 'chat-a.jsonl'), jsonlA);
+  await writeFile(join(chatDir, 'chat-b.jsonl'), jsonlA);
+  await symlink(join(chatDir, 'chat-a.jsonl'), join(chatDir, 'evil.jsonl'));
+
+  const container = 'hihi-cli-00001';
+  const expRes = await fetch(`${origin}/api/chat-sessions/export?container=${container}&file=chat-a.jsonl`, { headers: { cookie } });
+  assert.equal(expRes.status, 200);
+  const exp = await expRes.json();
+  assert.equal(exp.filename, 'My-Chat.md');
+  assert.match(exp.markdown, /^# My Chat \(\d{4}\.\d{2}\.\d{2}\)\n\n## User\n\nHello Pi\n\n---\n\n## Assistant\n\nHi from \*\*agy\*\*\n$/);
+
+  assert.equal((await fetch(`${origin}/api/chat-sessions/export?container=${container}&file=../bad.jsonl`, { headers: { cookie } })).status, 400);
+  assert.equal((await fetch(`${origin}/api/chat-sessions/export?container=${container}&file=evil.jsonl`, { headers: { cookie } })).status, 400);
+  assert.equal((await fetch(`${origin}/api/chat-sessions/export?container=${container}&file=missing.jsonl`, { headers: { cookie } })).status, 404);
+
+  const ws = new WebSocket(`${origin.replace('http:', 'ws:')}/ws?container=${container}&tab=hist-guard-tab`, { headers: { cookie, origin } });
+  t.after(() => ws.close());
+  await new Promise((resolve, reject) => {
+    ws.addEventListener('open', resolve, { once: true });
+    ws.addEventListener('error', reject, { once: true });
+  });
+  ws.send(JSON.stringify({ id: 'sw-1', type: 'switch_session', sessionPath: '/home/hihi/.chat/pi/chat-a.jsonl' }));
+  await delay(60);
+
+  const postDelete = file => fetch(`${origin}/api/chat-sessions/delete`, {
+    method: 'POST',
+    headers: { cookie, origin, 'content-type': 'application/json' },
+    body: JSON.stringify({ container, file }),
+  });
+
+  const conflict = await postDelete('chat-a.jsonl');
+  assert.equal(conflict.status, 409);
+  assert.equal((await postDelete('evil.jsonl')).status, 400);
+  assert.equal((await postDelete('../chat-b.jsonl')).status, 400);
+  assert.equal((await postDelete('chat-b.jsonl')).status, 200);
+  const remaining = await readdir(chatDir);
+  assert.ok(remaining.includes('chat-a.jsonl'));
+  assert.ok(!remaining.includes('chat-b.jsonl'));
+});
+
+test('history rows show rename, download and delete buttons with active-chat protection', async () => {
+  const apiCalls = [];
+  let confirmCalls = 0;
+  let sessionsList = [
+    { file: 'open.jsonl', pathInContainer: '/home/hihi/.chat/pi/open.jsonl', mtime: '2026.12.29 09:00', name: 'Active Chat', preview: 'First' },
+    { file: 'old.jsonl', pathInContainer: '/home/hihi/.chat/pi/old.jsonl', mtime: '2026.12.28 18:00', name: '', preview: 'Older chat' },
+  ];
+  const { el, rpc, downloads } = await openChat({
+    prompt: () => 'Renamed Chat',
+    confirm: () => { confirmCalls++; return true; },
+    fetch: async (url, init) => {
+      if (url.startsWith('/api/chat-sessions?')) {
+        return { ok: true, json: async () => ({ sessions: sessionsList }) };
+      }
+      if (url === '/api/chat-sessions/rename') {
+        apiCalls.push({ url, body: JSON.parse(init.body) });
+        return { ok: true, json: async () => ({ ok: true }) };
+      }
+      if (url.startsWith('/api/chat-sessions/export?')) {
+        apiCalls.push({ url });
+        return { ok: true, json: async () => ({ filename: 'Active-Chat.md', markdown: '# Active Chat\n' }) };
+      }
+      if (url === '/api/chat-sessions/delete') {
+        const body = JSON.parse(init.body);
+        apiCalls.push({ url, body });
+        sessionsList = sessionsList.filter(s => s.file !== body.file);
+        return { ok: true, json: async () => ({ ok: true }) };
+      }
+      return null;
+    },
+  });
+  rpc({ type: 'response', command: 'get_state', success: true, data: { sessionId: 's1', sessionFile: '/home/hihi/.chat/pi/open.jsonl' } });
+  el('historyBtn').fire('click');
+  await delay(10);
+
+  const histRows = el('historyList').children;
+  assert.equal(histRows.length, 2);
+  assert.equal(histRows[0].className, 'hist-row');
+  assert.equal(histRows[0].children.length, 4);
+  const [openBtn, editBtn, dlBtn, openDelBtn] = histRows[0].children;
+  assert.match(openBtn.className, /\bactive\b/);
+  assert.equal(editBtn.title, 'Rename session');
+  assert.equal(dlBtn.title, 'Download Markdown');
+  assert.equal(openDelBtn.title, 'Delete session');
+
+  await editBtn.click();
+  await delay(10);
+  assert.deepEqual(apiCalls[0], { url: '/api/chat-sessions/rename', body: { container: 'test', file: 'open.jsonl', name: 'Renamed Chat' } });
+
+  await dlBtn.click();
+  await delay(10);
+  assert.equal(downloads.length, 1);
+  assert.equal(downloads[0].download, 'Active-Chat.md');
+
+  // Deleting the active chat is blocked immediately without prompting or hitting the API.
+  await openDelBtn.click();
+  assert.equal(confirmCalls, 0);
+  assert.equal(apiCalls.filter(c => c.url === '/api/chat-sessions/delete').length, 0);
+
+  // Deleting an inactive chat prompts and sends POST /api/chat-sessions/delete.
+  const inactiveDelBtn = el('historyList').children[1].children[3];
+  await inactiveDelBtn.click();
+  await delay(10);
+  assert.equal(confirmCalls, 1);
+  assert.deepEqual(apiCalls.at(-1), { url: '/api/chat-sessions/delete', body: { container: 'test', file: 'old.jsonl' } });
+  assert.equal(el('historyList').children.length, 1);
 });

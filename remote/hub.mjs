@@ -1,8 +1,8 @@
 // ---
 // name: hub.mjs
 // description: Zero-dependency HTTP/WebSocket Remote Hub for hihi --remote containers.
-// version: 2.7.4
-// updated: 2026.12.28
+// version: 2.8.0
+// updated: 2026.12.29
 // ---
 
 import http from 'node:http';
@@ -11,6 +11,7 @@ import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { createInterface } from 'node:readline';
 import { pipeline } from 'node:stream/promises';
 import zlib from 'node:zlib';
 import { fileURLToPath } from 'node:url';
@@ -481,6 +482,7 @@ class PiSession {
     this.clients = new Set();
     this.turnStart = 0;
     this.busy = false;
+    this.activeSessionFile = '';
     this.idleTimer = null;
     const { child, output, send } = openPi({ id, interactive: true });
     this.proc = child;
@@ -554,6 +556,8 @@ class PiSession {
         logEvent(`tool: ${obj.toolName || 'tool'}`, this.containerName);
       } else if (obj.type === 'tool_execution_end' && obj.isError) {
         logEvent(`tool error: ${obj.toolName || 'tool'}`, this.containerName);
+      } else if (obj.type === 'response' && obj.command === 'get_state' && obj.success && typeof obj.data?.sessionFile === 'string') {
+        this.activeSessionFile = path.basename(obj.data.sessionFile);
       }
 
     } catch {}
@@ -570,6 +574,11 @@ class PiSession {
     if (this.proc.stdin.writableLength > MAX_WS_PAYLOAD) {
       this.broadcast(JSON.stringify({ type: 'hub_stderr', message: 'Pi is busy. Retry this command.' }));
       return;
+    }
+    if (command?.type === 'switch_session' && typeof command.sessionPath === 'string') {
+      this.activeSessionFile = path.basename(command.sessionPath);
+    } else if (command?.type === 'new_session') {
+      this.activeSessionFile = '';
     }
     this.send(command);
   }
@@ -688,6 +697,103 @@ function getUiHtml(req) {
     };
   }
   return uiHtmlCache.html.replaceAll('__ORIGIN__', requestOrigin(req));
+}
+
+const SESSION_FILE_RE = /^[A-Za-z0-9][A-Za-z0-9._-]*\.jsonl$/;
+const MAX_EXPORT_MARKDOWN_CHARS = 8 * 1024 * 1024;
+
+function isSessionOpen(containerId, file) {
+  for (const s of sessions.values()) {
+    if (s.id === containerId && s.proc && s.activeSessionFile === file) return true;
+  }
+  return false;
+}
+
+function extractSessionText(content) {
+  if (typeof content === 'string') return content;
+  if (!Array.isArray(content)) return '';
+  return content
+    .filter((p) => p && p.type === 'text' && typeof p.text === 'string' && p.text)
+    .map((p) => p.text)
+    .join('\n');
+}
+
+async function exportSessionMarkdown(full, file) {
+  const fd = await fs.promises.open(full, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK);
+  try {
+    const st = await fd.stat();
+    if (!st.isFile()) {
+      const err = new Error('not a session file');
+      err.code = 'EINVAL';
+      throw err;
+    }
+    let name = '';
+    let firstUser = '';
+    const sections = [];
+    let totalChars = 0;
+    let truncated = false;
+    const pushSection = (roleLabel, text) => {
+      const trimmed = text.trim();
+      if (!trimmed || truncated) return;
+      const block = `## ${roleLabel}\n\n${trimmed}`;
+      if (totalChars + block.length > MAX_EXPORT_MARKDOWN_CHARS) {
+        truncated = true;
+        sections.push('_Export truncated due to size limit._');
+        return;
+      }
+      sections.push(block);
+      totalChars += block.length;
+    };
+
+    const stream = fd.createReadStream({ encoding: 'utf8', autoClose: false });
+    const rl = createInterface({ input: stream, crlfDelay: Infinity });
+    try {
+      for await (const line of rl) {
+        if (!line.trim()) continue;
+        let obj;
+        try { obj = JSON.parse(line); } catch { continue; }
+        if (!obj || typeof obj !== 'object') continue;
+        if (obj.type === 'session_info' && typeof obj.name === 'string') {
+          name = obj.name.trim().slice(0, 120);
+        } else if (obj.type === 'message' && obj.message) {
+          const role = obj.message.role;
+          if (role !== 'user' && role !== 'assistant') continue;
+          const txt = extractSessionText(obj.message.content).trim();
+          if (!txt) continue;
+          if (!firstUser && role === 'user') firstUser = txt.replace(/\s+/g, ' ').slice(0, 60);
+          pushSection(role === 'user' ? 'User' : 'Assistant', txt);
+        } else if (obj.type === 'custom_message' && obj.customType === 'agy' && obj.display !== false) {
+          const txt = extractSessionText(obj.content).trim();
+          if (obj.details?.role === 'prompt') {
+            const promptText = txt.replace(/^>\s?/, '').trim();
+            if (!firstUser && promptText) firstUser = promptText.replace(/\s+/g, ' ').slice(0, 60);
+            pushSection('User', promptText);
+          } else {
+            const replyText = typeof obj.details?.response === 'string' && obj.details.response.trim()
+              ? obj.details.response
+              : txt;
+            pushSection('Assistant', replyText);
+          }
+        }
+      }
+    } finally {
+      rl.close();
+      stream.destroy();
+    }
+
+    const dateLabel = new Date(st.mtimeMs).toISOString().slice(0, 10).replace(/-/g, '.');
+    const baseStem = file.replace(/\.jsonl$/, '');
+    const title = name || firstUser || baseStem;
+    const safeName = name
+      ? name.replace(/[\\/:*?"<>|\x00-\x1f]/g, '').replace(/\s+/g, '-').replace(/^\.+/, '').slice(0, 80)
+      : '';
+    const filename = `${safeName || baseStem}.md`;
+    const body = sections.length ? sections.join('\n\n---\n\n') : '_No messages in this session._';
+    const markdown = `# ${title} (${dateLabel})\n\n${body}\n`;
+    return { filename, title, markdown };
+  } finally {
+    await fd.close();
+  }
 }
 
 // A list preview needs the first user message and the latest rename, not
@@ -1230,7 +1336,7 @@ async function handleRequest(req, res, url) {
     const container = String(body.container || '');
     const file = String(body.file || '');
     const nextName = String(body.name || '').trim().slice(0, 120);
-    if (!/^[A-Za-z0-9._-]+\.jsonl$/.test(file)) {
+    if (!SESSION_FILE_RE.test(file)) {
       return jsonRes(res, 400, { error: 'invalid session file' });
     }
     const match = await findContainer(container);
@@ -1262,6 +1368,56 @@ async function handleRequest(req, res, url) {
       return jsonRes(res, 200, { ok: true, name: nextName });
     } catch {
       return jsonRes(res, 500, { error: 'rename failed' });
+    }
+  }
+
+  if (url.pathname === '/api/chat-sessions/export' && req.method === 'GET') {
+    if (!authed) return jsonRes(res, 401, { error: 'unauthorized' });
+    const container = url.searchParams.get('container') || '';
+    const file = url.searchParams.get('file') || '';
+    if (!SESSION_FILE_RE.test(file)) {
+      return jsonRes(res, 400, { error: 'invalid session file' });
+    }
+    const match = await findContainer(container);
+    if (!match) return jsonRes(res, 404, { error: 'container not found' });
+    try {
+      const full = path.join(workspaceDir(match.workspace, '.chat', 'pi'), file);
+      const exported = await exportSessionMarkdown(full, file);
+      return jsonRes(res, 200, exported);
+    } catch (err) {
+      if (err?.code === 'ENOENT') return jsonRes(res, 404, { error: 'session not found' });
+      if (err?.code === 'ELOOP' || err?.code === 'EINVAL') return jsonRes(res, 400, { error: 'invalid session file' });
+      return jsonRes(res, 500, { error: 'export failed' });
+    }
+  }
+
+  if (url.pathname === '/api/chat-sessions/delete' && req.method === 'POST') {
+    if (!authed) return jsonRes(res, 401, { error: 'unauthorized' });
+    let body;
+    try { body = await readJsonBody(req); } catch { return jsonRes(res, 400, { error: 'bad json' }); }
+    const container = String(body.container || '');
+    const file = String(body.file || '');
+    if (!SESSION_FILE_RE.test(file)) {
+      return jsonRes(res, 400, { error: 'invalid session file' });
+    }
+    const match = await findContainer(container);
+    if (!match) return jsonRes(res, 404, { error: 'container not found' });
+    if (isSessionOpen(match.id, file)) {
+      return jsonRes(res, 409, { error: 'This chat is open. Switch to another chat before deleting it.' });
+    }
+    try {
+      const full = path.join(workspaceDir(match.workspace, '.chat', 'pi'), file);
+      const st = await fs.promises.lstat(full);
+      if (!st.isFile()) return jsonRes(res, 400, { error: 'invalid session file' });
+      if (isSessionOpen(match.id, file)) {
+        return jsonRes(res, 409, { error: 'This chat is open. Switch to another chat before deleting it.' });
+      }
+      await fs.promises.unlink(full);
+      logEvent('chat session delete', container);
+      return jsonRes(res, 200, { ok: true, file });
+    } catch (err) {
+      if (err?.code === 'ENOENT') return jsonRes(res, 404, { error: 'session not found' });
+      return jsonRes(res, 500, { error: 'delete failed' });
     }
   }
 
