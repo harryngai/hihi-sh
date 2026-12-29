@@ -1,7 +1,7 @@
 // ---
 // name: agy.test.mjs
 // description: Standalone package discovery, mock official agy CLI, provider, and usage tests.
-// version: 1.0.0
+// version: 1.0.2
 // updated: 2026.12.29
 // ---
 import assert from "node:assert/strict";
@@ -16,10 +16,8 @@ const extRoot = path.dirname(pkgDir);
 const loaderUrl = "/usr/local/lib/node_modules/@earendil-works/pi-coding-agent/dist/core/extensions/loader.js";
 
 function makeTempDir(prefix) {
-	// Container /tmp may be mounted noexec; place mock executable inside workspace.
-	const base = path.join(process.cwd(), ".hihi");
-	fs.mkdirSync(base, { recursive: true });
-	return fs.mkdtempSync(path.join(base, prefix));
+	// Container /tmp may be mounted noexec; place mock executable under a disposable folder.
+	return fs.mkdtempSync(path.join(process.cwd(), `.${prefix}`));
 }
 
 function copyPackageWithMockBin(destPkg, mockBin) {
@@ -156,11 +154,13 @@ test("@hihi-sh/pi-providers auto-discovers both extensions and works cleanly wit
 
 		// 5. Loader check: package manifest entries + onResponse + timeout no-retry + delegation tool appendUsage + usage.ts tool_result
 		process.env.PI_CODING_AGENT_DIR = config;
+		const prevCwd = process.cwd();
 		const { loadExtensions } = await import(loaderUrl);
 		fs.copyFileSync(path.join(extRoot, "usage.ts"), path.join(extDir, "usage.ts"));
 		const prevUsageDir = process.env.HIHI_USAGE_DIR;
 		const usageDir = path.join(dir, "usage-out");
 		process.env.HIHI_USAGE_DIR = usageDir;
+		process.chdir(workDir);
 		try {
 			const loaded = await loadExtensions(
 				[
@@ -216,6 +216,7 @@ test("@hihi-sh/pi-providers auto-discovers both extensions and works cleanly wit
 			const usageRows = fs.readFileSync(path.join(usageDir, "usage.jsonl"), "utf8").trim().split("\n").map(JSON.parse);
 			assert.deepEqual(usageRows.map((r) => [r.source, r.model, r.thinking, r.total]), [["agy", "cli-model", 2, 17]]);
 		} finally {
+			process.chdir(prevCwd);
 			if (prevUsageDir === undefined) delete process.env.HIHI_USAGE_DIR;
 			else process.env.HIHI_USAGE_DIR = prevUsageDir;
 		}
