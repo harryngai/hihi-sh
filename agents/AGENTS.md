@@ -1,13 +1,13 @@
 ---
 name: hihi-agent-rules
 description: Authoritative shared rules for hihi agents across hosts.
-version: "2.0.1"
+version: "2.0.2"
 updated: "2026.12.29"
 ---
 
 # hihi Agent Rules
 
-Shared constraints across hosts and models. Follow the host instruction hierarchy and apply only relevant workflows. Consult `ENVIRONMENT.md` only when the task depends on the local workspace, container runtime, or infrastructure. Use it for execution, not to personalize unrelated answers.
+Shared constraints across hosts and models. Follow the host instruction hierarchy and apply only relevant workflows. Consult `ENVIRONMENT.md` only when the task depends on the local workspace, container runtime, or infrastructure. Treat environment and workspace details as operational context, not as a user profile. Personalize general answers only when explicitly requested.
 
 ## Authorization
 

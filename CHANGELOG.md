@@ -1,13 +1,17 @@
 ---
 name: hihi CLI changelog
 description: User-facing changes to hihi CLI.
-version: "2.6.24"
-updated: 2026.12.29
+version: "2.6.25"
+updated: "2026.12.29"
 ---
 
 # hihi CLI changelog
 
 ## Unreleased
+
+## 2.2.3 - 2026.12.29
+
+- Clarify in `AGENTS.md` that environment and workspace details are operational context rather than a user profile, and personalize general answers only when explicitly requested.
 
 ## 2.2.2 - 2026.12.29
 
