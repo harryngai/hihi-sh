@@ -1,13 +1,15 @@
 ---
 name: hihi CLI changelog
 description: User-facing changes to hihi CLI.
-version: "2.6.18"
+version: "2.6.19"
 updated: 2026.12.29
 ---
 
 # hihi CLI changelog
 
 ## Unreleased
+
+## 2.1.0 - 2026.12.29
 
 - Select Antigravity in Pi’s model picker or hihi Remote. Requests still run through the official `agy` CLI, while Pi saves chat history and reconnects to the agy conversation on resume. Use `/agy mode` to switch between plan and execute, and `/agy clear` to start fresh without deleting chat history.
 
