@@ -1,7 +1,7 @@
 <!--
 name: ui.html
 description: Mobile-first Pi Chat Web App for hihi remote.
-version: 2.9.1
+version: 2.9.2
 updated: 2026.12.29
 -->
 <!doctype html>
@@ -1904,10 +1904,6 @@ updated: 2026.12.29
     streamingEl = null;
   }
 
-  let agyModels = [];
-  let agyModelsLoadedFor = '';
-  let agySticky = false;
-  let agyModelId = '';
   let agyMode = '';
   let agyModeSynced = false;
 
@@ -1920,7 +1916,7 @@ updated: 2026.12.29
   }
 
   function isAgyActive() {
-    return currentModel?.provider === 'agy' || (!hasNativeAgy() && agySticky);
+    return currentModel?.provider === 'agy';
   }
 
   function sendAgyCmd(cmd) {
@@ -1933,22 +1929,6 @@ updated: 2026.12.29
     if (agyModeSynced || running || !hasNativeAgy() || !hasAgyCommand()) return;
     agyModeSynced = true;
     sendAgyCmd('/agy sync');
-  }
-
-  async function ensureAgyModelsLoaded() {
-    if (!modelsLoaded || !currentContainer || !hasAgyCommand() || hasNativeAgy()) return;
-    if (agyModelsLoadedFor === currentContainer && agyModels.length) return;
-    agyModelsLoadedFor = currentContainer;
-    const socket = ws;
-    try {
-      const res = await fetch(`/api/agy-models?container=${encodeURIComponent(currentContainer)}`, { cache: 'no-store' });
-      if (!res.ok) return;
-      const data = await res.json();
-      if (ws === socket && !hasNativeAgy() && Array.isArray(data.models)) {
-        agyModels = data.models;
-        if (modelModal.classList.contains('open')) renderModelModal();
-      }
-    } catch {}
   }
 
   const agyClearBtn = document.getElementById('agyClearBtn');
@@ -1970,8 +1950,7 @@ updated: 2026.12.29
     }
     if (isAgyActive()) {
       modelBtn.classList.add('agy-active');
-      const id = currentModel?.provider === 'agy' ? currentModel.id : agyModelId;
-      const label = `agy / ${id || 'default'}${agyMode ? ` · ${agyMode}` : ''}`;
+      const label = `agy / ${currentModel.id || 'default'}${agyMode ? ` · ${agyMode}` : ''}`;
       modelBtn.textContent = `${label} ▾`;
       modelBtn.title = label;
       if (modelModal.classList.contains('open')) renderModelModal();
@@ -1999,12 +1978,7 @@ updated: 2026.12.29
 
   function renderModelModal() {
     const q = (modelSearch.value || '').trim().toLowerCase();
-    const showAgy = hasAgyCommand();
-    const nativeAgy = hasNativeAgy();
-    if (showAgy && !nativeAgy && agyModelsLoadedFor !== currentContainer) ensureAgyModelsLoaded();
-
-    const combined = showAgy && !nativeAgy ? [...availableModels, ...agyModels] : availableModels;
-    const providers = Array.from(new Set(combined.map(m => m.provider).filter(Boolean))).sort();
+    const providers = Array.from(new Set(availableModels.map(m => m.provider).filter(Boolean))).sort();
     providerPills.innerHTML = '';
     for (const p of ['all', ...providers]) {
       const pill = document.createElement('button');
@@ -2040,7 +2014,7 @@ updated: 2026.12.29
       }
     }
 
-    const filtered = combined.filter(m => {
+    const filtered = availableModels.filter(m => {
       if (selectedProviderFilter !== 'all' && m.provider !== selectedProviderFilter) return false;
       if (!q) return true;
       const hay = `${m.provider || ''} ${m.id || ''} ${m.provider || ''}/${m.id || ''} ${m.name || ''}`.toLowerCase();
@@ -2049,39 +2023,22 @@ updated: 2026.12.29
 
     modelList.innerHTML = '';
     if (!filtered.length) {
-      const msg = selectedProviderFilter === 'agy' && showAgy && !nativeAgy && !agyModels.length
-        ? 'Loading agy models…'
-        : 'No matching models.';
-      modelList.innerHTML = `<div style="padding:12px;color:var(--muted)">${msg}</div>`;
+      modelList.innerHTML = '<div style="padding:12px;color:var(--muted)">No matching models.</div>';
       return;
     }
     for (const m of filtered) {
       const isAgy = m.provider === 'agy';
-      const isCur = isAgy
-        ? (isAgyActive() && (nativeAgy ? currentModel?.id : agyModelId) === m.id)
-        : (!isAgyActive() && currentModel && currentModel.id === m.id && (!currentModel.provider || currentModel.provider === m.provider));
+      const isCur = Boolean(currentModel && currentModel.id === m.id && (!currentModel.provider || currentModel.provider === m.provider));
       const btn = document.createElement('button');
       btn.className = 'hist-item' + (isCur ? ' active' : '');
       const provStyle = isAgy ? ' style="color:#5eead4"' : '';
       btn.innerHTML = `<div class="mdl-row"><span class="hist-prev">${esc(m.id || m.name || 'model')}</span><span class="mdl-prov"${provStyle}>${esc(m.provider || 'unknown')}</span></div>${m.name && m.name !== m.id ? `<div class="hist-meta" style="margin:2px 0 0">${esc(m.name)}</div>` : ''}`;
       btn.onclick = () => {
         modelModal.classList.remove('open');
-        if (isAgy && !nativeAgy) {
-          agySticky = true;
-          agyModelId = m.id;
-          sendAgyCmd(`/agy model ${m.id}`);
-          sendAgyCmd('/agy on');
-          renderModelSelect(null);
-        } else {
-          if (!nativeAgy && agySticky) {
-            agySticky = false;
-            sendAgyCmd('/agy off');
-          }
-          if (ws && ws.readyState === 1) {
-            ws.send(JSON.stringify({ id: `mdl-${Date.now()}`, type: 'set_model', provider: m.provider, modelId: m.id }));
-          }
-          renderModelSelect(null);
+        if (ws && ws.readyState === 1) {
+          ws.send(JSON.stringify({ id: `mdl-${Date.now()}`, type: 'set_model', provider: m.provider, modelId: m.id }));
         }
+        renderModelSelect(null);
       };
       modelList.appendChild(btn);
     }
@@ -2145,7 +2102,6 @@ updated: 2026.12.29
       } else if (ev.command === 'get_available_models' && ev.success && ev.data) {
         availableModels = ev.data.models || [];
         modelsLoaded = true;
-        if (hasNativeAgy()) agySticky = false;
         maybeSyncAgyMode();
         renderModelSelect();
       } else if (ev.command === 'set_model' && ev.success && ev.data) {
@@ -2360,13 +2316,8 @@ updated: 2026.12.29
         }
         const m = clean.match(/^agy:ON\s*\((plan|execute)(?:\s*·\s*([^)]+))?\)$/);
         if (m) {
-          agySticky = !hasNativeAgy();
           agyMode = m[1];
           agyModeSynced = true;
-          agyModelId = (m[2] || '').trim();
-          renderModelSelect(null);
-        } else if (!clean) {
-          agySticky = false;
           renderModelSelect(null);
         }
         if (statusText) {
@@ -2444,11 +2395,8 @@ updated: 2026.12.29
     modelsLoaded = false;
     currentModel = null;
     currentSessionFile = '';
-    agySticky = false;
     agyMode = '';
     agyModeSynced = false;
-    agyModels = [];
-    agyModelsLoadedFor = '';
     closeCommands();
     voice?.connect(null);
     syncSessionStatus();

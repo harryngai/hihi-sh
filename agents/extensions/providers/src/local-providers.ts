@@ -1,9 +1,9 @@
 /**
  * ---
  * name: local-providers
- * description: Preset Ollama and LM Studio providers for Pi in hihi containers, with user/project config and host auto-detection.
- * version: "1.23.0"
- * updated: "2026.12.25"
+ * description: Preset Ollama and LM Studio providers for Pi, with user/project config and host auto-detection.
+ * version: "1.24.0"
+ * updated: "2026.12.29"
  * ---
  */
 
@@ -115,7 +115,7 @@ function readContainerGatewayIp(): string | undefined {
 }
 
 async function resolveDefaultHost(): Promise<string> {
-	const envHostIp = process.env.HIHI_HOST_IP?.trim();
+	const envHostIp = process.env.PI_LOCAL_HOST_IP?.trim() || process.env.HIHI_HOST_IP?.trim();
 	if (envHostIp) return envHostIp;
 	try {
 		await dns.lookup("host.docker.internal");

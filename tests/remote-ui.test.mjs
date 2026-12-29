@@ -1,7 +1,7 @@
 // ---
 // name: remote-ui.test.mjs
 // description: Remote chat, workspace uploads and simulated Pi WebSocket events.
-// version: 1.25.0
+// version: 1.25.1
 // updated: 2026.12.29
 // ---
 import assert from 'node:assert/strict';
@@ -1032,6 +1032,21 @@ test('chat session export streams Markdown and delete protects open chats and re
   const remaining = await readdir(chatDir);
   assert.ok(remaining.includes('chat-a.jsonl'));
   assert.ok(!remaining.includes('chat-b.jsonl'));
+
+  // /api/import-file/delete rejects symlinks and removes regular files cleanly
+  const importDir = join(workspace, '.hihi', 'import');
+  await mkdir(importDir, { recursive: true });
+  await writeFile(join(importDir, 'note.txt'), 'ok');
+  await symlink(join(importDir, 'note.txt'), join(importDir, 'link.txt'));
+  const delImport = name => fetch(`${origin}/api/import-file/delete`, {
+    method: 'POST',
+    headers: { cookie, origin, 'content-type': 'application/json' },
+    body: JSON.stringify({ container, name }),
+  });
+  assert.equal((await delImport('link.txt')).status, 400);
+  assert.equal((await delImport('note.txt')).status, 200);
+  assert.equal((await delImport('note.txt')).status, 200);
+  assert.ok(!(await readdir(importDir)).includes('note.txt'));
 });
 
 test('history rows show rename, download and delete buttons with active-chat protection', async () => {

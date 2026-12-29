@@ -1,8 +1,8 @@
 /**
  * ---
  * name: usage
- * description: Record token usage metadata from Pi turns (including agy provider turns) to both global hihi state and per-project .hihi/usage.jsonl.
- * version: "1.1.0"
+ * description: Record token usage metadata from Pi turns and agy delegation tools to global hihi state and per-project .hihi/usage.jsonl.
+ * version: "1.2.0"
  * updated: "2026.12.29"
  * ---
  */
@@ -119,6 +119,51 @@ export default function (pi: ExtensionAPI) {
 			thinking,
 			total,
 			cost,
+		});
+	});
+
+	pi.on("tool_result", (event) => {
+		const ev = event as {
+			toolName?: string;
+			input?: { model?: unknown };
+			details?: {
+				model?: unknown;
+				usage?: {
+					input_tokens?: unknown;
+					output_tokens?: unknown;
+					cache_read_tokens?: unknown;
+					thinking_tokens?: unknown;
+					total_tokens?: unknown;
+				};
+			};
+		};
+		if (ev.toolName !== "agy" || !ev.details?.usage) return;
+		const u = ev.details.usage;
+		const input = num(u.input_tokens);
+		const output = num(u.output_tokens);
+		const cacheRead = num(u.cache_read_tokens);
+		const thinking = num(u.thinking_tokens);
+		const total = num(u.total_tokens) || input + output + cacheRead;
+		if (total === 0) return;
+
+		const model =
+			(typeof ev.details.model === "string" && ev.details.model.trim()) ||
+			(typeof ev.input?.model === "string" && ev.input.model.trim()) ||
+			"default";
+
+		appendUsage({
+			ts: new Date().toISOString(),
+			project,
+			source: "agy",
+			provider: "agy",
+			model,
+			input,
+			output,
+			cache_read: cacheRead,
+			cache_write: 0,
+			thinking,
+			total,
+			cost: 0,
 		});
 	});
 }

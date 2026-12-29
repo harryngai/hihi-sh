@@ -1,7 +1,7 @@
 // ---
 // name: hub.mjs
 // description: Zero-dependency HTTP/WebSocket Remote Hub for hihi --remote containers.
-// version: 2.8.0
+// version: 2.8.1
 // updated: 2026.12.29
 // ---
 
@@ -1240,34 +1240,6 @@ async function handleRequest(req, res, url) {
     return;
   }
 
-  if (url.pathname === '/api/agy-models') {
-    if (!authed) return jsonRes(res, 401, { error: 'unauthorized' });
-    const match = await findContainer(url.searchParams.get('container') || '');
-    if (!match) return jsonRes(res, 404, { error: 'container not found' });
-    const result = await new Promise((resolve) => {
-      execFile('docker', ['exec', match.id, 'agy', 'models'], { timeout: 15000, maxBuffer: 512 * 1024 }, (err, stdout) => {
-        if (err) {
-          resolve({ available: false, models: [] });
-          return;
-        }
-        const models = [];
-        for (const rawLine of String(stdout || '').split('\n')) {
-          const idx = rawLine.lastIndexOf('\r');
-          const line = (idx === -1 ? rawLine : rawLine.slice(idx + 1)).trim();
-          if (!line) continue;
-          const m = line.match(/^(\S+)\s+(.+)$/);
-          if (m) {
-            models.push({ provider: 'agy', id: m[1], name: m[2].trim() });
-          } else if (/^[a-zA-Z0-9._:-]+$/.test(line)) {
-            models.push({ provider: 'agy', id: line, name: line });
-          }
-        }
-        resolve({ available: true, models });
-      });
-    });
-    return jsonRes(res, 200, result);
-  }
-
   if (url.pathname === '/api/sessions') {
     if (!authed) return jsonRes(res, 401, { error: 'unauthorized' });
     const list = await listRemoteContainers();
@@ -1437,10 +1409,13 @@ async function handleRequest(req, res, url) {
     if (!match) return jsonRes(res, 404, { error: 'container not found' });
     try {
       const target = path.join(workspaceDir(match.workspace, '.hihi', 'import'), rawName);
-      if (fs.existsSync(target)) fs.unlinkSync(target);
+      const st = await fs.promises.lstat(target);
+      if (!st.isFile()) return jsonRes(res, 400, { error: 'invalid filename' });
+      await fs.promises.unlink(target);
       logEvent('import delete', container);
       return jsonRes(res, 200, { ok: true, name: rawName });
-    } catch {
+    } catch (err) {
+      if (err?.code === 'ENOENT') return jsonRes(res, 200, { ok: true, name: rawName });
       return jsonRes(res, 500, { error: 'failed to remove file' });
     }
   }

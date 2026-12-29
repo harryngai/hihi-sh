@@ -1,0 +1,32 @@
+{
+  "name": "@hihi-sh/pi-providers",
+  "version": "1.0.0",
+  "type": "module",
+  "license": "MIT",
+  "description": "Zero-API-key local and official-CLI model providers for Pi: Antigravity CLI (agy), Ollama, and LM Studio.",
+  "keywords": [
+    "pi-package",
+    "agy",
+    "antigravity",
+    "ollama",
+    "lmstudio",
+    "providers"
+  ],
+  "homepage": "https://hihi.sh",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/harryngai/hihi-sh.git",
+    "directory": "agents/extensions/providers"
+  },
+  "pi": {
+    "extensions": [
+      "./src/agy/index.ts",
+      "./src/local-providers.ts"
+    ]
+  },
+  "peerDependencies": {
+    "@earendil-works/pi-ai": "*",
+    "@earendil-works/pi-coding-agent": "*",
+    "typebox": "*"
+  }
+}

@@ -1,13 +1,15 @@
 ---
 name: hihi CLI changelog
 description: User-facing changes to hihi CLI.
-version: "2.6.20"
+version: "2.6.21"
 updated: 2026.12.29
 ---
 
 # hihi CLI changelog
 
 ## Unreleased
+
+- Package the `agy`, Ollama, and LM Studio extensions as standalone `@hihi-sh/pi-providers` (`agents/extensions/providers/`), move `agy` tool usage logging into `agents/extensions/usage.ts`, harden import-file deletion against symlinks, and remove legacy non-provider `agy` Remote fallback code.
 
 - Add inline **Rename**, **Download Markdown**, and **Delete** buttons (with open-chat protection) to the Remote **Resume Chat Session** list.
 
