@@ -2,7 +2,7 @@
  * ---
  * name: agy
  * description: Use the official Antigravity CLI as a Pi provider and delegation tool.
- * version: "2.0.0"
+ * version: "2.0.1"
  * updated: "2026.12.29"
  * ---
  */
@@ -17,6 +17,7 @@ import {
 	type AssistantMessage,
 	type Message,
 	type TextContent,
+	type ThinkingContent,
 	type TranscriptContext,
 } from "@earendil-works/pi-ai";
 import type { ExtensionAPI, ExtensionContext, ProviderConfig } from "@earendil-works/pi-coding-agent";
@@ -37,6 +38,8 @@ const CONVERSATION_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 const ZERO_COST = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
 const RESET_ENTRY = "agy-state";
 const LOST_CONVERSATION = "agy-conversation-lost";
+const RETRYABLE_ERROR_RE =
+	/overloaded|server_busy|currently busy|high demand|at capacity|admission ceiling|rate.?limit|too many requests|throttling|(?<![a-z0-9])(?:429|500|502|503|504|520|524|525)(?![a-z0-9])|unavailable|server.?error|internal.?error|api_error|upstream|stream|network.?error|connection|other side closed|fetch failed|getaddrinfo|ECONN|ETIMEDOUT|EPIPE|ENOTFOUND|EAI_AGAIN|socket|timed? out|timeout|terminated|ended without|empty response|disconnected|cut short|before it was complete|canceled|retry|ResourceExhausted|usage_unavailable|user_unavailable/i;
 
 type AgyMode = "plan" | "execute";
 
@@ -257,8 +260,15 @@ function listAgyModels(agyBin: string, signal?: AbortSignal): Promise<{ text: st
 
 		child.stdout.setEncoding("utf8");
 		child.stdout.on("data", (c: string) => {
-			if (stdout.length + c.length > 512 * 1024) child.kill("SIGKILL");
-			else stdout += c;
+			if (stdout.length + c.length > 512 * 1024) {
+				try {
+					child.kill("SIGKILL");
+				} catch {
+					// Already exited
+				}
+			} else {
+				stdout += c;
+			}
 		});
 		child.stderr.setEncoding("utf8");
 		child.stderr.on("data", (c: string) => {
@@ -309,6 +319,7 @@ function runAgy(
 		cwd?: string;
 		providerTurn?: boolean;
 		onText?: (delta: string) => void;
+		onStep?: (step: AgyStep) => void;
 		onEvent?: (event: Record<string, unknown>) => void | Promise<void>;
 		onProgress?: (summary: string, conversationId?: string, steps?: AgyStep[]) => void;
 	},
@@ -410,15 +421,16 @@ function runAgy(
 						? (su.tool_info as Record<string, unknown>)
 						: undefined;
 				const toolName = safeLabel(su.tool_name) || safeLabel(toolInfo?.name) || undefined;
-				const toolSummary = opts.providerTurn ? undefined : extractToolSummary(toolInfo);
+				const toolSummary = extractToolSummary(toolInfo);
 				const stepUsage =
 					su.usage && typeof su.usage === "object" && !Array.isArray(su.usage)
 						? (su.usage as Record<string, unknown>)
 						: undefined;
 				const stepTokens = typeof stepUsage?.total_tokens === "number" ? stepUsage.total_tokens : undefined;
+				let stepRecord: AgyStep | undefined;
 				if (idx !== undefined) {
 					const prev = stepMap.get(idx);
-					stepMap.set(idx, {
+					stepRecord = {
 						index: idx,
 						type: stepType || prev?.type || "step",
 						state: stepState || prev?.state || "",
@@ -426,11 +438,14 @@ function runAgy(
 						tool_name: toolName ?? prev?.tool_name,
 						tool_summary: toolSummary ?? prev?.tool_summary,
 						tokens: stepTokens ?? prev?.tokens,
-					});
+					};
+					stepMap.set(idx, stepRecord);
 				}
-				if (stepState !== "DONE" && typeof su.text_delta === "string" &&
-					/^(?:agent_response|assistant(?:_message)?|response|model_response|text|output)$/i.test(stepType)) {
+				const isResponseStep = /^(?:agent_response|assistant(?:_message)?|response|model_response|text|output)$/i.test(stepType);
+				if (stepState !== "DONE" && typeof su.text_delta === "string" && isResponseStep) {
 					addText(su.text_delta);
+				} else if (stepRecord && stepType !== "user_input" && !isResponseStep && (stepState === "DONE" || toolName)) {
+					opts.onStep?.(stepRecord);
 				}
 				if (toolName) {
 					await opts.onEvent?.({ event: "step_update", index: idx, tool_name: toolName, state: stepState });
@@ -731,6 +746,11 @@ function conversationId(entry: BranchEntry): string | undefined {
 	return typeof id === "string" && CONVERSATION_ID.test(id) ? id : undefined;
 }
 
+function parseTimestamp(value: unknown, fallback: number): number {
+	const parsed = typeof value === "string" ? Date.parse(value) : Number.NaN;
+	return Number.isFinite(parsed) ? parsed : fallback;
+}
+
 function readBranch(ctx: ExtensionContext) {
 	const branch = ctx.sessionManager.getBranch();
 	let anchor: BranchEntry | undefined;
@@ -739,7 +759,7 @@ function readBranch(ctx: ExtensionContext) {
 		if (entry.type === "custom" && entry.customType === RESET_ENTRY) {
 			anchor = undefined;
 			if ((entry.data as { action?: string } | undefined)?.action === "clear") {
-				clearedAt = Date.parse(entry.timestamp);
+				clearedAt = parseTimestamp(entry.timestamp, Date.now());
 			}
 		} else if (entry.type === "message" && entry.message.role === "assistant" &&
 			entry.message.provider === "agy" && entry.message.rawStopReason === LOST_CONVERSATION) {
@@ -754,7 +774,11 @@ function readBranch(ctx: ExtensionContext) {
 		const index = entries.findIndex((entry) => entry.id === anchor?.id);
 		if (entries.slice(index + 1).some((entry) => conversationId(entry) === id)) anchor = undefined;
 	}
-	const coveredAt = anchor?.type === "message" ? anchor.message.timestamp : anchor ? Date.parse(anchor.timestamp) : clearedAt;
+	const coveredAt = anchor?.type === "message"
+		? (Number.isFinite(anchor.message.timestamp) ? anchor.message.timestamp : clearedAt)
+		: anchor
+			? parseTimestamp(anchor.timestamp, clearedAt)
+			: clearedAt;
 	return { id: anchor && conversationId(anchor), coveredAt, clearedAt };
 }
 
@@ -848,9 +872,13 @@ export default async function (pi: ExtensionAPI) {
 	};
 
 	const updateStatus = (ctx: ExtensionContext, progress?: string) => {
-		const value = ctx.model?.provider === "agy" ? progress ?? `agy:ON (${mode} · ${ctx.model.id})` : undefined;
-		ctx.ui.setStatus("agy", value && process.stdout.isTTY && !process.env.NO_COLOR
-			? `\x1b[38;2;94;234;212m${value}\x1b[0m` : value);
+		try {
+			const value = ctx.model?.provider === "agy" ? progress ?? `agy:ON (${mode} · ${ctx.model.id})` : undefined;
+			ctx.ui?.setStatus?.("agy", value && process.stdout.isTTY && !process.env.NO_COLOR
+				? `\x1b[38;2;94;234;212m${value}\x1b[0m` : value);
+		} catch {
+			// UI status may be unavailable in non-interactive modes
+		}
 	};
 
 	const notify = (ctx: ExtensionContext, message: string, level: "info" | "warning" | "error" = "info") => {
@@ -879,14 +907,53 @@ export default async function (pi: ExtensionAPI) {
 				stopReason: "pending", timestamp: Date.now(),
 			};
 			const text: TextContent = { type: "text", text: "" };
+			let textIndex = -1;
+			let textOpen = false;
+			let thinkingBlock: ThinkingContent | undefined;
+			let thinkingIndex = -1;
+			let thinkingOpen = false;
+			const reportedSteps = new Set<string>();
+
+			const closeThinking = () => {
+				if (!thinkingOpen || !thinkingBlock) return;
+				thinkingOpen = false;
+				stream.push({ type: "thinking_end", contentIndex: thinkingIndex, content: thinkingBlock.thinking, partial: output });
+			};
+			const closeText = () => {
+				if (!textOpen) return;
+				textOpen = false;
+				stream.push({ type: "text_end", contentIndex: textIndex, content: text.text, partial: output });
+			};
+			const addStep = (step: AgyStep) => {
+				if (textIndex !== -1) return;
+				const key = `${step.index}:${step.state}`;
+				if (reportedSteps.has(key)) return;
+				reportedSteps.add(key);
+				const dur = fmtDur(step.duration_seconds);
+				const label = step.tool_name || step.type;
+				const sub = step.tool_summary ? ` ${step.tool_summary}` : "";
+				const line = `#${step.index} ${label}${sub}${dur ? ` (${dur})` : ""}\n`;
+				if (!thinkingBlock) {
+					thinkingBlock = { type: "thinking", thinking: "" };
+					output.content.push(thinkingBlock);
+					thinkingIndex = output.content.length - 1;
+					thinkingOpen = true;
+					stream.push({ type: "thinking_start", contentIndex: thinkingIndex, partial: output });
+				}
+				thinkingBlock.thinking += line;
+				stream.push({ type: "thinking_delta", contentIndex: thinkingIndex, delta: line, partial: output });
+			};
 			const addText = (delta: string) => {
 				if (!delta) return;
-				if (!output.content.length) {
+				closeThinking();
+				if (textIndex === -1) {
 					output.content.push(text);
-					stream.push({ type: "text_start", contentIndex: 0, partial: output });
+					textIndex = output.content.length - 1;
+					textOpen = true;
+					stream.push({ type: "text_start", contentIndex: textIndex, partial: output });
 				}
 				text.text += delta;
-				stream.push({ type: "text_delta", contentIndex: 0, delta, partial: output });
+				stream.push({ type: "text_delta", contentIndex: textIndex, delta, partial: output });
 			};
 			let started = false;
 			void (async () => {
@@ -901,6 +968,7 @@ export default async function (pi: ExtensionAPI) {
 					}
 					options?.signal?.throwIfAborted();
 					if (sessionCtx) updateStatus(sessionCtx, `agy (${effMode}) starting...`);
+					await options?.onResponse?.({ status: 200, headers: {} }, model);
 					stream.push({ type: "start", partial: output });
 					started = true;
 					const res = await runAgy(agyBin, {
@@ -909,6 +977,7 @@ export default async function (pi: ExtensionAPI) {
 						timeout_seconds: saved.timeoutSeconds ?? DEFAULT_TIMEOUT_SECONDS,
 						signal: options?.signal, cwd: ctx?.cwd, providerTurn: true,
 						onText: addText,
+						onStep: addStep,
 						onEvent: options?.onProviderStreamEvent && ((event) => options.onProviderStreamEvent?.(event, model)),
 						onProgress: sessionCtx && ((progress) => updateStatus(sessionCtx, progress)),
 					});
@@ -925,24 +994,41 @@ export default async function (pi: ExtensionAPI) {
 						output.usage.totalTokens = num(usage.total_tokens) || output.usage.input + output.usage.output + output.usage.cacheRead;
 					}
 					options?.signal?.throwIfAborted();
-					// agy owns retries. A failed process may already have executed tools.
 					const failure = lost ? "agy could not resume this conversation. The next message will start a new agy conversation."
 						: error ? truncateText(error, 2000) : `agy failed (${details.status}${exitCode === null ? "" : `, exit ${exitCode}`}). Check the agy CLI for details.`;
+					const steps = details.steps.filter((step) => step.type !== "user_input").slice(-MAX_STORED_STEPS);
+					const hadSteps = steps.length > 0;
+					// Only report stopReason="error" when Pi will not auto-retry a side-effectful or long run.
+					if (res.isError && !lost && !hadSteps && effMode === "plan" && !RETRYABLE_ERROR_RE.test(failure)) {
+						closeThinking();
+						closeText();
+						output.stopReason = "error";
+						output.errorMessage = failure;
+						stream.push({ type: "error", reason: "error", error: output });
+						return;
+					}
 					const body = [response, res.isError && `**agy error:** ${failure}`].filter(Boolean).join("\n\n");
 					if (body.startsWith(text.text)) addText(body.slice(text.text.length));
 					else if (body) text.text = body;
-					if (output.content.length) stream.push({ type: "text_end", contentIndex: 0, content: text.text, partial: output });
-					const steps = details.steps.filter((step) => step.tool_name).slice(-MAX_STORED_STEPS);
+					closeThinking();
+					closeText();
 					const summary = formatStepsSummary(steps) || `agy: ${details.status}`;
-					const contentIndex = output.content.length;
-					output.content.push({ type: "thinking", thinking: summary, thinkingSignature: `agy-steps-v1:${JSON.stringify({ ...details, steps, usage })}` });
-					stream.push({ type: "thinking_start", contentIndex, partial: output });
-					stream.push({ type: "thinking_delta", contentIndex, delta: summary, partial: output });
-					stream.push({ type: "thinking_end", contentIndex, content: summary, partial: output });
+					const stepSignature = `agy-steps-v1:${JSON.stringify({ ...details, steps, usage, ...(res.isError ? { error: failure } : {}) })}`;
+					if (thinkingBlock) {
+						thinkingBlock.thinking = summary;
+						thinkingBlock.thinkingSignature = stepSignature;
+					} else {
+						const contentIndex = output.content.length;
+						output.content.push({ type: "thinking", thinking: summary, thinkingSignature: stepSignature });
+						stream.push({ type: "thinking_start", contentIndex, partial: output });
+						stream.push({ type: "thinking_delta", contentIndex, delta: summary, partial: output });
+						stream.push({ type: "thinking_end", contentIndex, content: summary, partial: output });
+					}
 					output.stopReason = "stop";
 					stream.push({ type: "done", reason: "stop", message: output });
 				} catch (error) {
-					if (output.content.length) stream.push({ type: "text_end", contentIndex: 0, content: text.text, partial: output });
+					closeThinking();
+					closeText();
 					output.stopReason = options?.signal?.aborted ? "aborted" : "error";
 					output.errorMessage = output.stopReason === "aborted" ? "agy task was interrupted."
 						: started ? "agy adapter failed. Check agy before sending the request again."
@@ -960,7 +1046,7 @@ export default async function (pi: ExtensionAPI) {
 
 	const sync = (ctx: ExtensionContext) => { activeCtx = ctx; updateStatus(ctx); };
 	pi.on("session_start", (event, ctx) => {
-		if (event.reason === "fork") pi.appendEntry(RESET_ENTRY, { action: "fork" });
+		if (event.reason === "fork" && readBranch(ctx).id) pi.appendEntry(RESET_ENTRY, { action: "fork" });
 		sync(ctx);
 		if (Date.now() - catalog.updatedAt >= MODEL_CACHE_TTL_MS) {
 			const previous = catalog;
@@ -989,6 +1075,20 @@ export default async function (pi: ExtensionAPI) {
 			const [sub, ...rest] = trimmed.split(/\s+/);
 			const arg = rest.join(" ").trim();
 
+			if (sub === "sync" && !arg) {
+				activeCtx = ctx;
+				if (ctx.model?.provider === "agy") {
+					updateStatus(ctx);
+				} else {
+					try {
+						ctx.ui?.setStatus?.("agy", `agy:MODE (${mode})`);
+						ctx.ui?.setStatus?.("agy", undefined);
+					} catch {
+						// Ignore if UI status is unavailable
+					}
+				}
+				return;
+			}
 			if (sub === "clear" && !arg) {
 				if (!ctx.isIdle()) return notify(ctx, "Wait for the current turn before clearing agy context.", "warning");
 				pi.appendEntry(RESET_ENTRY, { action: "clear" });
@@ -1014,8 +1114,9 @@ export default async function (pi: ExtensionAPI) {
 					return;
 				}
 				mode = arg;
+				const persisted = saveUserMode(mode);
 				sync(ctx);
-				notify(ctx, `agy mode: ${mode} (session only)`);
+				notify(ctx, `agy mode: ${mode}${persisted ? " (saved as default)" : " (session only)"}`);
 				return;
 			}
 			notify(ctx, "Use /model to select agy. Use /agy mode [plan|execute] or /agy clear to manage agy.",
@@ -1065,6 +1166,20 @@ export default async function (pi: ExtensionAPI) {
 			{ additionalProperties: false },
 		),
 		async execute(_toolCallId, params, signal, onUpdate, ctx) {
+			if (params.model !== undefined && !MODEL_ID.test(params.model)) {
+				return {
+					content: [{ type: "text", text: `Invalid agy model ID: ${params.model}` }],
+					details: {},
+					isError: true,
+				};
+			}
+			if (params.conversation_id !== undefined && !CONVERSATION_ID.test(params.conversation_id)) {
+				return {
+					content: [{ type: "text", text: `Invalid agy conversation_id: ${params.conversation_id}` }],
+					details: {},
+					isError: true,
+				};
+			}
 			const toolMode = params.mode ?? "plan";
 			const res = await runAgy(agyBin, {
 				prompt: params.prompt,

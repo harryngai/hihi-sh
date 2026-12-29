@@ -1,7 +1,7 @@
 // ---
 // name: remote-ui.test.mjs
 // description: Remote chat, workspace uploads and simulated Pi WebSocket events.
-// version: 1.24.0
+// version: 1.24.1
 // updated: 2026.12.29
 // ---
 import assert from 'node:assert/strict';
@@ -34,11 +34,14 @@ async function openChat() {
   const chatRows = {
     set innerHTML(_) { rows.length = 0; chat.scrollTop = 0; },
     appendChild: el => rows.push(el), replaceChildren() { this.innerHTML = ''; },
-    insertBefore(el, ref) { rows.splice(rows.indexOf(ref), 0, el); },
+    insertBefore(el, ref) { const i = rows.indexOf(ref); if (i < 0) rows.push(el); else rows.splice(i, 0, el); },
   };
   function control() {
     const events = {}, classes = new Set();
+    let html = '';
     return {
+      get innerHTML() { return html; },
+      set innerHTML(v) { html = String(v); this.children.length = 0; },
       addEventListener(name, fn) { (events[name] ||= []).push(fn); },
       fire(name, target, detail) { for (const fn of events[name]) fn({ target, ...detail }); },
       children: [], appendChild(el) { this.children.push(el); }, append(...nodes) { this.children.push(...nodes); },
@@ -885,7 +888,20 @@ test('native agy selection uses Pi RPC and keeps its mode and clear controls', a
   const request = sent.find(m => m.type === 'get_commands');
   assert.ok(request);
   respond('get_commands', { commands: [{ name: 'agy', source: 'extension' }] }, request.id);
+  assert.equal(sent.filter(m => m.message === '/agy sync').length, 1);
+  rpc({ type: 'extension_ui_request', method: 'setStatus', statusKey: 'agy', statusText: 'agy:MODE (execute)' });
+  assert.equal(el('statusText').textContent || '', '');
   el('modelBtn').fire('click');
+  const agyPill = el('providerPills').children.find(p => p.textContent === 'agy');
+  assert.ok(agyPill);
+  agyPill.click();
+  assert.match(el('effortPills').children.find(p => p.textContent === 'execute')?.className || '', /\bactive\b/);
+  el('modelSearch').value = 'no-such-model';
+  el('modelSearch').fire('input');
+  assert.match(el('modelList').innerHTML, /No matching models\./);
+  assert.doesNotMatch(el('modelList').innerHTML, /Loading agy models/);
+  el('modelSearch').value = '';
+  el('modelSearch').fire('input');
   const agyRows = el('modelList').children.filter(row => row.innerHTML.includes('cli-model'));
   assert.equal(agyRows.length, 1);
   assert.ok(!fetched.some(url => url.startsWith('/api/agy-models')));
@@ -904,10 +920,10 @@ test('native agy selection uses Pi RPC and keeps its mode and clear controls', a
 test('native agy steps render before the streamed reply and in history', async () => {
   const { rows, rpc, tick } = await openChat();
   const message = { role: 'assistant', provider: 'agy', stopReason: 'stop', content: [
-    { type: 'text', text: 'Agy reply' },
-    { type: 'thinking', thinkingSignature: 'agy-steps-v1:' + JSON.stringify({
-      status: 'SUCCESS', steps: [{ index: 2, type: 'tool', tool_name: '<Read>' }],
+    { type: 'thinking', thinking: 'steps: #2 Read', thinkingSignature: 'agy-steps-v1:' + JSON.stringify({
+      status: 'SUCCESS', steps: [{ index: 2, type: 'tool', tool_name: '<Read>', tool_summary: '/home/hihi/<app>.ts' }],
     }) },
+    { type: 'text', text: 'Agy reply' },
   ] };
   rpc({ type: 'message_start', message });
   rpc({ type: 'message_update', assistantMessageEvent: { type: 'text_delta', delta: 'Agy reply' } });
@@ -915,7 +931,7 @@ test('native agy steps render before the streamed reply and in history', async (
   rpc({ type: 'message_end', message });
   const live = rows.map(row => row.innerHTML);
   assert.equal(live.length, 2);
-  assert.match(live[0], /agy-steps.*&lt;Read&gt;/);
+  assert.match(live[0], /agy-steps.*&lt;Read&gt;.*\/home\/hihi\/&lt;app&gt;\.ts/);
   assert.match(live[1], /Agy reply/);
   rpc({ type: 'response', command: 'get_messages', success: true, data: { messages: [message] } });
   assert.deepEqual(rows.map(row => row.innerHTML), live);
