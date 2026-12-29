@@ -1,13 +1,17 @@
 ---
 name: hihi CLI changelog
 description: User-facing changes to hihi CLI.
-version: "2.6.25"
+version: "2.6.26"
 updated: "2026.12.29"
 ---
 
 # hihi CLI changelog
 
 ## Unreleased
+
+## 2.2.4 - 2026.12.29
+
+- Document `.hihi/memory/` as the workspace project memory directory in `ENVIRONMENT.md` and ignore `.chat/` in `hihi-sh/.gitignore`.
 
 ## 2.2.3 - 2026.12.29
 

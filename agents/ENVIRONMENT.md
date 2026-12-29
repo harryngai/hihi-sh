@@ -1,7 +1,7 @@
 ---
 name: hihi-environment
 description: Non-obvious constraints and boundaries when working inside a hihi container.
-version: "3.0.1"
+version: "3.0.2"
 updated: "2026.12.29"
 ---
 
@@ -18,7 +18,7 @@ Never request a Docker socket or host shell. Prepare workspace edits inside the 
 - `/home/hihi` is the writable host workspace (`$HOME`) and survives rebuilds.
 - Root filesystem is read-only. `/tmp` is disposable and mounted `noexec` (invoke interpreters explicitly, e.g. `bash /tmp/script.sh`).
 - `/tmp/settings/pi` persists to host `~/.config/hihi/settings/pi/`. Mounted `AGENTS.md`, `ENVIRONMENT.md`, `skills/`, `references/`, and `extensions/` are read-only.
-- Pi transcripts live in `.chat/pi/`. Before creating private state, verify Git ignores `/.chat/` and `/.hihi/*` (add `!/.hihi/agents/` only when intentionally tracked, because ignoring `.hihi/` as a directory blocks negation). Never commit credentials, transcripts, or imports.
+- Pi transcripts live in `.chat/pi/` and project memory lives in `.hihi/memory/`. Before creating private state, verify Git ignores `/.chat/` and `/.hihi/*` (add `!/.hihi/agents/` only when intentionally tracked, because ignoring `.hihi/` as a directory blocks negation). Never commit credentials, transcripts, memory, or imports.
 
 ## Remote uploads and notes
 
