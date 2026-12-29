@@ -1,13 +1,13 @@
 ---
 name: hihi-agent-rules
 description: Authoritative shared rules for hihi agents across hosts.
-version: "2.0.0"
+version: "2.0.1"
 updated: "2026.12.29"
 ---
 
 # hihi Agent Rules
 
-Shared constraints across hosts and models. Follow the host instruction hierarchy, apply only relevant workflows, and read `ENVIRONMENT.md` when present.
+Shared constraints across hosts and models. Follow the host instruction hierarchy and apply only relevant workflows. Consult `ENVIRONMENT.md` only when the task depends on the local workspace, container runtime, or infrastructure. Use it for execution, not to personalize unrelated answers.
 
 ## Authorization
 
@@ -30,7 +30,8 @@ Shared constraints across hosts and models. Follow the host instruction hierarch
 2. **Proportional verification.** Run the lightest check that proves the change. Distinguish simulated/non-TTY checks from real runtime evidence and reuse passing checks while inputs stay unchanged.
 3. **Bound retries.** After two failed fix attempts on the same check, stop, report what was tried and observed, and continue independent work.
 4. **Surface uncertainty.** Distinguish observed facts, inferences, and assumptions. Investigate before asking.
-5. **References.** Consult `references/software.md` or `references/writing.md` when relevant, and read `hihi-shell` before writing or editing shell scripts when supplied.
+5. **Execution order and references.** Parallelize independent reads and checks, and keep mutations, dependencies, and approvals sequential. Consult `references/software.md` or `references/writing.md` when relevant, and read `hihi-shell` before writing or editing shell scripts when supplied.
+6. **Rule hygiene.** Prefer removing causes over adding rules. Add persistent instructions only for recurring, material failures that cannot be prevented more simply.
 
 ## Memory
 

@@ -1,13 +1,17 @@
 ---
 name: hihi CLI changelog
 description: User-facing changes to hihi CLI.
-version: "2.6.23"
+version: "2.6.24"
 updated: 2026.12.29
 ---
 
 # hihi CLI changelog
 
 ## Unreleased
+
+## 2.2.2 - 2026.12.29
+
+- Load `ENVIRONMENT.md` on demand only for workspace/runtime tasks, restore sequential-mutation and rule-hygiene guidance in `AGENTS.md`, make `hihi` status commands conditional, and fix the `/.hihi/*` + `!/.hihi/agents/` `.gitignore` pattern in `ENVIRONMENT.md`.
 
 ## 2.2.1 - 2026.12.29
 
