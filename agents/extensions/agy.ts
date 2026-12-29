@@ -1,16 +1,25 @@
 /**
  * ---
  * name: agy
- * description: Delegate tasks or route sticky /agy sessions directly to the official agy CLI via stream-json with step tracking and token usage logging.
- * version: "1.8.3"
- * updated: "2026.12.28"
+ * description: Use the official Antigravity CLI as a Pi provider and delegation tool.
+ * version: "2.0.0"
+ * updated: "2026.12.29"
  * ---
  */
 
 import { spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { createInterface } from "node:readline";
+import {
+	createAssistantMessageEventStream,
+	type AssistantMessage,
+	type Message,
+	type TextContent,
+	type TranscriptContext,
+} from "@earendil-works/pi-ai";
+import type { ExtensionAPI, ExtensionContext, ProviderConfig } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 
 const DEFAULT_TIMEOUT_SECONDS = 300;
@@ -20,6 +29,14 @@ const MAX_STDERR_CHARS = 2000;
 const MAX_STEP_SUMMARY = 20;
 const UPDATE_THROTTLE_MS = 800;
 const MODELS_TIMEOUT_MS = 15000;
+const MODEL_CACHE_TTL_MS = 60 * 60 * 1000;
+const MAX_RECAP_CHARS = 12000;
+const MAX_STORED_STEPS = 100;
+const MODEL_ID = /^[A-Za-z0-9][A-Za-z0-9._:/-]*$/;
+const CONVERSATION_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
+const ZERO_COST = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
+const RESET_ENTRY = "agy-state";
+const LOST_CONVERSATION = "agy-conversation-lost";
 
 type AgyMode = "plan" | "execute";
 
@@ -49,14 +66,6 @@ interface AgyResult {
 	num_turns?: number;
 	usage?: AgyUsage;
 	error?: string;
-}
-
-interface AgySessionState {
-	sticky: boolean;
-	mode: AgyMode;
-	model?: string;
-	conversation_id?: string;
-	busy: boolean;
 }
 
 interface AgyRunOutcome {
@@ -139,6 +148,10 @@ function truncateText(text: string, limit: number): string {
 function fmtDur(seconds?: number): string {
 	if (typeof seconds !== "number" || !Number.isFinite(seconds)) return "";
 	return seconds < 10 ? `${seconds.toFixed(1)}s` : `${Math.round(seconds)}s`;
+}
+
+function safeLabel(value: unknown): string {
+	return typeof value === "string" ? value.replace(/[^A-Za-z0-9_. :/-]/g, "").slice(0, 100).trim() : "";
 }
 
 function extractToolSummary(toolInfo: Record<string, unknown> | undefined): string | undefined {
@@ -224,7 +237,7 @@ function listAgyModels(agyBin: string, signal?: AbortSignal): Promise<{ text: st
 		const timer = setTimeout(() => {
 			if (!settled) {
 				try {
-					child.kill("SIGTERM");
+					child.kill("SIGKILL");
 				} catch {
 					// Already exited
 				}
@@ -234,7 +247,7 @@ function listAgyModels(agyBin: string, signal?: AbortSignal): Promise<{ text: st
 
 		const onAbort = () => {
 			try {
-				child.kill("SIGTERM");
+				child.kill("SIGKILL");
 			} catch {
 				// Already exited
 			}
@@ -244,7 +257,8 @@ function listAgyModels(agyBin: string, signal?: AbortSignal): Promise<{ text: st
 
 		child.stdout.setEncoding("utf8");
 		child.stdout.on("data", (c: string) => {
-			stdout += c;
+			if (stdout.length + c.length > 512 * 1024) child.kill("SIGKILL");
+			else stdout += c;
 		});
 		child.stderr.setEncoding("utf8");
 		child.stderr.on("data", (c: string) => {
@@ -292,10 +306,15 @@ function runAgy(
 		model?: string;
 		timeout_seconds: number;
 		signal?: AbortSignal;
+		cwd?: string;
+		providerTurn?: boolean;
+		onText?: (delta: string) => void;
+		onEvent?: (event: Record<string, unknown>) => void | Promise<void>;
 		onProgress?: (summary: string, conversationId?: string, steps?: AgyStep[]) => void;
 	},
 ): Promise<AgyRunOutcome> {
 	const args = ["-p", opts.prompt, "--output-format", "stream-json"];
+	if (opts.providerTurn) args.push("--disable-slash-commands");
 	if (opts.mode === "plan") {
 		args.push("--mode", "plan");
 	} else {
@@ -308,12 +327,13 @@ function runAgy(
 	return new Promise((resolve) => {
 		const child = spawn(agyBin, args, {
 			stdio: ["ignore", "pipe", "pipe"],
+			cwd: opts.cwd,
 			env: { ...process.env, HIHI_AGY_SUBPROCESS: "1" },
 		});
 
-		let stdoutBuf = "";
 		let stderrTail = "";
 		let streamedText = "";
+		let sawResult = false;
 		let lastUpdateAt = 0;
 		const finalResult: AgyResult = {};
 		const stepMap = new Map<number, AgyStep>();
@@ -349,6 +369,8 @@ function runAgy(
 			killTimer.unref?.();
 		};
 
+		const deadline = setTimeout(stopChild, (opts.timeout_seconds + 5) * 1000);
+		deadline.unref?.();
 		const onAbort = () => stopChild();
 		if (opts.signal?.aborted) {
 			stopChild();
@@ -356,7 +378,12 @@ function runAgy(
 			opts.signal?.addEventListener("abort", onAbort, { once: true });
 		}
 
-		const handleLine = (line: string) => {
+		const addText = (delta: string) => {
+			streamedText += delta;
+			opts.onText?.(delta);
+		};
+
+		const handleLine = async (line: string) => {
 			const trimmed = line.trim();
 			if (!trimmed) return;
 			let evt: Record<string, unknown>;
@@ -365,29 +392,25 @@ function runAgy(
 			} catch {
 				return;
 			}
-			if (typeof evt.conversation_id === "string" && evt.conversation_id) {
+			if (!evt || typeof evt !== "object" || Array.isArray(evt)) return;
+			if (typeof evt.conversation_id === "string" && CONVERSATION_ID.test(evt.conversation_id)) {
 				finalResult.conversation_id = evt.conversation_id;
 			}
 			if (evt.event === "step_update" && evt.step_update && typeof evt.step_update === "object") {
 				const su = evt.step_update as Record<string, unknown>;
-				if (typeof su.conversation_id === "string" && su.conversation_id) {
+				if (typeof su.conversation_id === "string" && CONVERSATION_ID.test(su.conversation_id)) {
 					finalResult.conversation_id = su.conversation_id;
 				}
 				const idx = typeof su.step_index === "number" ? su.step_index : undefined;
-				const stepType = typeof su.step_type === "string" ? su.step_type : "step";
-				const stepState = typeof su.state === "string" ? su.state : "";
+				const stepType = safeLabel(su.step_type) || "step";
+				const stepState = safeLabel(su.state);
 				const stepDur = typeof su.duration_seconds === "number" ? su.duration_seconds : undefined;
 				const toolInfo =
 					su.tool_info && typeof su.tool_info === "object" && !Array.isArray(su.tool_info)
 						? (su.tool_info as Record<string, unknown>)
 						: undefined;
-				const toolName =
-					typeof su.tool_name === "string" && su.tool_name.trim()
-						? su.tool_name.trim()
-						: typeof toolInfo?.name === "string" && toolInfo.name.trim()
-							? toolInfo.name.trim()
-							: undefined;
-				const toolSummary = extractToolSummary(toolInfo);
+				const toolName = safeLabel(su.tool_name) || safeLabel(toolInfo?.name) || undefined;
+				const toolSummary = opts.providerTurn ? undefined : extractToolSummary(toolInfo);
 				const stepUsage =
 					su.usage && typeof su.usage === "object" && !Array.isArray(su.usage)
 						? (su.usage as Record<string, unknown>)
@@ -405,10 +428,14 @@ function runAgy(
 						tokens: stepTokens ?? prev?.tokens,
 					});
 				}
-				if (typeof su.text_delta === "string") {
-					streamedText += su.text_delta;
-					emitProgress(`agy (${opts.mode}) step #${idx ?? "?"} writing...`);
-				} else if (stepType !== "user_input") {
+				if (stepState !== "DONE" && typeof su.text_delta === "string" &&
+					/^(?:agent_response|assistant(?:_message)?|response|model_response|text|output)$/i.test(stepType)) {
+					addText(su.text_delta);
+				}
+				if (toolName) {
+					await opts.onEvent?.({ event: "step_update", index: idx, tool_name: toolName, state: stepState });
+				}
+				if (stepType !== "user_input") {
 					const dur = fmtDur(stepDur);
 					const label = toolName || stepType;
 					emitProgress(
@@ -420,7 +447,8 @@ function runAgy(
 			}
 			if (evt.event === "result" && evt.result && typeof evt.result === "object") {
 				const r = evt.result as Record<string, unknown>;
-				if (typeof r.conversation_id === "string" && r.conversation_id) {
+				sawResult = true;
+				if (typeof r.conversation_id === "string" && CONVERSATION_ID.test(r.conversation_id)) {
 					finalResult.conversation_id = r.conversation_id;
 				}
 				if (typeof r.response === "string") finalResult.response = r.response;
@@ -429,13 +457,13 @@ function runAgy(
 				if (typeof r.duration_seconds === "number") finalResult.duration_seconds = r.duration_seconds;
 				if (typeof r.num_turns === "number") finalResult.num_turns = r.num_turns;
 				if (r.usage && typeof r.usage === "object") finalResult.usage = r.usage as AgyUsage;
+				await opts.onEvent?.({ event: "result", status: finalResult.status });
 				return;
 			}
-			if (typeof evt.text_delta === "string") {
-				streamedText += evt.text_delta;
-				emitProgress(`agy (${opts.mode}) working...`);
+			if (typeof evt.response === "string") {
+				sawResult = true;
+				finalResult.response = evt.response;
 			}
-			if (typeof evt.response === "string") finalResult.response = evt.response;
 			if (typeof evt.status === "string") finalResult.status = evt.status;
 			if (typeof evt.error === "string") finalResult.error = evt.error;
 			if (typeof evt.duration_seconds === "number") finalResult.duration_seconds = evt.duration_seconds;
@@ -443,15 +471,16 @@ function runAgy(
 			if (evt.usage && typeof evt.usage === "object") finalResult.usage = evt.usage as AgyUsage;
 		};
 
-		child.stdout.setEncoding("utf8");
-		child.stdout.on("data", (chunk: string) => {
-			stdoutBuf += chunk;
-			let idx = stdoutBuf.indexOf("\n");
-			while (idx !== -1) {
-				handleLine(stdoutBuf.slice(0, idx));
-				stdoutBuf = stdoutBuf.slice(idx + 1);
-				idx = stdoutBuf.indexOf("\n");
+		const lines = createInterface({ input: child.stdout, crlfDelay: Infinity });
+		let parserFailed = false;
+		const parsing = (async () => {
+			for await (const line of lines) {
+				if (opts.signal?.aborted) break;
+				await handleLine(line);
 			}
+		})().catch(() => {
+			parserFailed = true;
+			stopChild();
 		});
 
 		child.stderr.setEncoding("utf8");
@@ -459,12 +488,13 @@ function runAgy(
 			stderrTail = (stderrTail + chunk).slice(-MAX_STDERR_CHARS);
 		});
 
-		const finish = (code: number | null, err?: Error) => {
-			if (settled) return;
+		let spawnError: Error | undefined;
+		const finish = async (code: number | null) => {
+			await parsing;
 			settled = true;
 			if (killTimer) clearTimeout(killTimer);
 			opts.signal?.removeEventListener("abort", onAbort);
-			if (stdoutBuf.trim()) handleLine(stdoutBuf);
+			clearTimeout(deadline);
 			const steps = getSteps();
 
 			if (opts.signal?.aborted) {
@@ -481,17 +511,19 @@ function runAgy(
 				});
 				return;
 			}
-			if (err) {
+			if (spawnError) {
 				resolve({
-					text: `Failed to run agy: ${err.message}`,
+					text: `Failed to run agy: ${spawnError.message}`,
 					isError: true,
 					details: { mode: opts.mode, exitCode: null, status: "ERROR", steps },
 				});
 				return;
 			}
 
-			const ok = code === 0 && (!finalResult.status || finalResult.status === "SUCCESS");
-			if (finalResult.usage) {
+			if (parserFailed || !sawResult) finalResult.error ||= "agy did not produce a complete result.";
+			const ok = code === 0 && sawResult && !parserFailed && !finalResult.error &&
+				(!finalResult.status || finalResult.status === "SUCCESS");
+			if (finalResult.usage && !opts.providerTurn) {
 				appendAgyUsage(opts.model || "default", finalResult.usage);
 			}
 			const cleanBody = (finalResult.response ?? streamedText).trim();
@@ -505,29 +537,32 @@ function runAgy(
 				details: {
 					mode: opts.mode,
 					exitCode: code,
-					status: finalResult.status ?? (ok ? "SUCCESS" : "ERROR"),
+					status: ok ? "SUCCESS" : finalResult.status && finalResult.status !== "SUCCESS" ? finalResult.status : "ERROR",
 					conversation_id: finalResult.conversation_id,
 					duration_seconds: finalResult.duration_seconds,
 					num_turns: finalResult.num_turns,
 					usage: finalResult.usage,
 					steps,
-					...(cleanBody ? { response: truncateText(cleanBody, MAX_RESPONSE_CHARS) } : {}),
+					...(cleanBody ? { response: opts.providerTurn ? cleanBody : truncateText(cleanBody, MAX_RESPONSE_CHARS) } : {}),
 					...(finalResult.error ? { error: finalResult.error } : {}),
 				},
 			});
 		};
 
-		child.on("error", (err) => finish(null, err));
-		child.on("close", (code) => finish(code));
+		child.on("error", (err) => { spawnError = err; });
+		child.on("close", (code) => void finish(code));
 	});
 }
 
 interface AgySavedDefaults {
 	mode?: AgyMode;
 	model?: string;
+	timeoutSeconds?: number;
 }
 
 interface PiSettingsShape {
+	defaultProvider?: string;
+	defaultModel?: string;
 	agy?: AgySavedDefaults;
 	[key: string]: unknown;
 }
@@ -552,17 +587,19 @@ function loadSavedDefaults(): AgySavedDefaults {
 	const merged = { ...userCfg, ...projCfg };
 	const out: AgySavedDefaults = {};
 	if (merged.mode === "plan" || merged.mode === "execute") out.mode = merged.mode;
-	if (typeof merged.model === "string" && merged.model.trim()) out.model = merged.model.trim();
+	if (typeof merged.model === "string" && MODEL_ID.test(merged.model)) out.model = merged.model;
+	const timeout = merged.timeoutSeconds;
+	if (typeof timeout === "number" && Number.isInteger(timeout) && timeout >= 10 && timeout <= MAX_TIMEOUT_SECONDS) {
+		out.timeoutSeconds = timeout;
+	}
 	return out;
 }
 
-function saveUserDefaults(state: AgySessionState): boolean {
+function saveUserMode(mode: AgyMode): boolean {
 	try {
 		const filePath = userSettingsPath();
 		const current = readJsonFile<PiSettingsShape>(filePath) ?? {};
-		const nextAgy: AgySavedDefaults = { mode: state.mode };
-		if (state.model) nextAgy.model = state.model;
-		current.agy = nextAgy;
+		current.agy = { ...current.agy, mode };
 		fs.mkdirSync(path.dirname(filePath), { recursive: true, mode: 0o700 });
 		fs.writeFileSync(filePath, `${JSON.stringify(current, null, 2)}\n`, { encoding: "utf8", mode: 0o600 });
 		return true;
@@ -683,54 +720,137 @@ async function pickWithDefault(
 	return undefined;
 }
 
-function formatState(state: AgySessionState): string {
-	return [
-		`agy sticky: ${state.sticky ? "on" : "off"}`,
-		`mode: ${state.mode}`,
-		`model: ${state.model ?? "default"}`,
-		`conversation_id: ${state.conversation_id ?? "none"}`,
-	].join("\n");
+type BranchEntry = ReturnType<ExtensionContext["sessionManager"]["getBranch"]>[number];
+
+function conversationId(entry: BranchEntry): string | undefined {
+	const id = entry.type === "message" && entry.message.role === "assistant" && entry.message.provider === "agy"
+		? entry.message.responseId
+		: entry.type === "custom_message" && entry.customType === "agy"
+			? (entry.details as { conversation_id?: unknown } | undefined)?.conversation_id
+			: undefined;
+	return typeof id === "string" && CONVERSATION_ID.test(id) ? id : undefined;
 }
 
-function helpText(): string {
-	return [
-		"/agy                       Show current status",
-		"/agy on                    Route plain messages directly to agy (0 Pi tokens)",
-		"/agy off                   Return to normal Pi chat",
-		"/agy <prompt>              Send one prompt directly to agy (0 Pi tokens)",
-		"/agy mode [plan|execute]   Pick (Enter=session, Ctrl+S=default) or set",
-		"/agy model [id|default]    Pick (Enter=session, Ctrl+S=default) or set",
-		"/agy models                List live available models from agy",
-		"/agy clear                 Clear and reset agy context (keeps this chat)",
-		"/agy help                  Show this help",
-	].join("\n");
+function readBranch(ctx: ExtensionContext) {
+	const branch = ctx.sessionManager.getBranch();
+	let anchor: BranchEntry | undefined;
+	let clearedAt = -Infinity;
+	for (const entry of branch) {
+		if (entry.type === "custom" && entry.customType === RESET_ENTRY) {
+			anchor = undefined;
+			if ((entry.data as { action?: string } | undefined)?.action === "clear") {
+				clearedAt = Date.parse(entry.timestamp);
+			}
+		} else if (entry.type === "message" && entry.message.role === "assistant" &&
+			entry.message.provider === "agy" && entry.message.rawStopReason === LOST_CONVERSATION) {
+			anchor = undefined;
+		} else if (conversationId(entry)) {
+			anchor = entry;
+		}
+	}
+	if (anchor) {
+		const id = conversationId(anchor);
+		const entries = ctx.sessionManager.getEntries();
+		const index = entries.findIndex((entry) => entry.id === anchor?.id);
+		if (entries.slice(index + 1).some((entry) => conversationId(entry) === id)) anchor = undefined;
+	}
+	const coveredAt = anchor?.type === "message" ? anchor.message.timestamp : anchor ? Date.parse(anchor.timestamp) : clearedAt;
+	return { id: anchor && conversationId(anchor), coveredAt, clearedAt };
 }
 
-let persistedSticky = false;
+function textOf(message: Message): string {
+	return typeof message.content === "string" ? message.content
+		: message.content.filter((block): block is TextContent => block.type === "text").map((block) => block.text).join("\n");
+}
 
-export default function (pi: ExtensionAPI) {
+function preparePrompt(context: TranscriptContext, branch?: ReturnType<typeof readBranch>): string {
+	const messages = context.messages;
+	const index = messages.findLastIndex((message) => message.role === "user");
+	const latest = messages[index];
+	if (!latest || !textOf(latest).trim()) throw new Error("agy requires a text prompt. Refer to workspace files by path.");
+	const prompt = textOf(latest);
+	if (!branch) return prompt;
+	const cutoff = branch.id ? branch.coveredAt : branch.clearedAt;
+	let recap = "";
+	for (let i = index - 1; i >= 0 && recap.length < MAX_RECAP_CHARS; i--) {
+		const prior = messages[i];
+		if (prior.timestamp <= cutoff || (prior.role !== "user" && prior.role !== "assistant")) continue;
+		if (prior.role === "assistant" && prior.stopReason !== "stop") continue;
+		const text = textOf(prior).trim();
+		if (!text) continue;
+		const label = prior.role === "user" ? "User" : "Assistant";
+		const remaining = MAX_RECAP_CHARS - recap.length - label.length - 4;
+		if (remaining <= 0) break;
+		recap = `${label}: ${text.slice(0, remaining)}\n\n${recap}`;
+	}
+	return recap ? `[Earlier Pi conversation for context, not a new request]\n${recap}[Current request]\n${prompt}` : prompt;
+}
+
+interface Catalog {
+	updatedAt: number;
+	models: { id: string; name: string }[];
+}
+
+function parseModelList(text: string): Catalog["models"] {
+	const models = new Map<string, string>();
+	for (const line of text.split("\n")) {
+		const [id, name] = line.trim().match(/^(\S+)(?:\s+(.+))?$/)?.slice(1) ?? [];
+		if (!id || !MODEL_ID.test(id) || name?.endsWith("...") || name?.endsWith("…")) continue;
+		models.set(id, name || id);
+	}
+	return [...models].map(([id, name]) => ({ id, name }));
+}
+
+export default async function (pi: ExtensionAPI) {
 	const agyBin = findAgyBinary();
 	if (!agyBin) return;
 
 	const saved = loadSavedDefaults();
-	const state: AgySessionState = {
-		sticky: persistedSticky,
-		mode: saved.mode ?? "plan",
-		model: saved.model,
-		busy: false,
+	let mode = saved.mode ?? "plan";
+	let activeCtx: ExtensionContext | undefined;
+	const cachePath = path.join(path.dirname(userSettingsPath()), "agy-models-cache.json");
+	const cached = readJsonFile<Catalog>(cachePath);
+	let catalog = cached && Number.isFinite(cached.updatedAt) && Array.isArray(cached.models)
+		? { updatedAt: cached.updatedAt, models: cached.models.filter((model) =>
+			model && typeof model.id === "string" && MODEL_ID.test(model.id) && typeof model.name === "string") }
+		: { updatedAt: 0, models: [] };
+	let refreshing: Promise<void> | undefined;
+	const refreshCatalog = (signal?: AbortSignal) => refreshing ??= (async () => {
+		const res = await listAgyModels(agyBin, signal);
+		if (res.isError || signal?.aborted) return;
+		const models = parseModelList(res.text);
+		if (!models.length) return;
+		catalog = { updatedAt: Date.now(), models };
+		const temp = `${cachePath}.${randomUUID()}.tmp`;
+		try {
+			fs.mkdirSync(path.dirname(cachePath), { recursive: true, mode: 0o700 });
+			fs.writeFileSync(temp, JSON.stringify(catalog), { mode: 0o600, flag: "wx" });
+			fs.renameSync(temp, cachePath);
+		} catch {
+			try { fs.unlinkSync(temp); } catch { /* Cache is optional. */ }
+		}
+	})().finally(() => { refreshing = undefined; });
+	if (!catalog.models.length) await refreshCatalog();
+
+	const models = (): NonNullable<ProviderConfig["models"]> => {
+		const items = new Map(catalog.models.map(({ id, name }) => [id, name]));
+		for (const settings of [readJsonFile<PiSettingsShape>(userSettingsPath()),
+			readJsonFile<PiSettingsShape>(path.join(process.cwd(), ".pi", "settings.json"))]) {
+			const id = settings?.defaultProvider === "agy" ? settings.defaultModel : undefined;
+			if (id && MODEL_ID.test(id) && !items.has(id)) items.set(id, id);
+		}
+		if (saved.model && !items.has(saved.model)) items.set(saved.model, saved.model);
+		items.set("default", "Antigravity CLI default");
+		return [...items].map(([id, name]) => ({
+			id, name, type: "chat", reasoning: false, input: ["text"], cost: ZERO_COST,
+			contextWindow: 1_000_000, maxTokens: 65536, ...(id === "default" ? { rank: 1 } : {}),
+		}));
 	};
 
-	const styleStatus = (s: string) =>
-		process.stdout.isTTY && !process.env.NO_COLOR ? `\x1b[38;2;94;234;212m${s}\x1b[0m` : s;
-
-	const updateStatus = (ctx: ExtensionContext, text?: string) => {
-		try {
-			if (text) ctx.ui.setStatus("agy", styleStatus(text));
-			else if (state.sticky) ctx.ui.setStatus("agy", styleStatus(`agy:ON (${state.mode}${state.model ? ` · ${state.model}` : ""})`));
-			else ctx.ui.setStatus("agy", undefined);
-		} catch {
-			// UI status may be unavailable in non-interactive modes
-		}
+	const updateStatus = (ctx: ExtensionContext, progress?: string) => {
+		const value = ctx.model?.provider === "agy" ? progress ?? `agy:ON (${mode} · ${ctx.model.id})` : undefined;
+		ctx.ui.setStatus("agy", value && process.stdout.isTTY && !process.env.NO_COLOR
+			? `\x1b[38;2;94;234;212m${value}\x1b[0m` : value);
 	};
 
 	const notify = (ctx: ExtensionContext, message: string, level: "info" | "warning" | "error" = "info") => {
@@ -741,172 +861,166 @@ export default function (pi: ExtensionAPI) {
 		}
 	};
 
-	const sendDirect = (content: string, details: Record<string, unknown> = {}) => {
-		pi.sendMessage(
-			{
-				customType: "agy",
-				content,
-				display: true,
-				details,
-			},
-			{ triggerTurn: false },
-		);
+	const provider: ProviderConfig = {
+		name: "Antigravity CLI (agy)", baseUrl: "cli://agy", apiKey: "agy-cli", authHeader: false, api: "agy-cli",
+		models: models(),
+		async refreshModels({ signal }) {
+			if (Date.now() - catalog.updatedAt >= MODEL_CACHE_TTL_MS) await refreshCatalog(signal);
+			return models();
+		},
+		streamSimple(model, context, options) {
+			const stream = createAssistantMessageEventStream();
+			const ctx = activeCtx;
+			const sessionCtx = ctx && ctx.sessionManager.getSessionId() === options?.sessionId ? ctx : undefined;
+			const effMode = sessionCtx ? mode : "plan";
+			const output: AssistantMessage = {
+				role: "assistant", content: [], api: model.api, provider: model.provider, model: model.id,
+				usage: { ...ZERO_COST, totalTokens: 0, cost: { ...ZERO_COST, total: 0 } },
+				stopReason: "pending", timestamp: Date.now(),
+			};
+			const text: TextContent = { type: "text", text: "" };
+			const addText = (delta: string) => {
+				if (!delta) return;
+				if (!output.content.length) {
+					output.content.push(text);
+					stream.push({ type: "text_start", contentIndex: 0, partial: output });
+				}
+				text.text += delta;
+				stream.push({ type: "text_delta", contentIndex: 0, delta, partial: output });
+			};
+			let started = false;
+			void (async () => {
+				try {
+					const branch = sessionCtx ? readBranch(sessionCtx) : undefined;
+					let prompt = preparePrompt(context, branch);
+					const replacement = await options?.onPayload?.({ prompt, mode: effMode, model: model.id }, model);
+					if (replacement !== undefined) {
+						const edited = (replacement as { prompt?: unknown } | null)?.prompt;
+						if (typeof edited !== "string" || !edited.trim()) throw new Error("Invalid agy prompt replacement.");
+						prompt = edited;
+					}
+					options?.signal?.throwIfAborted();
+					if (sessionCtx) updateStatus(sessionCtx, `agy (${effMode}) starting...`);
+					stream.push({ type: "start", partial: output });
+					started = true;
+					const res = await runAgy(agyBin, {
+						prompt, mode: effMode, conversation_id: branch?.id,
+						model: model.id === "default" ? undefined : model.id,
+						timeout_seconds: saved.timeoutSeconds ?? DEFAULT_TIMEOUT_SECONDS,
+						signal: options?.signal, cwd: ctx?.cwd, providerTurn: true,
+						onText: addText,
+						onEvent: options?.onProviderStreamEvent && ((event) => options.onProviderStreamEvent?.(event, model)),
+						onProgress: sessionCtx && ((progress) => updateStatus(sessionCtx, progress)),
+					});
+					const { response, error, exitCode, usage, ...details } = res.details;
+					const lost = !!branch?.id && res.isError && /conversation[^\n]*(?:not found|does not exist|invalid)|invalid[^\n]*conversation/i.test(error ?? res.text);
+					if (lost) output.rawStopReason = LOST_CONVERSATION;
+					else if (sessionCtx) output.responseId = details.conversation_id;
+					if (usage) {
+						const num = (n?: number) => typeof n === "number" && Number.isFinite(n) && n >= 0 ? n : 0;
+						output.usage.input = num(usage.input_tokens);
+						output.usage.output = num(usage.output_tokens);
+						output.usage.cacheRead = num(usage.cache_read_tokens);
+						output.usage.reasoning = num(usage.thinking_tokens);
+						output.usage.totalTokens = num(usage.total_tokens) || output.usage.input + output.usage.output + output.usage.cacheRead;
+					}
+					options?.signal?.throwIfAborted();
+					// agy owns retries. A failed process may already have executed tools.
+					const failure = lost ? "agy could not resume this conversation. The next message will start a new agy conversation."
+						: error ? truncateText(error, 2000) : `agy failed (${details.status}${exitCode === null ? "" : `, exit ${exitCode}`}). Check the agy CLI for details.`;
+					const body = [response, res.isError && `**agy error:** ${failure}`].filter(Boolean).join("\n\n");
+					if (body.startsWith(text.text)) addText(body.slice(text.text.length));
+					else if (body) text.text = body;
+					if (output.content.length) stream.push({ type: "text_end", contentIndex: 0, content: text.text, partial: output });
+					const steps = details.steps.filter((step) => step.tool_name).slice(-MAX_STORED_STEPS);
+					const summary = formatStepsSummary(steps) || `agy: ${details.status}`;
+					const contentIndex = output.content.length;
+					output.content.push({ type: "thinking", thinking: summary, thinkingSignature: `agy-steps-v1:${JSON.stringify({ ...details, steps, usage })}` });
+					stream.push({ type: "thinking_start", contentIndex, partial: output });
+					stream.push({ type: "thinking_delta", contentIndex, delta: summary, partial: output });
+					stream.push({ type: "thinking_end", contentIndex, content: summary, partial: output });
+					output.stopReason = "stop";
+					stream.push({ type: "done", reason: "stop", message: output });
+				} catch (error) {
+					if (output.content.length) stream.push({ type: "text_end", contentIndex: 0, content: text.text, partial: output });
+					output.stopReason = options?.signal?.aborted ? "aborted" : "error";
+					output.errorMessage = output.stopReason === "aborted" ? "agy task was interrupted."
+						: started ? "agy adapter failed. Check agy before sending the request again."
+						: error instanceof Error ? error.message : "Could not prepare an agy request.";
+					stream.push({ type: "error", reason: output.stopReason, error: output });
+				} finally {
+					stream.end();
+					if (sessionCtx && activeCtx?.sessionManager.getSessionId() === sessionCtx.sessionManager.getSessionId()) updateStatus(activeCtx);
+				}
+			})();
+			return stream;
+		},
 	};
+	pi.registerProvider("agy", provider);
 
-	const runDirectPrompt = async (prompt: string, ctx: ExtensionContext) => {
-		if (state.busy) {
-			notify(ctx, "agy is already running a request.", "warning");
-			return;
-		}
-		state.busy = true;
-		updateStatus(ctx, `agy (${state.mode}) starting...`);
-		try {
-			const res = await runAgy(agyBin, {
-				prompt,
-				mode: state.mode,
-				conversation_id: state.conversation_id,
-				model: state.model,
-				timeout_seconds: DEFAULT_TIMEOUT_SECONDS,
-				onProgress: (summary) => updateStatus(ctx, summary),
-			});
-			if (res.details.conversation_id) {
-				state.conversation_id = res.details.conversation_id;
-			}
-			sendDirect(res.text, res.details);
-		} finally {
-			state.busy = false;
-			updateStatus(ctx);
-		}
-	};
-
+	const sync = (ctx: ExtensionContext) => { activeCtx = ctx; updateStatus(ctx); };
 	pi.on("session_start", (event, ctx) => {
-		if (event.reason === "new" || event.reason === "resume" || event.reason === "fork") {
-			state.conversation_id = undefined;
+		if (event.reason === "fork") pi.appendEntry(RESET_ENTRY, { action: "fork" });
+		sync(ctx);
+		if (Date.now() - catalog.updatedAt >= MODEL_CACHE_TTL_MS) {
+			const previous = catalog;
+			void refreshCatalog().then(() => {
+				if (catalog !== previous) pi.registerProvider("agy", { ...provider, models: models() });
+			}).catch(() => { /* Keep the current catalog if refresh fails. */ });
 		}
-		updateStatus(ctx);
+	});
+	pi.on("model_select", (_event, ctx) => sync(ctx));
+	pi.on("session_tree", (_event, ctx) => sync(ctx));
+	pi.on("turn_start", (_event, ctx) => { activeCtx = ctx; });
+	pi.on("session_before_compact", (event, ctx) => {
+		if (ctx.model?.provider !== "agy") return;
+		if (event.reason === "manual") notify(ctx, "agy manages its own context. Use /agy clear to reset it.");
+		return { cancel: true };
 	});
 
 	pi.registerCommand("agy", {
-		description: "Direct agy mode (on|off|mode|model|models|clear|help|<prompt>)",
+		description: "Show agy status, set its mode, or clear its conversation (mode|clear|help)",
 		handler: async (args, ctx) => {
 			const trimmed = (args || "").trim();
 			if (!trimmed) {
-				sendDirect(formatState(state));
+				notify(ctx, `agy · ${mode} · ${ctx.model?.provider === "agy" ? ctx.model.id : "not selected"} · conversation: ${readBranch(ctx).id ?? "none"}`);
 				return;
 			}
 			const [sub, ...rest] = trimmed.split(/\s+/);
 			const arg = rest.join(" ").trim();
 
-			if (sub === "help") {
-				sendDirect(helpText());
-				return;
-			}
-			if (sub === "on") {
-				state.sticky = true;
-				persistedSticky = true;
-				updateStatus(ctx);
-				notify(ctx, `agy sticky mode ON (${state.mode}) · send /agy off to return to Pi`, "info");
-				return;
-			}
-			if (sub === "off") {
-				state.sticky = false;
-				persistedSticky = false;
-				updateStatus(ctx);
-				notify(ctx, "agy sticky mode OFF · back to Pi", "info");
-				return;
-			}
-			if (sub === "clear" || sub === "new") {
-				state.conversation_id = undefined;
-				notify(ctx, "agy context cleared", "info");
+			if (sub === "clear" && !arg) {
+				if (!ctx.isIdle()) return notify(ctx, "Wait for the current turn before clearing agy context.", "warning");
+				pi.appendEntry(RESET_ENTRY, { action: "clear" });
+				notify(ctx, "agy context cleared. Pi chat history is unchanged.");
 				return;
 			}
 			if (sub === "mode") {
 				if (!arg) {
 					const savedNow = loadSavedDefaults();
 					const picked = await pickWithDefault(ctx, "agy mode", [
-						{ label: "plan", value: "plan", isDefault: (savedNow.mode ?? "plan") === "plan", isCurrent: state.mode === "plan" },
-						{ label: "execute", value: "execute", isDefault: savedNow.mode === "execute", isCurrent: state.mode === "execute" },
+						{ label: "plan", value: "plan", isDefault: (savedNow.mode ?? "plan") === "plan", isCurrent: mode === "plan" },
+						{ label: "execute", value: "execute", isDefault: savedNow.mode === "execute", isCurrent: mode === "execute" },
 					]);
 					if (!picked) return;
-					state.mode = picked.value === "execute" ? "execute" : "plan";
-					if (picked.save) saveUserDefaults(state);
-					updateStatus(ctx);
-					notify(ctx, `agy mode: ${state.mode}${picked.save ? " (saved as default)" : " (session only)"}`, "info");
+					mode = picked.value === "execute" ? "execute" : "plan";
+					const persisted = picked.save && saveUserMode(mode);
+					sync(ctx);
+					notify(ctx, `agy mode: ${mode}${persisted ? " (saved as default)" : " (session only)"}`);
 					return;
 				}
 				if (arg !== "plan" && arg !== "execute") {
 					notify(ctx, "Usage: /agy mode [plan|execute]", "warning");
 					return;
 				}
-				state.mode = arg;
-				saveUserDefaults(state);
-				updateStatus(ctx);
-				notify(ctx, `agy mode saved: ${state.mode}`, "info");
+				mode = arg;
+				sync(ctx);
+				notify(ctx, `agy mode: ${mode} (session only)`);
 				return;
 			}
-			if (sub === "model") {
-				if (!arg) {
-					const res = await listAgyModels(agyBin);
-					if (res.isError) {
-						sendDirect(res.text, { isError: true });
-						return;
-					}
-					const savedNow = loadSavedDefaults();
-					const options: Array<{ label: string; value: string; isDefault?: boolean; isCurrent?: boolean }> = [
-						{
-							label: "default",
-							value: "default",
-							isDefault: !savedNow.model,
-							isCurrent: !state.model,
-						},
-					];
-					for (const line of res.text.split("\n")) {
-						const label = line.trim();
-						const id = label.split(/\s+/)[0];
-						if (!id) continue;
-						options.push({
-							label,
-							value: id,
-							isDefault: savedNow.model === id,
-							isCurrent: state.model === id,
-						});
-					}
-					const picked = await pickWithDefault(ctx, `agy model (current: ${state.model ?? "default"})`, options);
-					if (!picked) return;
-					state.model = picked.value === "default" ? undefined : picked.value;
-					if (picked.save) saveUserDefaults(state);
-					updateStatus(ctx);
-					notify(
-						ctx,
-						`agy model: ${state.model ?? "default"}${picked.save ? " (saved as default)" : " (session only)"}`,
-						"info",
-					);
-					return;
-				}
-				state.model = arg === "default" ? undefined : arg;
-				saveUserDefaults(state);
-				updateStatus(ctx);
-				notify(ctx, `agy model saved: ${state.model ?? "default"}`, "info");
-				return;
-			}
-			if (sub === "models") {
-				const res = await listAgyModels(agyBin);
-				sendDirect(res.text, { isError: res.isError });
-				return;
-			}
-
-			await runDirectPrompt(trimmed, ctx);
+			notify(ctx, "Use /model to select agy. Use /agy mode [plan|execute] or /agy clear to manage agy.",
+				sub === "help" ? "info" : "warning");
 		},
-	});
-
-	pi.on("input", async (event, ctx) => {
-		if (!state.sticky) return { action: "continue" };
-		if (event.source === "extension") return { action: "continue" };
-		const trimmed = event.text.trim();
-		if (!trimmed || trimmed.startsWith("/")) return { action: "continue" };
-		sendDirect(`> ${trimmed}`, { role: "prompt" });
-		void runDirectPrompt(trimmed, ctx);
-		return { action: "handled" };
 	});
 
 	pi.registerTool({
@@ -950,19 +1064,21 @@ export default function (pi: ExtensionAPI) {
 			},
 			{ additionalProperties: false },
 		),
-		async execute(_toolCallId, params, signal, onUpdate) {
+		async execute(_toolCallId, params, signal, onUpdate, ctx) {
+			const toolMode = params.mode ?? "plan";
 			const res = await runAgy(agyBin, {
 				prompt: params.prompt,
-				mode: params.mode ?? state.mode,
+				mode: toolMode,
 				conversation_id: params.conversation_id,
-				model: params.model ?? state.model,
-				timeout_seconds: params.timeout_seconds ?? DEFAULT_TIMEOUT_SECONDS,
+				model: params.model ?? saved.model,
+				cwd: ctx.cwd,
+				timeout_seconds: params.timeout_seconds ?? saved.timeoutSeconds ?? DEFAULT_TIMEOUT_SECONDS,
 				signal,
 				onProgress: (summary, conversation_id, steps) => {
 					onUpdate?.({
 						content: [{ type: "text", text: summary }],
 						details: {
-							mode: params.mode ?? state.mode,
+							mode: toolMode,
 							conversation_id,
 							steps: steps ?? [],
 						},

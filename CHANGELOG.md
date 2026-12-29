@@ -1,17 +1,17 @@
 ---
 name: hihi CLI changelog
 description: User-facing changes to hihi CLI.
-version: "2.6.17"
-updated: 2026.12.28
+version: "2.6.18"
+updated: 2026.12.29
 ---
 
 # hihi CLI changelog
 
 ## Unreleased
 
-- Install the shared `agy` CLI by default. Normal updates reuse the local binary. Refresh and rebuild options check for new versions without downloading the same version again.
+- Select Antigravity in Pi’s model picker or hihi Remote. Requests still run through the official `agy` CLI, while Pi saves chat history and reconnects to the agy conversation on resume. Use `/agy mode` to switch between plan and execute, and `/agy clear` to start fresh without deleting chat history.
 
-- Integrate `agy` directly as a provider inside the Remote **Select Model** modal (backed by read-only `GET /api/agy-models`), swapping the `Effort` row for `Mode` (`plan`/`execute`) and `New chat` when `agy` is selected, with one-tap switching between Pi and `agy`.
+- Install the shared `agy` CLI by default. Normal updates reuse the local binary. Refresh and rebuild options check for new versions without downloading the same version again.
 
 - Handle non-interactive Pi `extension_ui_request` events (`notify`, `setStatus`, etc.) properly in Remote `/chat` instead of rendering them as `Action required` input dialogs with a `Submit` button.
 

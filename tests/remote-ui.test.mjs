@@ -1,8 +1,8 @@
 // ---
 // name: remote-ui.test.mjs
 // description: Remote chat, workspace uploads and simulated Pi WebSocket events.
-// version: 1.23.1
-// updated: 2026.12.28
+// version: 1.24.0
+// updated: 2026.12.29
 // ---
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -19,7 +19,7 @@ const script = html.match(/<script>([\s\S]*?)<\/script>/)[1];
 
 // Run the page's own message handler without a browser, network or Pi credentials.
 async function openChat() {
-  const rows = [], sent = [], copied = [], uploads = [];
+  const rows = [], sent = [], copied = [], uploads = [], fetched = [];
   const timers = new Set();
   function tick() {
     const pending = [...timers];
@@ -34,6 +34,7 @@ async function openChat() {
   const chatRows = {
     set innerHTML(_) { rows.length = 0; chat.scrollTop = 0; },
     appendChild: el => rows.push(el), replaceChildren() { this.innerHTML = ''; },
+    insertBefore(el, ref) { rows.splice(rows.indexOf(ref), 0, el); },
   };
   function control() {
     const events = {}, classes = new Set();
@@ -79,7 +80,10 @@ async function openChat() {
     document, window, navigator: { clipboard: { writeText: text => copied.push(text) } },
     location: { protocol: 'http:', host: 'localhost' },
     localStorage: { getItem: key => saved.get(key), setItem: (key, value) => saved.set(key, value), removeItem: key => saved.delete(key) },
-    fetch: async () => ({ ok: true, json: async () => ({ sessions: [{ name: 'test' }], importMaxBytes: 32 * 1024 * 1024 }) }),
+    fetch: async url => {
+      fetched.push(url);
+      return { ok: true, json: async () => ({ sessions: [{ name: 'test' }], importMaxBytes: 32 * 1024 * 1024 }) };
+    },
     AbortController, DOMException, File, crypto, NodeFilter: { SHOW_TEXT: 4 },
     XMLHttpRequest: class {
       upload = {}; headers = {};
@@ -98,7 +102,7 @@ async function openChat() {
     },
   });
   await new Promise(setImmediate);
-  return { document, window, rows, el, type, submit, pick, sent, copied, uploads, tick, rpc: event => socket.onmessage({ data: JSON.stringify(event) }) };
+  return { document, window, rows, el, type, submit, pick, sent, copied, uploads, fetched, tick, rpc: event => socket.onmessage({ data: JSON.stringify(event) }) };
 }
 
 test('paired uploads stream exact bytes and return the final workspace path without overwriting', async t => {
@@ -869,6 +873,52 @@ test('standalone compaction preserves the draft and reports cancellation or esca
   assert.equal(sent.length, 1);
   el('sendBtn').fire('click');
   assert.equal(sent[1].message, 'keep this draft');
+});
+
+test('native agy selection uses Pi RPC and keeps its mode and clear controls', async () => {
+  const { el, rpc, sent, fetched } = await openChat();
+  const respond = (command, data, id) => rpc({ type: 'response', command, success: true, data, id });
+  const agy = { provider: 'agy', id: 'cli-model' };
+  const other = { provider: 'example', id: 'normal-model' };
+  respond('get_available_models', { models: [agy, other] });
+  rpc({ type: 'hub_ready' });
+  const request = sent.find(m => m.type === 'get_commands');
+  assert.ok(request);
+  respond('get_commands', { commands: [{ name: 'agy', source: 'extension' }] }, request.id);
+  el('modelBtn').fire('click');
+  const agyRows = el('modelList').children.filter(row => row.innerHTML.includes('cli-model'));
+  assert.equal(agyRows.length, 1);
+  assert.ok(!fetched.some(url => url.startsWith('/api/agy-models')));
+  agyRows[0].click();
+  assert.deepEqual(sent.at(-1), { id: sent.at(-1).id, type: 'set_model', provider: 'agy', modelId: 'cli-model' });
+  respond('set_model', agy);
+  rpc({ type: 'extension_ui_request', method: 'setStatus', statusKey: 'agy', statusText: 'agy:ON (execute · cli-model)' });
+  assert.equal(el('agyClearBtn').hidden, false);
+  assert.match(el('modelBtn').textContent, /cli-model · execute/);
+  el('agyClearBtn').fire('click');
+  assert.equal(sent.at(-1).message, '/agy clear');
+  respond('set_model', other);
+  assert.equal(el('agyClearBtn').hidden, true);
+});
+
+test('native agy steps render before the streamed reply and in history', async () => {
+  const { rows, rpc, tick } = await openChat();
+  const message = { role: 'assistant', provider: 'agy', stopReason: 'stop', content: [
+    { type: 'text', text: 'Agy reply' },
+    { type: 'thinking', thinkingSignature: 'agy-steps-v1:' + JSON.stringify({
+      status: 'SUCCESS', steps: [{ index: 2, type: 'tool', tool_name: '<Read>' }],
+    }) },
+  ] };
+  rpc({ type: 'message_start', message });
+  rpc({ type: 'message_update', assistantMessageEvent: { type: 'text_delta', delta: 'Agy reply' } });
+  tick();
+  rpc({ type: 'message_end', message });
+  const live = rows.map(row => row.innerHTML);
+  assert.equal(live.length, 2);
+  assert.match(live[0], /agy-steps.*&lt;Read&gt;/);
+  assert.match(live[1], /Agy reply/);
+  rpc({ type: 'response', command: 'get_messages', success: true, data: { messages: [message] } });
+  assert.deepEqual(rows.map(row => row.innerHTML), live);
 });
 
 test('an empty 429 reply is visible once, live and after loading history', async () => {

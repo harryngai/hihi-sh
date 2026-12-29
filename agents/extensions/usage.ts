@@ -1,9 +1,9 @@
 /**
  * ---
  * name: usage
- * description: Record token usage metadata from Pi turns to both global hihi state and per-project .hihi/usage.jsonl.
- * version: "1.0.0"
- * updated: "2026.12.28"
+ * description: Record token usage metadata from Pi turns (including agy provider turns) to both global hihi state and per-project .hihi/usage.jsonl.
+ * version: "1.1.0"
+ * updated: "2026.12.29"
  * ---
  */
 
@@ -16,6 +16,7 @@ interface PiUsageShape {
 	output?: number;
 	cacheRead?: number;
 	cacheWrite?: number;
+	reasoning?: number;
 	totalTokens?: number;
 	cost?: {
 		input?: number;
@@ -88,6 +89,7 @@ export default function (pi: ExtensionAPI) {
 		const output = num(u.output);
 		const cacheRead = num(u.cacheRead);
 		const cacheWrite = num(u.cacheWrite);
+		const thinking = num(u.reasoning);
 		const total = num(u.totalTokens) || input + output + cacheRead + cacheWrite;
 		if (total === 0) return;
 
@@ -107,14 +109,14 @@ export default function (pi: ExtensionAPI) {
 		appendUsage({
 			ts: new Date().toISOString(),
 			project,
-			source: "pi",
+			source: provider === "agy" ? "agy" : "pi",
 			provider,
 			model,
 			input,
 			output,
 			cache_read: cacheRead,
 			cache_write: cacheWrite,
-			thinking: 0,
+			thinking,
 			total,
 			cost,
 		});
