@@ -1,7 +1,7 @@
 <!--
 name: ui.html
 description: Mobile-first Pi Chat Web App for hihi remote.
-version: 2.9.2
+version: 2.10.0
 updated: 2026.12.29
 -->
 <!doctype html>
@@ -2082,6 +2082,16 @@ updated: 2026.12.29
         ws.send(JSON.stringify({ id: 'name-st-' + Date.now(), type: 'get_state' }));
         return;
       }
+      if (ev.command === 'reload') {
+        if (ev.id && context?.reloadId && ev.id !== context.reloadId) return;
+        if (context) context.reloadId = null;
+        if (!ev.success) return notice(ev.error || 'Could not reload Pi.');
+        agyMode = '';
+        agyModeSynced = false;
+        loadCommands();
+        addMessage('system', 'Reloaded Pi extensions, skills and models.');
+        return;
+      }
       if (ev.id && ev.id === ws.changingChat) ws.changingChat = null;
       if (ev.command === 'prompt' && ev.id && ev.id === context?.promptId) context.promptId = null;
       if (ev.command === 'get_state' && ev.success && ev.data) {
@@ -2579,6 +2589,12 @@ updated: 2026.12.29
     } }],
     ['new', { label: 'Start a new chat', run() { changeChat(); } }],
     ['resume', { label: 'Resume a saved chat', run() { openHistory(); } }],
+    ['reload', { label: 'Reload extensions, skills and models', run() {
+      if (isBusy() || context?.promptId) return 'Wait for Pi to finish, then send /reload again.';
+      const id = 'reload-' + Date.now();
+      if (context) context.reloadId = id;
+      ws.send(JSON.stringify({ id, type: 'hub_reload' }));
+    } }],
     ['name', { label: 'Rename this chat', args: '<name>', run(name) {
       if (!name || name.length > 120 || /[\u0000-\u001f]/.test(name)) return 'Enter a name on one line (1–120 characters).';
       context.renameId = 'name-' + Date.now();

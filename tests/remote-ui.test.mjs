@@ -1,7 +1,7 @@
 // ---
 // name: remote-ui.test.mjs
 // description: Remote chat, workspace uploads and simulated Pi WebSocket events.
-// version: 1.25.1
+// version: 1.26.0
 // updated: 2026.12.29
 // ---
 import assert from 'node:assert/strict';
@@ -655,7 +655,7 @@ test('slash picker filters, handles keyboard and touch, and never runs a complet
   window.innerWidth = 1100;
   type('/');
   assert.equal(menu.hidden, false);
-  assert.equal(list.children.length, 9);
+  assert.equal(list.children.length, 10);
   type('/co');
   assert.deepEqual(list.children.map(b => b.title.split(' ')[0]), ['/compact', '/copy']);
   key('ArrowUp');
@@ -707,7 +707,7 @@ test('Pi commands belong to the current connection, never override builtins and 
   assert.equal(sent.length, 0);
   list(first, commands);
   type('/');
-  assert.equal(el('commandOptions').children.length, 12);
+  assert.equal(el('commandOptions').children.length, 13);
   type('/skill:');
   const option = el('commandOptions').children[0];
   assert.match(option.innerHTML, /&lt;img/);
@@ -1115,4 +1115,46 @@ test('history rows show rename, download and delete buttons with active-chat pro
   assert.equal(confirmCalls, 1);
   assert.deepEqual(apiCalls.at(-1), { url: '/api/chat-sessions/delete', body: { container: 'test', file: 'old.jsonl' } });
   assert.equal(el('historyList').children.length, 1);
+});
+
+test('/reload appears in the slash picker, guards busy runs, and restarts Pi via hub_reload', async t => {
+  const { el, rpc, type, submit, sent, rows } = await openChat();
+  rpc({ type: 'response', command: 'get_state', success: true, data: { sessionId: 'chat', isStreaming: true } });
+  type('/rel');
+  assert.deepEqual(el('commandOptions').children.map(b => b.title.split(' ')[0]), ['/reload']);
+  submit('/reload');
+  assert.equal(sent.length, 0);
+  rpc({ type: 'agent_settled' });
+  submit('/reload');
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].type, 'hub_reload');
+  rpc({ type: 'response', id: sent[0].id, command: 'reload', success: true });
+  assert.equal(sent.at(-1).type, 'get_commands');
+  assert.match(rows.at(-1).innerHTML, /Reloaded Pi/);
+
+  // Real Hub integration: hub_reload respawns Pi without dropping the WebSocket and reopens saved chat
+  const { origin, pair, stop, workspace } = await startHub();
+  t.after(stop);
+  const cookie = await pair();
+  const chatDir = join(workspace, '.chat', 'pi');
+  await mkdir(chatDir, { recursive: true });
+  await writeFile(join(chatDir, 'keep.jsonl'), JSON.stringify({ type: 'session', id: 's1' }) + '\n');
+  const container = 'hihi-cli-00001';
+  const ws = new WebSocket(`${origin.replace('http:', 'ws:')}/ws?container=${container}&tab=reload-tab`, { headers: { cookie, origin } });
+  t.after(() => ws.close());
+  const events = [];
+  ws.addEventListener('message', e => events.push(JSON.parse(e.data)));
+  await new Promise((resolve, reject) => {
+    ws.addEventListener('open', resolve, { once: true });
+    ws.addEventListener('error', reject, { once: true });
+  });
+  ws.send(JSON.stringify({ id: 'sw-1', type: 'switch_session', sessionPath: '/home/hihi/.chat/pi/keep.jsonl' }));
+  await delay(60);
+  const beforeCount = events.length;
+  ws.send(JSON.stringify({ id: 'rel-1', type: 'hub_reload' }));
+  await delay(120);
+  const after = events.slice(beforeCount);
+  assert.ok(after.some(e => e.type === 'response' && e.command === 'reload' && e.id === 'rel-1' && e.success));
+  assert.ok(!after.some(e => e.type === 'hub_exit'));
+  assert.equal(ws.readyState, WebSocket.OPEN);
 });

@@ -1,7 +1,7 @@
 // ---
 // name: hub.mjs
 // description: Zero-dependency HTTP/WebSocket Remote Hub for hihi --remote containers.
-// version: 2.8.1
+// version: 2.9.0
 // updated: 2026.12.29
 // ---
 
@@ -475,26 +475,34 @@ const sessions = new Map();
 const IDLE_SESSION_MS = 10 * 60 * 1000;
 
 class PiSession {
-  constructor(sessionKey, containerName, id) {
+  constructor(sessionKey, containerName, id, workspace = '') {
     this.sessionKey = sessionKey;
     this.containerName = containerName;
     this.id = id;
+    this.workspace = workspace;
     this.clients = new Set();
     this.turnStart = 0;
     this.busy = false;
     this.activeSessionFile = '';
+    this.activeSessionPath = '';
     this.idleTimer = null;
-    const { child, output, send } = openPi({ id, interactive: true });
+    this.startProc();
+  }
+
+  startProc() {
+    const { child, output, send } = openPi({ id: this.id, interactive: true });
     this.proc = child;
     this.send = send;
-    logEvent('pi started', containerName);
-    child.on('error', () => logEvent('docker exec failed', containerName));
-    this.forward(output).catch(() => {
-      logEvent('RPC response failed or exceeded limit', containerName);
+    logEvent('pi started', this.containerName);
+    child.on('error', () => logEvent('docker exec failed', this.containerName));
+    this.forward(output, child).catch(() => {
+      if (this.proc !== child) return;
+      logEvent('RPC response failed or exceeded limit', this.containerName);
       child.kill();
     });
 
-    this.proc.stderr.on('data', (chunk) => {
+    child.stderr.on('data', (chunk) => {
+      if (this.proc !== child) return;
       const msg = chunk.toString('utf8').trim();
       if (msg) {
         logEvent('pi stderr', this.containerName);
@@ -502,7 +510,8 @@ class PiSession {
       }
     });
 
-    this.proc.once('close', (code) => {
+    child.once('close', (code) => {
+      if (this.proc !== child) return;
       this.proc = null;
       this.clearIdle();
       logEvent(`pi stopped (${code ?? '?'})`, this.containerName);
@@ -510,6 +519,47 @@ class PiSession {
       if (sessions.get(this.sessionKey) === this) sessions.delete(this.sessionKey);
       for (const sock of this.clients) sock.destroy();
     });
+  }
+
+  reload(reqId) {
+    if (this.busy) {
+      this.broadcast(JSON.stringify({
+        id: reqId,
+        type: 'response',
+        command: 'reload',
+        success: false,
+        error: 'Pi is busy. Wait for the current turn to finish.',
+      }));
+      return;
+    }
+    const prevProc = this.proc;
+    const prevFile = this.activeSessionFile;
+    const prevPath = this.activeSessionPath;
+    this.clearIdle();
+    this.busy = false;
+    this.turnStart = 0;
+    this.startProc();
+    try { prevProc?.kill(); } catch {}
+    logEvent('pi reloaded', this.containerName);
+
+    let canRestore = false;
+    if (prevPath && prevFile && SESSION_FILE_RE.test(prevFile) && this.workspace) {
+      try {
+        const full = path.join(workspaceDir(this.workspace, '.chat', 'pi'), prevFile);
+        canRestore = fs.lstatSync(full).isFile();
+      } catch {}
+    }
+    if (canRestore) {
+      this.sendCommand({ id: `hub-reload-sw-${Date.now()}`, type: 'switch_session', sessionPath: prevPath });
+      this.sendCommand({ id: `hub-models-${Date.now()}`, type: 'get_available_models' });
+    } else {
+      this.activeSessionFile = '';
+      this.activeSessionPath = '';
+      this.sendCommand({ id: `hub-state-${Date.now()}`, type: 'get_state' });
+      this.sendCommand({ id: `hub-models-${Date.now()}`, type: 'get_available_models' });
+      this.sendCommand({ id: `hub-msgs-${Date.now()}`, type: 'get_messages' });
+    }
+    this.broadcast(JSON.stringify({ id: reqId, type: 'response', command: 'reload', success: true }));
   }
 
   clearIdle() {
@@ -531,8 +581,9 @@ class PiSession {
     this.idleTimer.unref?.();
   }
 
-  async forward(output) {
+  async forward(output, child) {
     for await (const line of output) {
+      if (this.proc !== child) break;
       this.logActivity(line);
       this.broadcast(line);
     }
@@ -557,6 +608,7 @@ class PiSession {
       } else if (obj.type === 'tool_execution_end' && obj.isError) {
         logEvent(`tool error: ${obj.toolName || 'tool'}`, this.containerName);
       } else if (obj.type === 'response' && obj.command === 'get_state' && obj.success && typeof obj.data?.sessionFile === 'string') {
+        this.activeSessionPath = obj.data.sessionFile;
         this.activeSessionFile = path.basename(obj.data.sessionFile);
       }
 
@@ -576,8 +628,10 @@ class PiSession {
       return;
     }
     if (command?.type === 'switch_session' && typeof command.sessionPath === 'string') {
+      this.activeSessionPath = command.sessionPath;
       this.activeSessionFile = path.basename(command.sessionPath);
     } else if (command?.type === 'new_session') {
+      this.activeSessionPath = '';
       this.activeSessionFile = '';
     }
     this.send(command);
@@ -1732,7 +1786,7 @@ async function upgrade(req, socket, head) {
   }
   let session = sessions.get(sessionKey);
   if (!session) {
-    session = new PiSession(sessionKey, container, match.id);
+    session = new PiSession(sessionKey, container, match.id, match.workspace);
     sessions.set(sessionKey, session);
   }
   const devLabel = clientInfo(req);
@@ -1746,6 +1800,10 @@ async function upgrade(req, socket, head) {
         const parsed = JSON.parse(msg);
         if (parsed.type === 'hub_ping') {
           wsSend(socket, JSON.stringify({ type: 'hub_pong' }));
+          return;
+        }
+        if (parsed.type === 'hub_reload') {
+          session.reload(typeof parsed.id === 'string' ? parsed.id : `reload-${Date.now()}`);
           return;
         }
         if (parsed.type === 'prompt' || parsed.type === 'steer' || parsed.type === 'bash') {

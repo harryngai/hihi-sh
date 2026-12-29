@@ -1,13 +1,17 @@
 ---
 name: hihi CLI changelog
 description: User-facing changes to hihi CLI.
-version: "2.6.26"
-updated: "2026.12.29"
+version: "2.6.27"
+updated: 2026.12.29
 ---
 
 # hihi CLI changelog
 
 ## Unreleased
+
+## 2.2.5 - 2026.12.29
+
+- Add `/reload` to the Remote `/chat` slash command menu to restart the active Pi RPC session in place and reload extensions, skills, prompts, and models without dropping the chat.
 
 ## 2.2.4 - 2026.12.29
 
