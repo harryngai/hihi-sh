@@ -1,7 +1,7 @@
 ---
 name: hihi CLI changelog
 description: User-facing changes to hihi CLI.
-version: "2.6.35"
+version: "2.6.36"
 updated: 2026.12.30
 ---
 
@@ -9,6 +9,7 @@ updated: 2026.12.30
 
 ## Unreleased
 
+- The shared CLI image now includes `poppler-utils` for extracting text and rendering PDF pages.
 - The shared CLI image now includes Cloudflare CLI (`cf`) alongside Wrangler. Existing Wrangler projects need no migration.
 - `hihi ls` marks pairs running a CLI image built with project packages as `pp` (`proj-packages`).
 
