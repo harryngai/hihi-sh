@@ -1,13 +1,15 @@
 ---
 name: hihi CLI changelog
 description: User-facing changes to hihi CLI.
-version: "2.6.37"
+version: "2.6.38"
 updated: 2026.12.30
 ---
 
 # hihi CLI changelog
 
 ## Unreleased
+
+## 2.4.1 - 2026.12.30
 
 - Enforce stealth-safe branding and favicon handling in `hihi-local-web` (`IMPLICIT_BRAND_PATHS`, `isImplicitBrandPath`, `createBrandAssets`) and Remote Hub: stealth-drop `/favicon.ico`, `/apple-touch-icon.png`, and `/apple-touch-icon-precomposed.png`, and serve content-hashed app-specific asset filenames instead of query-string versioning.
 
