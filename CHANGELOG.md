@@ -9,8 +9,11 @@ updated: 2026.12.30
 
 ## Unreleased
 
-- Reuse BuildKit downloads across CLI and browser rebuilds, with separate caches for workspace packages.
 - Enforce stealth-safe branding and favicon handling in `hihi-local-web` (`IMPLICIT_BRAND_PATHS`, `isImplicitBrandPath`, `createBrandAssets`) and Remote Hub: stealth-drop `/favicon.ico`, `/apple-touch-icon.png`, and `/apple-touch-icon-precomposed.png`, and serve content-hashed app-specific asset filenames instead of query-string versioning.
+
+## 2.4.0 - 2026.12.30
+
+- Reuse BuildKit downloads across CLI and browser rebuilds, with separate caches for workspace packages.
 
 ## 2.3.1 - 2026.12.30
 
