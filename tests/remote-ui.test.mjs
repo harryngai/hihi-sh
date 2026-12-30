@@ -1,8 +1,8 @@
 // ---
 // name: remote-ui.test.mjs
 // description: Remote chat, workspace uploads and simulated Pi WebSocket events.
-// version: 1.26.0
-// updated: 2026.12.29
+// version: 1.27.0
+// updated: 2026.12.30
 // ---
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -319,6 +319,25 @@ test('math does not intercept prices, code, escaped dollars or URLs and never in
   assert.match(html, /&lt;img src=x&gt;/);
   assert.doesNotMatch(html, /<img|<em>/);
   assert.match(html, /\\\[unfinished/);
+});
+
+test('nested lists stay inside their parent item and flat ordered lists preserve start numbers', async () => {
+  const { rows, rpc } = await openChat();
+  const content = [
+    '1. First',
+    '   - Sub A',
+    '   - Sub B',
+    '2. Second',
+    '   - Sub C',
+    '',
+    '1. Alpha',
+    '- Break',
+    '2. Beta',
+  ].join('\n');
+  rpc({ type: 'message_end', message: { role: 'assistant', content } });
+  const html = rows[0].innerHTML;
+  assert.match(html, /<ol><li>First<ul><li>Sub A<\/li><li>Sub B<\/li><\/ul><\/li><li>Second<ul><li>Sub C<\/li><\/ul><\/li><\/ol>/);
+  assert.match(html, /<ol><li>Alpha<\/li><\/ol><ul><li>Break<\/li><\/ul><ol start="2"><li>Beta<\/li><\/ol>/);
 });
 
 test('Reply on a completed Pi message quotes the full Markdown without sending or replacing the draft', async () => {

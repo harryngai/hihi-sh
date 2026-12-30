@@ -1,8 +1,8 @@
 <!--
 name: ui.html
 description: Mobile-first Pi Chat Web App for hihi remote.
-version: 2.10.0
-updated: 2026.12.29
+version: 2.11.0
+updated: 2026.12.30
 -->
 <!doctype html>
 <html lang="en">
@@ -1188,11 +1188,14 @@ updated: 2026.12.29
     });
     const lines = esc(text).split('\n');
     const out = [];
-    let inUl = false;
-    let inOl = false;
+    const listStack = [];
+    const closeListTop = () => {
+      const top = listStack.pop();
+      if (top.liOpen) out.push('</li>');
+      out.push(`</${top.type}>`);
+    };
     const closeLists = () => {
-      if (inUl) { out.push('</ul>'); inUl = false; }
-      if (inOl) { out.push('</ol>'); inOl = false; }
+      while (listStack.length) closeListTop();
     };
 
     for (let idx = 0; idx < lines.length; idx++) {
@@ -1254,18 +1257,22 @@ updated: 2026.12.29
         out.push(`<blockquote>${renderInline(bq[1])}</blockquote>`);
         continue;
       }
-      const ul = line.match(/^\s*[-*]\s+(.+)$/);
-      if (ul) {
-        if (inOl) { out.push('</ol>'); inOl = false; }
-        if (!inUl) { out.push('<ul>'); inUl = true; }
-        out.push(`<li>${renderInline(ul[1])}</li>`);
-        continue;
-      }
-      const ol = line.match(/^\s*\d+\.\s+(.+)$/);
-      if (ol) {
-        if (inUl) { out.push('</ul>'); inUl = false; }
-        if (!inOl) { out.push('<ol>'); inOl = true; }
-        out.push(`<li>${renderInline(ol[1])}</li>`);
+      const listItem = line.match(/^(\s*)(?:([-*])|(\d+)\.)\s+(.+)$/);
+      if (listItem) {
+        const indent = listItem[1].replace(/\t/g, '  ').length;
+        const type = listItem[2] ? 'ul' : 'ol';
+        const startNum = type === 'ol' ? Number(listItem[3]) : 1;
+        while (listStack.length && listStack[listStack.length - 1].indent > indent) closeListTop();
+        const top = listStack[listStack.length - 1];
+        if (!top || top.indent < indent || top.type !== type) {
+          if (top && top.indent === indent && top.type !== type) closeListTop();
+          listStack.push({ type, indent, liOpen: false });
+          out.push(type === 'ol' && startNum !== 1 ? `<ol start="${startNum}">` : `<${type}>`);
+        } else if (top.liOpen) {
+          out.push('</li>');
+        }
+        out.push(`<li>${renderInline(listItem[4])}`);
+        listStack[listStack.length - 1].liOpen = true;
         continue;
       }
       closeLists();
