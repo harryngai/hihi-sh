@@ -1,13 +1,15 @@
 ---
 name: hihi CLI changelog
 description: User-facing changes to hihi CLI.
-version: "2.6.30"
+version: "2.6.31"
 updated: 2026.12.30
 ---
 
 # hihi CLI changelog
 
 ## Unreleased
+
+## 2.2.7 - 2026.12.30
 
 - Add `hihi-local-web` skill with zero-dependency core modules (`auth.mjs`, `qr.mjs`, `local-server.mjs`), Mode A/B/C Cloudflare Tunnel tooling (`cf-setup.mjs`, `ctl.sh`, `pair.mjs`), and tests.
 - Align Remote Hub (`remote/{hub,auth,qr,local-server}.mjs`, `remote/ui.js`) with `hihi-local-web`: CBOR/COSE WebAuthn Passkeys (`attestationObject` with legacy `spki` login compat), strict `signCount` anti-rollback, dual TOTP/Passkey rate limiting, in-memory SHA-256 `POST`-only pairing tokens, stateful opaque hashed `__Host-` sessions (`SameSite=Strict`), single-device logout, direct localhost/LAN token-only pairing, and `http_status:502` tunnel catch-all default.
