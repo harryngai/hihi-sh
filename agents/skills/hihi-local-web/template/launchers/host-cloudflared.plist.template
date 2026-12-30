@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Mode A: Shared host cloudflared LaunchAgent (macOS). Replace placeholders before loading. -->
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>__PLIST_LABEL__</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>__CLOUDFLARED_BIN__</string>
+    <string>tunnel</string>
+    <string>--no-autoupdate</string>
+    <string>run</string>
+    <string>--token-file</string>
+    <string>__TOKEN_FILE__</string>
+  </array>
+  <key>RunAtLoad</key>
+  <true/>
+  <key>KeepAlive</key>
+  <true/>
+  <key>StandardOutPath</key>
+  <string>__LOG_DIR__/host-cloudflared.out.log</string>
+  <key>StandardErrorPath</key>
+  <string>__LOG_DIR__/host-cloudflared.err.log</string>
+</dict>
+</plist>

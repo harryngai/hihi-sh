@@ -2648,15 +2648,13 @@
       opts.user.id = b64uToBuf(opts.user.id);
       opts.excludeCredentials = (opts.excludeCredentials || []).map(c => ({ ...c, id: b64uToBuf(c.id) }));
       const cred = await navigator.credentials.create({ publicKey: opts });
-      if (!cred.response.getPublicKey) throw new Error('Browser does not support getPublicKey()');
       const vr = await fetch('/api/passkey/reg-verify', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           id: cred.id,
-          alg: cred.response.getPublicKeyAlgorithm(),
-          spki: bufToB64u(cred.response.getPublicKey()),
           clientDataJSON: bufToB64u(cred.response.clientDataJSON),
+          attestationObject: bufToB64u(cred.response.attestationObject),
         }),
       });
       const vd = await vr.json();

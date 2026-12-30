@@ -185,7 +185,8 @@ export function isDirectLocalhost(req) {
     !h['cf-ray'] &&
     !h['cf-connecting-ip'] &&
     !h['x-forwarded-for'] &&
-    !h['x-forwarded-proto']
+    !h['x-forwarded-proto'] &&
+    !h.forwarded
   );
 }
 

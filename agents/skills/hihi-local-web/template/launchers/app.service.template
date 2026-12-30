@@ -1,0 +1,24 @@
+# Local-first web app daemon (Linux systemd; works with Mode A shared or Mode B dedicated).
+# Copy to /etc/systemd/system/__APP_NAME__.service and replace placeholders.
+[Unit]
+Description=__APP_NAME__ local-first web app
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=__USER__
+Group=__GROUP__
+NoNewPrivileges=yes
+UMask=0077
+WorkingDirectory=__APP_ROOT__
+Environment=APP_HOST=127.0.0.1
+Environment=APP_PORT=__APP_PORT__
+Environment=APP_STATE_DIR=__APP_STATE_DIR__
+Environment=APP_CF_URL=__APP_CF_URL__
+ExecStart=/usr/bin/env -i PATH=/usr/local/bin:/usr/bin:/bin HOME=__HOME__ APP_HOST=127.0.0.1 APP_PORT=__APP_PORT__ APP_STATE_DIR=__APP_STATE_DIR__ APP_CF_URL=__APP_CF_URL__ __NODE_BIN__ __APP_ROOT__/src/server.mjs
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

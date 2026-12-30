@@ -200,12 +200,12 @@ function upsertHihiConf(file, updates) {
     const { config } = await cfApi('GET', configPath);
     const rules = config?.ingress;
     if (rules?.length !== 2 || rules[0].hostname !== hostname || rules[0].service !== serviceUrl ||
-        rules[0].path || rules[1].hostname || rules[1].service !== 'http_status:404') {
+        rules[0].path || rules[1].hostname || !['http_status:502', 'http_status:404'].includes(rules[1].service)) {
       throw new Error('Tunnel routes differ. Review them in Cloudflare. No changes made.');
     }
   } else {
     await cfApi('PUT', configPath, {
-      config: { ingress: [{ hostname, service: serviceUrl }, { service: 'http_status:404' }] },
+      config: { ingress: [{ hostname, service: serviceUrl }, { service: 'http_status:502' }] },
     });
   }
 

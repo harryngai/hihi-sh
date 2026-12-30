@@ -14,9 +14,10 @@ import { createInterface } from 'node:readline';
 import { pipeline } from 'node:stream/promises';
 import zlib from 'node:zlib';
 import { fileURLToPath } from 'node:url';
-import { buildMatrix } from './qr.mjs';
+import { createAuthStore, summarizeUA, verifySameOrigin } from './auth.mjs';
+import { createFreshnessChecker, handleLocalControl, readFormBody, stealthDrop } from './local-server.mjs';
 import { appBearer, createCompletionHandler } from '../hub/app.mjs';
-import { attachWsDecoder, createStaleCodeChecker, findWorkspace, isDirectLocalhost, jsonRes, MAX_WS_PAYLOAD, openPi, readJsonBody, requestBytes, workspaces, wsSend } from '../hub/sandbox.mjs';
+import { attachWsDecoder, findWorkspace, isDirectLocalhost, jsonRes, MAX_WS_PAYLOAD, openPi, readJsonBody, requestBytes, workspaces, wsSend } from '../hub/sandbox.mjs';
 import { handleScheduleRequest } from './schedules.mjs';
 import { bindVoice, voiceRequest, voiceTarget, listen } from './voice-relay.mjs';
 
@@ -40,7 +41,7 @@ const HUB_VERSION = (() => {
   try { return fs.readFileSync(path.join(__dirname, '..', 'VERSION'), 'utf8').trim() || 'unknown'; }
   catch { return 'unknown'; }
 })();
-const checkStaleCode = createStaleCodeChecker({
+const checkStaleCode = createFreshnessChecker({
   dirs: [
     { dir: __dirname, prefix: 'remote' },
     { dir: path.join(__dirname, '..', 'hub'), prefix: 'hub' },
@@ -109,150 +110,30 @@ function logEvent(msg, container = '') {
   }
 }
 
-const B32_ALPHA = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
-function base32Encode(buf) {
-  let bits = 0, val = 0, out = '';
-  for (const b of buf) {
-    val = (val << 8) | b;
-    bits += 8;
-    while (bits >= 5) {
-      out += B32_ALPHA[(val >>> (bits - 5)) & 31];
-      bits -= 5;
-    }
-  }
-  if (bits > 0) out += B32_ALPHA[(val << (5 - bits)) & 31];
-  return out;
-}
-
-function base32Decode(str) {
-  const clean = String(str || '').toUpperCase().replace(/[^A-Z2-7]/g, '');
-  let bits = 0, val = 0;
-  const bytes = [];
-  for (const ch of clean) {
-    const idx = B32_ALPHA.indexOf(ch);
-    if (idx === -1) continue;
-    val = (val << 5) | idx;
-    bits += 5;
-    if (bits >= 8) {
-      bytes.push((val >>> (bits - 8)) & 255);
-      bits -= 8;
-    }
-  }
-  return Buffer.from(bytes);
-}
-
-function verifyTotp(secretB32, code) {
-  const clean = String(code || '').replace(/\s+/g, '');
-  if (!/^\d{6}$/.test(clean) || !secretB32) return false;
-  const key = base32Decode(secretB32);
-  const nowStep = Math.floor(Date.now() / 30000);
-  for (let offset = -1; offset <= 1; offset++) {
-    const ctr = Buffer.alloc(8);
-    ctr.writeBigUInt64BE(BigInt(nowStep + offset));
-    const hmac = crypto.createHmac('sha1', key).update(ctr).digest();
-    const pos = hmac[hmac.length - 1] & 0x0f;
-    const bin = ((hmac[pos] & 0x7f) << 24) | (hmac[pos + 1] << 16) | (hmac[pos + 2] << 8) | hmac[pos + 3];
-    const otp = String(bin % 1000000).padStart(6, '0');
-    if (crypto.timingSafeEqual(Buffer.from(clean), Buffer.from(otp))) return true;
-  }
-  return false;
-}
-
-function loadState() {
-  try {
-    const data = JSON.parse(fs.readFileSync(STATE_FILE, 'utf8'));
-    if (data && typeof data.secret === 'string' && typeof data.epoch === 'number') {
-      data.pairTokens = data.pairTokens || {};
-      data.devices = Array.isArray(data.devices) ? data.devices : [];
-      data.paired = Boolean(data.paired || data.devices.length > 0);
-      data.passkeys = Array.isArray(data.passkeys) ? data.passkeys : [];
-      if (!data.totpSecret) {
-        data.totpSecret = base32Encode(crypto.randomBytes(20));
-        data.totpConfirmed = false;
-      }
-      data.totpConfirmed = Boolean(data.totpConfirmed);
-      return data;
-    }
-    throw new Error('Invalid Remote Hub state');
-  } catch (err) {
-    if (err.code !== 'ENOENT') throw new Error('Cannot read remote.json. Preserved original state.', { cause: err });
-  }
-  const init = {
-    secret: crypto.randomBytes(32).toString('hex'),
-    epoch: 1,
-    paired: false,
-    devices: [],
-    pairTokens: {},
-    totpSecret: base32Encode(crypto.randomBytes(20)),
-    totpConfirmed: false,
-    passkeys: [],
-  };
-  saveState(init);
-  return init;
-}
-
-function summarizeUA(ua = '') {
-  const os = /iPhone/i.test(ua) ? 'iPhone'
-    : /iPad/i.test(ua) ? 'iPad'
-    : /Android/i.test(ua) ? 'Android'
-    : /Macintosh|Mac OS/i.test(ua) ? 'Mac'
-    : /Windows/i.test(ua) ? 'Windows'
-    : /Linux/i.test(ua) ? 'Linux'
-    : 'Device';
-  const br = /CriOS|Chrome/i.test(ua) && !/Edg/i.test(ua) ? 'Chrome'
-    : /FxiOS|Firefox/i.test(ua) ? 'Firefox'
-    : /Safari/i.test(ua) ? 'Safari'
-    : /Edg/i.test(ua) ? 'Edge'
-    : 'Browser';
-  return `${os} · ${br}`;
-}
-
-function saveState(st) {
-  const tmp = `${STATE_FILE}.${crypto.randomUUID()}.tmp`;
-  try {
-    fs.writeFileSync(tmp, JSON.stringify(st, null, 2), { mode: 0o600, flag: 'wx' });
-    fs.renameSync(tmp, STATE_FILE);
-  } finally {
-    fs.rmSync(tmp, { force: true });
-  }
-}
-
-const state = loadState();
+const auth = createAuthStore({
+  stateDir: STATE_DIR,
+  stateFile: STATE_FILE,
+  origin: CF_URL,
+  issuer: 'hihi',
+  cookieName: 'hihi_sess',
+  userId: 'hihi-owner',
+  userName: 'owner',
+  displayName: 'hihi owner',
+  authMode: AUTH_MODE,
+  requireTotpOnLocalhost: false,
+});
 
 function clearDevices() {
-  state.epoch += 1;
-  state.paired = false;
-  state.devices = [];
-  state.pairTokens = {};
-  saveState(state);
+  auth.revokeAll({ resetTotp: false, resetPasskeys: false, revokeBearer: false });
 }
 if (process.argv[2] === '--clear-devices') {
   clearDevices();
   process.exit(0);
 }
 
-function signPayload(obj) {
-  const b64 = Buffer.from(JSON.stringify(obj), 'utf8').toString('base64url');
-  const sig = crypto.createHmac('sha256', state.secret).update(b64).digest('base64url');
-  return `${b64}.${sig}`;
-}
-
 function verifyTokenCookie(cookieHeader) {
-  if (!cookieHeader) return false;
-  const match = cookieHeader.match(/(?:^|;\s*)hihi_sess=([^;]+)/);
-  if (!match) return false;
-  const parts = match[1].split('.');
-  if (parts.length !== 2) return false;
-  const [b64, sig] = parts;
-  const expected = crypto.createHmac('sha256', state.secret).update(b64).digest('base64url');
-  if (Buffer.byteLength(sig) !== expected.length) return false;
-  if (!crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(expected))) return false;
-  try {
-    const obj = JSON.parse(Buffer.from(b64, 'base64url').toString('utf8'));
-    return obj.epoch === state.epoch && typeof obj.exp === 'number' && Date.now() < obj.exp ? obj : false;
-  } catch {
-    return false;
-  }
+  const sess = auth.verifySession(cookieHeader);
+  return sess ? { did: sess.id, ...sess } : false;
 }
 
 function clientInfo(req) {
@@ -270,70 +151,6 @@ function voiceOrigin(req) {
   return AUTH_MODE !== 'none' && origin.startsWith('https://') && origin === (CF_URL || 'https://' + req.headers.host);
 }
 
-function totpRateKey(req, token) {
-  const ip = String(req.headers['cf-connecting-ip'] || req.socket.remoteAddress || '').replace(/^::ffff:/, '');
-  return `${ip}:${token}`;
-}
-
-const totpRates = new Map();
-function checkTotpRate(key) {
-  const now = Date.now();
-  for (const [k, v] of totpRates.entries()) {
-    if (now > v.resetAt) totpRates.delete(k);
-  }
-  const entry = totpRates.get(key);
-  if (!entry) return totpRates.size < 1024;
-  return entry.fails < 5;
-}
-
-function recordTotpFail(key) {
-  const now = Date.now();
-  const entry = totpRates.get(key);
-  if (!entry || now > entry.resetAt) {
-    totpRates.set(key, { fails: 1, resetAt: now + 60000 });
-  } else {
-    entry.fails += 1;
-  }
-}
-
-const webauthnChallenges = new Map();
-function createChallenge(extra = {}) {
-  const now = Date.now();
-  for (const [k, v] of webauthnChallenges.entries()) {
-    if (v.exp < now) webauthnChallenges.delete(k);
-  }
-  if (webauthnChallenges.size >= 1024) webauthnChallenges.delete(webauthnChallenges.keys().next().value);
-  const ch = crypto.randomBytes(32).toString('base64url');
-  webauthnChallenges.set(ch, { ...extra, exp: now + 5 * 60 * 1000 });
-  return ch;
-}
-
-function readFormBody(req, maxBytes = 4096) {
-  return new Promise((resolve, reject) => {
-    let size = 0;
-    const chunks = [];
-    req.on('data', (c) => {
-      size += c.length;
-      if (size > maxBytes) {
-        reject(new Error('too large'));
-        req.destroy();
-        return;
-      }
-      chunks.push(c);
-    });
-    req.on('end', () => resolve(new URLSearchParams(Buffer.concat(chunks).toString('utf8'))));
-    req.on('error', reject);
-  });
-}
-
-function getFixedRpId(req) {
-  if (CF_URL) {
-    try { return new URL(CF_URL).hostname; } catch {}
-  }
-  const host = String(req.headers.host || '').split(':')[0];
-  return host;
-}
-
 function isFixedDomainRequest(req) {
   if (!CF_URL) return false;
   try {
@@ -346,23 +163,11 @@ function isFixedDomainRequest(req) {
 }
 
 function isAllowedOrigin(req) {
-  const origin = req.headers.origin;
-  if (!origin) return false;
-  if (isDirectLocalhost(req)) return origin === `http://${req.headers.host}`;
-  if (CF_URL && origin === CF_URL) return true;
-  const proto = req.headers['x-forwarded-proto'] === 'https' ? 'https' : 'http';
-  return Boolean(req.headers.host && origin === `${proto}://${req.headers.host}`);
+  return verifySameOrigin(req, CF_URL);
 }
 
 function needsTotpForPair(req) {
-  // Passkey sign-in verifies a separate challenge. A QR alone is not a passkey.
-  return !isDirectLocalhost(req) && AUTH_MODE !== 'none';
-}
-
-function issueSessionCookie(req, did) {
-  const cookieVal = signPayload({ epoch: state.epoch, did, exp: Date.now() + 30 * 24 * 3600 * 1000 });
-  const isHttps = req.headers['x-forwarded-proto'] === 'https' || String(req.headers['cf-visitor'] || '').includes('"https"');
-  return `hihi_sess=${cookieVal}; Path=/; HttpOnly; SameSite=Lax; Max-Age=2592000${isHttps ? '; Secure' : ''}`;
+  return auth.needsTotpForPair(req);
 }
 
 function workspaceInfo(item) {
@@ -461,15 +266,20 @@ async function importFile(req, res) {
   }
 }
 
-function renderTotpPage(t, isErr = false) {
+function renderTotpPage(t, isErr = false, needTotp = true) {
   const border = isErr ? '#f85149' : '#30363d';
-  const msg = isErr ? '<p style="color:#f85149">Invalid code. Try again.</p>' : '<p>Enter the 6-digit code from your Authenticator app.</p>';
+  const msg = needTotp
+    ? (isErr ? '<p style="color:#f85149">Invalid code. Try again.</p>' : '<p>Enter the 6-digit code from your Authenticator app.</p>')
+    : '<p>Confirm pairing for this local browser.</p>';
+  const input = needTotp
+    ? `<input name="code" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code" autofocus required placeholder="000000">`
+    : '';
   return `<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><title>hihi remote · verify</title>
 <style>*{box-sizing:border-box}body{font-family:system-ui,sans-serif;background:#0d1117;color:#e6edf3;display:grid;place-items:center;min-height:100dvh;margin:0;padding:24px}form{background:#161b22;border:1px solid #30363d;border-radius:12px;padding:20px;max-width:340px;width:100%;display:flex;flex-direction:column;gap:12px}h2{margin:0;font-size:18px}p{margin:0;color:#8b949e;font-size:13px}input{background:#0d1117;color:#e6edf3;border:1px solid ${border};border-radius:8px;padding:10px 12px;font-size:20px;letter-spacing:4px;text-align:center}button{background:#c084fc;color:#0d1117;border:none;border-radius:8px;padding:10px;font-size:15px;font-weight:600;cursor:pointer}</style>
 <form method="post" action="/pair?t=${encodeURIComponent(t)}">
-<h2>Verify 2FA Code</h2>
+<h2>${needTotp ? 'Verify 2FA Code' : 'Pair This Browser'}</h2>
 ${msg}
-<input name="code" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code" autofocus required placeholder="000000">
+${input}
 <button type="submit">Continue</button>
 </form>`;
 }
@@ -1012,86 +822,35 @@ async function handleRequest(req, res, url) {
 
   // Local-only control endpoints
   if (url.pathname.startsWith('/_local/')) {
-    if (!isDirectLocalhost(req)) return jsonRes(res, 403, { error: 'forbidden' });
-    res.setHeader('Cache-Control', 'no-store');
-    if (url.pathname === '/_local/health') {
-      const label = encodeURIComponent(`hihi (${os.hostname()})`);
-      const totpUri = `otpauth://totp/${label}?secret=${state.totpSecret}&issuer=hihi`;
-      return jsonRes(res, 200, {
-        ok: true,
-        pid: process.pid,
-        port: PORT,
+    return handleLocalControl(req, res, url, {
+      auth,
+      port: PORT,
+      getHealthExtra: () => ({
         version: HUB_VERSION,
         ...checkStaleCode(),
-        paired: Boolean(state.paired),
-        devices: state.devices || [],
+        devices: auth.listSessions().map((s) => ({ id: s.id, label: s.label, pairedAt: s.createdAt })),
         authMode: AUTH_MODE,
-        totpConfirmed: Boolean(state.totpConfirmed),
-        totpSecret: state.totpConfirmed ? '' : state.totpSecret,
-        totpUri: state.totpConfirmed ? '' : totpUri,
-        passkeyCount: (state.passkeys || []).length,
-      });
-    }
-    if (url.pathname === '/_local/pair' && req.method === 'POST') {
-      const now = Date.now();
-      for (const [k, exp] of Object.entries(state.pairTokens)) {
-        if (exp < now) delete state.pairTokens[k];
-      }
-      if (Object.keys(state.pairTokens).length >= 64) return jsonRes(res, 429, { error: 'too many pending pairings' });
-      const token = crypto.randomBytes(16).toString('base64url');
-      state.pairTokens[token] = now + 10 * 60 * 1000;
-      saveState(state);
-      return jsonRes(res, 200, { token });
-    }
-    if (['/_local/clear-devices', '/_local/revoke'].includes(url.pathname) && req.method === 'POST') {
-      const revoke = url.pathname === '/_local/revoke';
-      if (revoke) {
+      }),
+      onRevoke: () => {
         completion.revokeAll();
-        state.secret = crypto.randomBytes(32).toString('hex');
-        state.totpSecret = base32Encode(crypto.randomBytes(20));
-        state.totpConfirmed = false;
-        state.passkeys = [];
-      }
-      webauthnChallenges.clear();
-      totpRates.clear();
-      clearDevices();
-      logEvent(revoke ? 'all sessions revoked' : 'devices cleared (hub stopped)');
-      for (const s of sessions.values()) {
-        for (const sock of s.clients) sock.destroy();
-      }
-      return jsonRes(res, 200, { ok: true, epoch: state.epoch });
-    }
-    if (url.pathname === '/_local/qr' && req.method === 'GET') {
-      const target = (url.searchParams.get('u') || '').trim();
-      if (!/^(https?:\/\/|otpauth:\/\/)/.test(target)) {
-        res.writeHead(400, { 'Content-Type': 'text/plain; charset=utf-8' });
-        res.end('Invalid QR target');
-        return;
-      }
-      try {
-        const m = buildMatrix(target);
-        const size = m.length;
-        const pad = 4;
-        const full = size + pad * 2;
-        let rects = '';
-        for (let r = 0; r < size; r++) {
-          for (let c = 0; c < size; c++) {
-            if (m[r][c] === 1) rects += `<rect x="${c + pad}" y="${r + pad}" width="1" height="1"/>`;
-          }
+        logEvent('all sessions revoked');
+        for (const s of sessions.values()) {
+          for (const sock of s.clients) sock.destroy();
         }
-        const escHtml = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-        const label = target.startsWith('otpauth://') ? 'Scan with Authenticator App (2FA)' : 'Scan with Phone Camera';
-        res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
-        res.end(`<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><title>hihi QR</title>
-<style>body{font-family:system-ui,sans-serif;background:#0d1117;color:#e6edf3;display:grid;place-items:center;min-height:100dvh;margin:0;padding:24px;text-align:center}.card{background:#161b22;border:1px solid #30363d;border-radius:16px;padding:24px;max-width:380px}svg{background:#fff;border-radius:10px;width:280px;height:280px;max-width:100%}code{display:block;margin-top:12px;font-size:12px;color:#8b949e;word-break:break-all}</style>
-<div class="card"><h3>${label}</h3><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${full} ${full}" shape-rendering="crispEdges"><rect width="${full}" height="${full}" fill="#fff"/><g fill="#000">${rects}</g></svg><code>${escHtml(target)}</code></div>`);
-      } catch (err) {
-        res.writeHead(400, { 'Content-Type': 'text/plain; charset=utf-8' });
-        res.end(err.message || 'QR error');
-      }
-      return;
-    }
-    return jsonRes(res, 404, { error: 'not found' });
+      },
+      onCustom: async (creq, cres, curl) => {
+        if (curl.pathname === '/_local/clear-devices' && creq.method === 'POST') {
+          clearDevices();
+          logEvent('devices cleared (hub stopped)');
+          for (const s of sessions.values()) {
+            for (const sock of s.clients) sock.destroy();
+          }
+          jsonRes(cres, 200, { ok: true });
+          return true;
+        }
+        return false;
+      },
+    });
   }
 
   if (url.pathname === '/icon.svg') {
@@ -1115,61 +874,42 @@ async function handleRequest(req, res, url) {
     return;
   }
 
-  // Pairing endpoint (with optional TOTP step)
+  // Pairing endpoint (GET renders form with zero side effects; POST redeems once)
   if (url.pathname === '/pair') {
     if (req.method !== 'GET' && req.method !== 'POST') return jsonRes(res, 405, { error: 'method not allowed' });
     res.setHeader('Referrer-Policy', 'no-referrer');
     res.setHeader('Cache-Control', 'no-store');
     const t = url.searchParams.get('t') || '';
-    const exp = state.pairTokens[t];
-    if (!t || !Number.isFinite(exp) || Date.now() >= exp) {
-      logEvent(`pair fail: invalid/expired token (${clientInfo(req)})`);
-      res.writeHead(403, { 'Content-Type': 'text/html; charset=utf-8' });
-      res.end('<h2>Pairing token invalid or expired</h2><p>Run <code>hihi start</code> on your host to generate a new QR code.</p>');
-      return;
-    }
+    const needTotp = needsTotpForPair(req);
 
-    const requireTotp = needsTotpForPair(req);
-    if (requireTotp && req.method === 'GET') {
+    if (req.method === 'GET') {
+      if (!t || !auth.hasValidPairToken(t)) {
+        logEvent(`pair fail: invalid/expired token (${clientInfo(req)})`);
+        res.writeHead(403, { 'Content-Type': 'text/html; charset=utf-8' });
+        res.end('<h2>Pairing token invalid or expired</h2><p>Run <code>hihi start</code> on your host to generate a new QR code.</p>');
+        return;
+      }
       res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
-      res.end(renderTotpPage(t, false));
+      res.end(renderTotpPage(t, false, needTotp));
       return;
     }
 
-    if (requireTotp && req.method === 'POST') {
-      const rKey = totpRateKey(req, t);
-      if (!checkTotpRate(rKey)) {
-        res.writeHead(429, { 'Content-Type': 'text/html; charset=utf-8' });
-        res.end('<h2>Too many attempts</h2><p>Wait 60 seconds and try again.</p>');
-        return;
-      }
-      let form;
-      try { form = await readFormBody(req); } catch { form = new URLSearchParams(); }
-      if (state.pairTokens[t] !== exp || Date.now() >= exp) return jsonRes(res, 403, { error: 'expired pairing' });
-      const code = (form.get('code') || '').trim();
-      if (!verifyTotp(state.totpSecret, code)) {
-        recordTotpFail(rKey);
-        logEvent(`pair fail: bad totp (${clientInfo(req)})`);
-        res.writeHead(401, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
-        res.end(renderTotpPage(t, true));
-        return;
-      }
-      totpRates.delete(rKey);
-      state.totpConfirmed = true;
+    if (!isAllowedOrigin(req)) return jsonRes(res, 403, { error: 'invalid origin' });
+    let form;
+    try { form = await readFormBody(req); } catch { form = new URLSearchParams(); }
+    const token = t || (form.get('t') || '').trim();
+    const code = (form.get('code') || '').trim();
+    const result = auth.redeemPairToken(token, code, req);
+    if (!result.ok) {
+      logEvent(`pair fail (${result.status}): ${result.error} (${clientInfo(req)})`);
+      res.writeHead(result.status, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
+      res.end(renderTotpPage(token, true, needTotp));
+      return;
     }
-
-    delete state.pairTokens[t];
-    state.paired = true;
-    const did = crypto.randomBytes(6).toString('hex');
-    const nowIso = new Date().toISOString().slice(0, 16).replace('T', ' ').replace(/-/g, '.');
-    state.devices = state.devices || [];
-    const devLabel = summarizeUA(req.headers['user-agent'] || '');
-    state.devices.push({ id: did, label: devLabel, pairedAt: nowIso });
-    saveState(state);
     logEvent(`pair ok (${clientInfo(req)})`);
     res.writeHead(302, {
       Location: '/chat',
-      'Set-Cookie': issueSessionCookie(req, did),
+      'Set-Cookie': result.cookie,
     });
     res.end();
     return;
@@ -1177,81 +917,32 @@ async function handleRequest(req, res, url) {
 
   // Passkey login (fixed domain only, unauthenticated entry)
   if (url.pathname === '/auth/passkey/options' && req.method === 'POST') {
-    if (!isFixedDomainRequest(req) || state.passkeys.length === 0) {
+    if (!isAllowedOrigin(req)) return jsonRes(res, 403, { error: 'invalid origin' });
+    if (!isFixedDomainRequest(req) || auth.state.passkeys.length === 0) {
       return jsonRes(res, 404, { error: 'passkey unavailable' });
     }
-    const rpId = getFixedRpId(req);
-    const challenge = createChallenge({ kind: 'auth', rpId });
-    return jsonRes(res, 200, {
-      challenge,
-      rpId,
-      timeout: 60000,
-      userVerification: 'preferred',
-      allowCredentials: state.passkeys.map((pk) => ({ id: pk.id, type: 'public-key' })),
-    });
+    return jsonRes(res, 200, auth.createPasskeyLoginOptions(req));
   }
 
   if (url.pathname === '/auth/passkey/verify' && req.method === 'POST') {
-    if (!isFixedDomainRequest(req) || state.passkeys.length === 0) {
+    if (!isAllowedOrigin(req)) return jsonRes(res, 403, { error: 'invalid origin' });
+    if (!isFixedDomainRequest(req) || auth.state.passkeys.length === 0) {
       return jsonRes(res, 404, { error: 'passkey unavailable' });
     }
     let body;
     try { body = await readJsonBody(req); } catch { return jsonRes(res, 400, { error: 'bad json' }); }
-    try {
-      const clientDataBuf = Buffer.from(String(body.clientDataJSON || ''), 'base64url');
-      const clientData = JSON.parse(clientDataBuf.toString('utf8'));
-      const chEntry = webauthnChallenges.get(clientData.challenge);
-      if (!chEntry || chEntry.kind !== 'auth' || Date.now() > chEntry.exp) {
-        return jsonRes(res, 403, { error: 'invalid challenge' });
-      }
-      webauthnChallenges.delete(clientData.challenge);
-      if (clientData.type !== 'webauthn.get') return jsonRes(res, 403, { error: 'bad type' });
-      if (CF_URL && clientData.origin !== CF_URL) return jsonRes(res, 403, { error: 'bad origin' });
-
-      const pk = state.passkeys.find((p) => p.id === body.id);
-      if (!pk) return jsonRes(res, 403, { error: 'unknown credential' });
-
-      const authData = Buffer.from(String(body.authenticatorData || ''), 'base64url');
-      const expectedRpHash = crypto.createHash('sha256').update(chEntry.rpId).digest();
-      if (authData.length < 37 || !crypto.timingSafeEqual(authData.subarray(0, 32), expectedRpHash)) {
-        return jsonRes(res, 403, { error: 'rpId mismatch' });
-      }
-      if ((authData[32] & 0x01) === 0) return jsonRes(res, 403, { error: 'user not present' });
-
-      const sig = Buffer.from(String(body.signature || ''), 'base64url');
-      const clientHash = crypto.createHash('sha256').update(clientDataBuf).digest();
-      const signed = Buffer.concat([authData, clientHash]);
-      const pubKey = crypto.createPublicKey({ key: Buffer.from(pk.spki, 'base64url'), format: 'der', type: 'spki' });
-      const ok = crypto.verify('sha256', signed, pubKey, sig);
-      if (!ok) return jsonRes(res, 403, { error: 'invalid signature' });
-
-      state.paired = true;
-      const did = `pk-${pk.id.slice(0, 8)}`;
-      const nowIso = new Date().toISOString().slice(0, 16).replace('T', ' ').replace(/-/g, '.');
-      const devLabel = summarizeUA(req.headers['user-agent'] || '');
-      if (!state.devices.some((d) => d.id === did)) {
-        state.devices.push({ id: did, label: `${devLabel} · Passkey`, pairedAt: nowIso });
-        saveState(state);
-      }
-      logEvent(`passkey ok (${clientInfo(req)})`);
-      res.writeHead(200, {
-        'Content-Type': 'application/json; charset=utf-8',
-        'Set-Cookie': issueSessionCookie(req, did),
-      });
-      res.end(JSON.stringify({ ok: true }));
-    } catch {
-      return jsonRes(res, 400, { error: 'verification failed' });
-    }
+    const result = auth.verifyPasskeyLogin(body, req);
+    if (!result.ok) return jsonRes(res, result.status, { error: result.error });
+    logEvent(`passkey ok (${clientInfo(req)})`);
+    res.writeHead(200, {
+      'Content-Type': 'application/json; charset=utf-8',
+      'Set-Cookie': result.cookie,
+    });
+    res.end(JSON.stringify({ ok: true }));
     return;
   }
 
   const authed = verifyTokenCookie(req.headers.cookie);
-  if (authed && (!state.devices || state.devices.length === 0)) {
-    state.paired = true;
-    const nowIso = new Date().toISOString().slice(0, 16).replace('T', ' ').replace(/-/g, '.');
-    state.devices = [{ id: 'legacy', label: summarizeUA(req.headers['user-agent'] || ''), pairedAt: nowIso }];
-    saveState(state);
-  }
 
   if (['/ui.css', '/ui.js', '/temml.min.js', '/voice.js', '/voice-audio.js', '/pcm-worklet.js'].includes(url.pathname) && req.method === 'GET') {
     if (!authed) return jsonRes(res, 401, { error: 'unauthorized' });
@@ -1606,24 +1297,25 @@ async function handleRequest(req, res, url) {
     if (!authed) return jsonRes(res, 401, { error: 'unauthorized' });
     return jsonRes(res, 200, {
       passkeyEligible: isFixedDomainRequest(req) && AUTH_MODE !== 'none' && AUTH_MODE !== 'totp',
-      passkeyCount: (state.passkeys || []).length,
+      passkeyCount: auth.state.passkeys.length,
     });
+  }
+
+  if (url.pathname === '/api/auth/logout' && req.method === 'POST') {
+    if (!authed) return jsonRes(res, 401, { error: 'unauthorized' });
+    auth.revokeSession(req);
+    res.writeHead(200, {
+      'Content-Type': 'application/json; charset=utf-8',
+      'Set-Cookie': auth.buildClearSessionCookie(req),
+    });
+    res.end(JSON.stringify({ ok: true }));
+    return;
   }
 
   if (url.pathname === '/api/passkey/reg-options' && req.method === 'POST') {
     if (!authed) return jsonRes(res, 401, { error: 'unauthorized' });
     if (!isFixedDomainRequest(req)) return jsonRes(res, 400, { error: 'fixed domain required' });
-    const rpId = getFixedRpId(req);
-    const challenge = createChallenge({ kind: 'reg', rpId });
-    return jsonRes(res, 200, {
-      challenge,
-      rp: { name: 'hihi remote', id: rpId },
-      user: { id: Buffer.from('hihi-owner').toString('base64url'), name: 'owner', displayName: 'hihi owner' },
-      pubKeyCredParams: [{ type: 'public-key', alg: -7 }],
-      authenticatorSelection: { residentKey: 'preferred', userVerification: 'preferred' },
-      excludeCredentials: state.passkeys.map((pk) => ({ id: pk.id, type: 'public-key' })),
-      timeout: 60000,
-    });
+    return jsonRes(res, 200, auth.createPasskeyRegistrationOptions(req));
   }
 
   if (url.pathname === '/api/passkey/reg-verify' && req.method === 'POST') {
@@ -1631,32 +1323,9 @@ async function handleRequest(req, res, url) {
     if (!isFixedDomainRequest(req)) return jsonRes(res, 400, { error: 'fixed domain required' });
     let body;
     try { body = await readJsonBody(req); } catch { return jsonRes(res, 400, { error: 'bad json' }); }
-    try {
-      const clientData = JSON.parse(Buffer.from(String(body.clientDataJSON || ''), 'base64url').toString('utf8'));
-      const chEntry = webauthnChallenges.get(clientData.challenge);
-      if (!chEntry || chEntry.kind !== 'reg' || Date.now() > chEntry.exp) {
-        return jsonRes(res, 403, { error: 'invalid challenge' });
-      }
-      webauthnChallenges.delete(clientData.challenge);
-      if (clientData.type !== 'webauthn.create') return jsonRes(res, 403, { error: 'bad type' });
-      if (CF_URL && clientData.origin !== CF_URL) return jsonRes(res, 403, { error: 'bad origin' });
-      if (Number(body.alg) !== -7 || !body.spki || !body.id) {
-        return jsonRes(res, 400, { error: 'ES256 public key required' });
-      }
-      // Validate SPKI DER loads cleanly
-      crypto.createPublicKey({ key: Buffer.from(String(body.spki), 'base64url'), format: 'der', type: 'spki' });
-      if (!state.passkeys.some((p) => p.id === body.id)) {
-        state.passkeys.push({
-          id: String(body.id),
-          spki: String(body.spki),
-          label: summarizeUA(req.headers['user-agent'] || ''),
-        });
-        saveState(state);
-      }
-      return jsonRes(res, 200, { ok: true, passkeyCount: state.passkeys.length });
-    } catch {
-      return jsonRes(res, 400, { error: 'registration failed' });
-    }
+    const result = auth.verifyPasskeyRegistration(body, req);
+    if (!result.ok) return jsonRes(res, result.status, { error: result.error });
+    return jsonRes(res, 200, { ok: true, passkeyCount: auth.state.passkeys.length });
   }
 
   if (url.pathname === '/') {
@@ -1666,13 +1335,13 @@ async function handleRequest(req, res, url) {
       return;
     }
     // Drop unlinked root requests so Cloudflare returns 502 Bad Gateway.
-    req.socket.destroy();
+    stealthDrop(req, res, { mode: 'destroy' });
     return;
   }
 
   if (url.pathname === '/chat' || url.pathname === '/chat/') {
     if (!authed) {
-      const canPasskey = isFixedDomainRequest(req) && (state.passkeys || []).length > 0;
+      const canPasskey = isFixedDomainRequest(req) && auth.state.passkeys.length > 0;
       const origin = requestOrigin(req);
       res.writeHead(401, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
       res.end(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#0d1117"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-status-bar-style" content="default"><meta name="apple-mobile-web-app-title" content="hihi"><link rel="icon" type="image/svg+xml" href="/icon.svg?v=${ICON_VER}"><link rel="apple-touch-icon" href="/icon.png?v=${ICON_VER}"><link rel="manifest" href="/manifest.webmanifest?v=${ICON_VER}"><meta name="description" content="Private remote workspace for hihi chat, schedule and usage."><meta property="og:type" content="website"><meta property="og:site_name" content="hihi remote"><meta property="og:title" content="hihi remote"><meta property="og:description" content="Private remote workspace for hihi chat, schedule and usage."><meta property="og:image" content="${origin}/og-image.png?v=${ICON_VER}"><meta property="og:image:type" content="image/png"><meta property="og:image:width" content="1200"><meta property="og:image:height" content="630"><meta property="og:image:alt" content="hihi remote — chat, schedule and usage."><meta name="twitter:card" content="summary_large_image"><meta name="twitter:title" content="hihi remote"><meta name="twitter:description" content="Private remote workspace for hihi chat, schedule and usage."><meta name="twitter:image" content="${origin}/og-image.png?v=${ICON_VER}"><meta name="twitter:image:alt" content="hihi remote — chat, schedule and usage."><title>hihi remote</title>

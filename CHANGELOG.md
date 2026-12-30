@@ -9,6 +9,9 @@ updated: 2026.12.30
 
 ## Unreleased
 
+- Add `hihi-local-web` skill with zero-dependency core modules (`auth.mjs`, `qr.mjs`, `local-server.mjs`), Mode A/B/C Cloudflare Tunnel tooling (`cf-setup.mjs`, `ctl.sh`, `pair.mjs`), and tests.
+- Align Remote Hub (`remote/{hub,auth,qr,local-server}.mjs`, `remote/ui.js`) with `hihi-local-web`: CBOR/COSE WebAuthn Passkeys (`attestationObject` with legacy `spki` login compat), strict `signCount` anti-rollback, dual TOTP/Passkey rate limiting, in-memory SHA-256 `POST`-only pairing tokens, stateful opaque hashed `__Host-` sessions (`SameSite=Strict`), single-device logout, direct localhost/LAN token-only pairing, and `http_status:502` tunnel catch-all default.
+- Fix `isHttpsRequest()` to infer HTTPS from `configuredOrigin` only when `Host` matches, preventing `Secure`/`__Host-` cookies from being dropped on `http://127.0.0.1` form `POST`s with `Origin: null`.
 - Restore container `hihi _fetch` so the interactive bash prompt reports VPN exit details instead of `unverified`, and drop stale `1.2.0`/`2.0.0` version fallbacks.
 - Wait for `Page.loadEventFired` in `hihi cdp` before checking `document.readyState` to avoid returning premature empty snapshots.
 - Add `--out` field to the Remote `/schedule` editor to prevent clearing `--out` on save, and roll back external prompt files if schedule validation fails.

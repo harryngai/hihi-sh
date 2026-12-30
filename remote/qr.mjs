@@ -1,9 +1,11 @@
 // ---
 // name: qr.mjs
-// description: Zero-dependency pure-JS QR code generator (ISO 18004, ECC-L, V1-V9) for terminal rendering.
-// version: 1.23.1
+// description: Zero-dependency ISO 18004 QR generator (ECC-L, V1-V9) with SVG, compact half-block terminal, and qrencode-first helpers.
+// version: 1.0.0
 // updated: 2026.12.30
+// upstream: hihi-local-web/template/lib/qr.mjs
 // ---
+import { execFileSync } from 'node:child_process';
 
 const DATA_CW = [0, 19, 34, 55, 80, 108, 136, 156, 194, 232];
 const ECC_CW = [0, 7, 10, 15, 20, 26, 18, 20, 24, 30];
@@ -48,7 +50,7 @@ function rsEcc(data, deg) {
 }
 
 function encodeCodewords(text) {
-  const bytes = Buffer.from(text, 'utf8');
+  const bytes = Buffer.from(String(text), 'utf8');
   let ver = 0;
   for (let v = 1; v <= 9; v++) {
     if (4 + 8 + bytes.length * 8 <= DATA_CW[v] * 8) {
@@ -274,4 +276,56 @@ export function buildMatrix(text) {
   for (let i = 8; i < 15; i++) put(8, size - 15 + i, (fmt >>> i) & 1);
 
   return grid;
+}
+
+export function renderSvg(text, { pad = 4, size = 240 } = {}) {
+  const m = buildMatrix(text);
+  const n = m.length;
+  const full = n + pad * 2;
+  let rects = '';
+  for (let r = 0; r < n; r++) {
+    for (let c = 0; c < n; c++) {
+      if (m[r][c] === 1) rects += `<rect x="${c + pad}" y="${r + pad}" width="1" height="1"/>`;
+    }
+  }
+  const dim = size > 0 ? ` width="${size}" height="${size}"` : '';
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${full} ${full}"${dim} shape-rendering="crispEdges"><rect width="${full}" height="${full}" fill="#fff"/><g fill="#000">${rects}</g></svg>`;
+}
+
+export function renderTerminal(text, { pad = 2 } = {}) {
+  const m = buildMatrix(text);
+  const n = m.length;
+  const full = n + pad * 2;
+  const isDark = (r, c) => (
+    r >= pad && c >= pad && r < n + pad && c < n + pad ? m[r - pad][c - pad] === 1 : false
+  );
+  const lines = [];
+  for (let r = 0; r < full; r += 2) {
+    let row = '\x1b[40;37;1m';
+    for (let c = 0; c < full; c++) {
+      const topWhite = !isDark(r, c);
+      const botWhite = r + 1 < full ? !isDark(r + 1, c) : true;
+      row += topWhite && botWhite ? '█' : topWhite ? '▀' : botWhite ? '▄' : ' ';
+    }
+    lines.push(`${row}\x1b[0m`);
+  }
+  return lines.join('\n');
+}
+
+export function renderTerminalBest(text, { extraCommands = [], pad = 2, execFileSyncImpl = execFileSync } = {}) {
+  const candidates = [
+    ['qrencode', ['-t', 'UTF8', '-m', String(pad), String(text)]],
+    ...extraCommands,
+  ];
+  for (const [cmd, args] of candidates) {
+    try {
+      const out = execFileSyncImpl(cmd, args, {
+        encoding: 'utf8',
+        stdio: ['ignore', 'pipe', 'ignore'],
+      });
+      const trimmed = String(out || '').trimEnd();
+      if (trimmed) return trimmed;
+    } catch {}
+  }
+  return renderTerminal(text, { pad });
 }

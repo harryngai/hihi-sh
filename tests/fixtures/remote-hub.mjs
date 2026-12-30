@@ -38,7 +38,12 @@ export async function startHub({ tunnel = '' } = {}) {
   async function pair() {
     const res = await fetch(origin + '/_local/pair', { method: 'POST' });
     const { token } = await res.json();
-    const paired = await fetch(origin + '/pair?t=' + token, { redirect: 'manual' });
+    const paired = await fetch(origin + '/pair?t=' + token, {
+      method: 'POST',
+      headers: { Origin: origin, 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ t: token }).toString(),
+      redirect: 'manual',
+    });
     return paired.headers.get('set-cookie').split(';')[0];
   }
   for (let i = 0; i < 80 && child.exitCode === null; i++) {

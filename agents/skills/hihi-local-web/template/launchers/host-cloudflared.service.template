@@ -1,0 +1,22 @@
+# Mode A: Shared host cloudflared daemon (Linux systemd)
+# Copy to /etc/systemd/system/host-cloudflared.service and replace placeholders.
+[Unit]
+Description=Shared Cloudflare Named Tunnel for local-first web apps
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=__USER__
+Group=__GROUP__
+NoNewPrivileges=yes
+UMask=0077
+# Optional network namespace isolation (e.g. VPN netns):
+# NetworkNamespacePath=/run/netns/vpnns
+# BindReadOnlyPaths=/run/vpnns-resolv.conf:/etc/resolv.conf
+ExecStart=/usr/local/bin/cloudflared tunnel --no-autoupdate run --token-file __TOKEN_FILE__
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

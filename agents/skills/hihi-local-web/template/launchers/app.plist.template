@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Local-first web app LaunchAgent (macOS; works with Mode A shared or Mode B dedicated). -->
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>__PLIST_LABEL__</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/bin/bash</string>
+    <string>__APP_ROOT__/scripts/ctl.sh</string>
+    <string>start</string>
+  </array>
+  <key>WorkingDirectory</key>
+  <string>__APP_ROOT__</string>
+  <key>RunAtLoad</key>
+  <true/>
+  <key>StandardOutPath</key>
+  <string>__APP_STATE_DIR__/launchd.out.log</string>
+  <key>StandardErrorPath</key>
+  <string>__APP_STATE_DIR__/launchd.err.log</string>
+</dict>
+</plist>
