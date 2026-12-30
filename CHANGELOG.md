@@ -1,13 +1,15 @@
 ---
 name: hihi CLI changelog
 description: User-facing changes to hihi CLI.
-version: "2.6.28"
+version: "2.6.29"
 updated: 2026.12.30
 ---
 
 # hihi CLI changelog
 
 ## Unreleased
+
+## 2.2.6 - 2026.12.30
 
 - Default inline schedule prompts to `<project>/.hihi/schedule/<id>.md` while keeping explicit file paths anywhere supported.
 - Add `/spec` prompt template, Spec toggle, and one-tap capsule actions in Remote `/chat`.
