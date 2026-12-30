@@ -10,8 +10,17 @@ updated: 2026.12.30
 ## Unreleased
 
 - Enforce stealth-safe branding and favicon handling in `hihi-local-web` (`IMPLICIT_BRAND_PATHS`, `isImplicitBrandPath`, `createBrandAssets`) and Remote Hub: stealth-drop `/favicon.ico`, `/apple-touch-icon.png`, and `/apple-touch-icon-precomposed.png`, and serve content-hashed app-specific asset filenames instead of query-string versioning.
+
+## 2.3.1 - 2026.12.30
+
 - The shared CLI image now includes `poppler-utils` for extracting text and rendering PDF pages.
+
+## 2.3.0 - 2026.12.30
+
 - The shared CLI image now includes Cloudflare CLI (`cf`) alongside Wrangler. Existing Wrangler projects need no migration.
+
+## 2.2.9 - 2026.12.30
+
 - `hihi ls` marks pairs running a CLI image built with project packages as `pp` (`proj-packages`).
 
 ## 2.2.8 - 2026.12.30
