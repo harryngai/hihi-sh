@@ -1,3 +1,10 @@
+---
+name: brief.template.md
+description: "hihi-slides: Presentation brief."
+version: "1.0.0"
+updated: "2026.12.30"
+---
+
 # Presentation brief
 
 Topic and boundary:

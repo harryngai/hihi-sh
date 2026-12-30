@@ -1,10 +1,10 @@
 // ---
 // name: app.mjs
 // description: Completion option for the hihi Hub: scoped Bearer keys (keys.json) and OpenAI-compatible /v1/ routes.
-// version: 2.3.3
-// updated: 2026.12.25
+// version: 2.4.0
+// updated: 2026.12.30
 // ---
-import { createHash, randomUUID } from 'node:crypto';
+import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { AppError, completePi, isDirectLocalhost, jsonRes, loopback, readJsonBody, validName } from './sandbox.mjs';
@@ -57,14 +57,24 @@ function writeJsonAtomic(file, value) {
 export function openAppStore(stateDir, create = false) {
   const memory = stateDir === ':memory:';
   let memData = {};
+  let cache = { file: '', mtimeMs: -1, size: -1, data: null };
 
   function readAll() {
     if (memory) return memData;
     const file = privateFile(stateDir, false);
-    if (!file) return {};
+    if (!file) {
+      cache = { file: '', mtimeMs: -1, size: -1, data: null };
+      return {};
+    }
     try {
+      const st = fs.statSync(file);
+      if (cache.data && cache.file === file && cache.mtimeMs === st.mtimeMs && cache.size === st.size) {
+        return cache.data;
+      }
       const parsed = JSON.parse(fs.readFileSync(file, 'utf8'));
-      return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+      const data = parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+      cache = { file, mtimeMs: st.mtimeMs, size: st.size, data };
+      return data;
     } catch {
       return {};
     }
@@ -77,6 +87,7 @@ export function openAppStore(stateDir, create = false) {
     }
     const file = privateFile(stateDir, true);
     writeJsonAtomic(file, data);
+    cache = { file: '', mtimeMs: -1, size: -1, data: null };
   }
 
   if (!memory && create) privateDir(stateDir);
@@ -121,10 +132,12 @@ export function openAppStore(stateDir, create = false) {
       return null;
     },
     authenticate(token) {
-      const target = digest(token);
+      const target = Buffer.from(digest(token), 'hex');
       const data = readAll();
       for (const [name, row] of Object.entries(data)) {
-        if (row.digest === target) {
+        if (typeof row?.digest !== 'string' || row.digest.length !== 64) continue;
+        const candidate = Buffer.from(row.digest, 'hex');
+        if (candidate.length === target.length && timingSafeEqual(candidate, target)) {
           const { digest: _d, ...rest } = row;
           return { name, ...rest };
         }
@@ -235,9 +248,13 @@ export function createCompletionHandler(stateDir, { tunnel = '', workspacePi = f
     }
     if (active.size >= MAX_ACTIVE_GLOBAL) return { status: 429, code: 'rate_limit', message: 'Hub completion limit reached. Retry shortly.' };
     const now = Date.now();
-    const list = (rates.get(deviceId) || []).filter((t) => t > now - 60_000);
+    for (const [k, timestamps] of rates) {
+      const kept = timestamps.filter((t) => t > now - 60_000);
+      if (kept.length) rates.set(k, kept);
+      else rates.delete(k);
+    }
+    const list = rates.get(deviceId) || [];
     if (list.length >= MAX_PER_MINUTE) {
-      rates.set(deviceId, list);
       return { status: 429, code: 'rate_limit', message: 'Rate limit exceeded (12 requests/minute).' };
     }
     list.push(now);

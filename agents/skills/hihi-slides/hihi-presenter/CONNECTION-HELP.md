@@ -1,3 +1,10 @@
+---
+name: CONNECTION-HELP.md
+description: "hihi-slides: hihi Presenter — connection repair (since 1.0.1)."
+version: "1.0.0"
+updated: "2026.12.30"
+---
+
 # hihi Presenter — connection repair (since 1.0.1)
 
 ## What the black audience window means

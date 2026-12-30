@@ -1,3 +1,9 @@
+# ---
+# name: browser_test.py
+# description: Native browser controls/window/message-channel tests. File URL attempt recorded separately.
+# version: "1.0.0"
+# updated: "2026.12.30"
+# ---
 """Native browser controls/window/message-channel tests. File URL attempt recorded separately.
 Launcher injection is a documented environment fallback, never called a double-click pass.
 """

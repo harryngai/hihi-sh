@@ -3,13 +3,13 @@ name: hihi-slides
 description: Author topic-specific motion presentations with HTML slideshow/presenter modes, light/dark themes, optional private notes, and PPTX/PDF exports (including CJK). Use for decks, slides, slideshows, keynote talks, or hihi-slides help.
 argument-hint: <topic and audience> | help
 metadata:
-  version: "1.23.0"
-  updated: "2026.12.25"
+  version: "1.24.0"
+  updated: "2026.12.30"
 ---
 
 # hihi-slides
 
-**Contract: `hihi-deck/1.0` (`svg/1`) · Target: hihi Presenter 2.3.0**
+**Contract: `hihi-deck/1.0` (`svg/1`) · Target: hihi Presenter 2.3.2**
 
 Act as art director and motion/information designer. **Reuse the presenter at `hihi-presenter/`; redesign the story.** Never regenerate presenter controls or transport.
 
@@ -39,4 +39,4 @@ Request: `$ARGUMENTS`
    python3 "$SLIDES_SKILL/sdk/author.py" build "$PWD" --deck "$DECK_ID" --formats html
    ```
    Omit `--formats` on rebuilds to preserve prior format selection. Fix validation errors and check rendered pages/exports visually in both themes.
-6. **Deliver:** Point users only to project output files (never sandbox/skill paths like `/var/lib/hihi/agents/shared`). Mention `START.html` / `<deck-id>.html` / private notes import as applicable. For web hosting/previews, read [site-mode.md](references/site-mode.md).
+6. **Deliver:** Point users only to project output files (never sandbox/skill paths like `/tmp/settings/pi`). Mention `START.html` / `<deck-id>.html` / private notes import as applicable. For web hosting/previews, read [site-mode.md](references/site-mode.md).

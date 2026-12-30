@@ -1,3 +1,10 @@
+---
+name: README.md
+description: "hihi-slides: hihi Presenter 2.3.2."
+version: "1.0.0"
+updated: "2026.12.30"
+---
+
 # hihi Presenter 2.3.2
 
 **A reusable same-computer presentation app. HTML + JavaScript. No server.**

@@ -2,8 +2,8 @@
 // ---
 // name: hihi-schedule
 // description: Validate and emit a schedule proposal block inside a hihi container for Remote approval.
-// version: 2.6.1
-// updated: 2026.12.28
+// version: 2.6.2
+// updated: 2026.12.30
 // ---
 import fs from 'node:fs';
 import path from 'node:path';
@@ -20,10 +20,12 @@ if (!args.length || args[0] === '-h' || args[0] === '--help' || args[0] === 'hel
 }
 if (args[0] === 'add') args.shift();
 
+const MAX_PROMPT_BYTES = 128 * 1024;
 const pos = [];
 const opts = { name: '', model: '', thinking: '', out: '', notify: false };
 for (let i = 0; i < args.length; i++) {
   const a = args[i];
+  const eq = a.indexOf('=');
   if (['--name', '--model', '--thinking', '--out'].includes(a)) {
     const v = args[++i];
     if (!v) {
@@ -31,6 +33,13 @@ for (let i = 0; i < args.length; i++) {
       process.exit(1);
     }
     opts[a.slice(2)] = v;
+  } else if (eq > 0 && ['--name', '--model', '--thinking', '--out'].includes(a.slice(0, eq))) {
+    const v = a.slice(eq + 1);
+    if (!v) {
+      console.error(`${a.slice(0, eq)} requires a value`);
+      process.exit(1);
+    }
+    opts[a.slice(2, eq)] = v;
   } else if (a === '--notify') {
     opts.notify = true;
   } else if (a.startsWith('--')) {
@@ -63,10 +72,19 @@ if (opts.thinking && !['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'
 
 let prompt = source;
 const resolved = path.resolve(source);
-if (fs.existsSync(resolved) && fs.statSync(resolved).isFile()) {
+const st = fs.lstatSync(resolved, { throwIfNoEntry: false });
+if (st?.isSymbolicLink()) {
+  console.error('Refusing symlink prompt file.');
+  process.exit(1);
+}
+if (st?.isFile()) {
+  if (st.size > MAX_PROMPT_BYTES) {
+    console.error('Prompt must be non-empty and at most 128 KiB.');
+    process.exit(1);
+  }
   prompt = fs.readFileSync(resolved, 'utf8');
 }
-if (!prompt.trim() || Buffer.byteLength(prompt) > 128 * 1024) {
+if (!prompt.trim() || Buffer.byteLength(prompt) > MAX_PROMPT_BYTES) {
   console.error('Prompt must be non-empty and at most 128 KiB.');
   process.exit(1);
 }

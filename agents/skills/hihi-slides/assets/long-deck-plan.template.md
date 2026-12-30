@@ -1,3 +1,10 @@
+---
+name: long-deck-plan.template.md
+description: "hihi-slides: Whole-deck plan and progress ledger."
+version: "1.0.0"
+updated: "2026.12.30"
+---
+
 # Whole-deck plan and progress ledger
 
 User's count requirement and scope:

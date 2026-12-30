@@ -1,3 +1,10 @@
+---
+name: acceptance-briefs.md
+description: "hihi-slides: Acceptance briefs for future agent evaluation."
+version: "1.0.0"
+updated: "2026.12.30"
+---
+
 # Acceptance briefs for future agent evaluation
 
 These are test prompts and expected behaviors, not evidence that a separate model session has passed them. The delivered validation report distinguishes these proposed agent evaluations from executed utility tests.

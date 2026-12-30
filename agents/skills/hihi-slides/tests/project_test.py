@@ -1,4 +1,10 @@
 #!/usr/bin/env python3
+# ---
+# name: project_test.py
+# description: Real two-deck project regressions; run from the skill directory.
+# version: "1.0.0"
+# updated: "2026.12.30"
+# ---
 """Real two-deck project regressions; run from the skill directory.
 
 Browserless HTML and ownership tests need only Node and Python. Export tests

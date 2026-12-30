@@ -1,3 +1,10 @@
+---
+name: reference-study.md
+description: "hihi-logo: Reference study: red panda to geometric logo."
+version: "1.0.0"
+updated: "2026.12.30"
+---
+
 # Reference study: red panda to geometric logo
 
 Use this study to calibrate the visual language extracted from the supplied recording. Transfer the design procedure to the user's new subject.

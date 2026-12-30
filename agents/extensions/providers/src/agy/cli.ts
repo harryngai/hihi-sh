@@ -2,15 +2,15 @@
  * ---
  * name: agy-cli
  * description: Official Antigravity CLI subprocess runner, stream-json parser, and formatting helpers.
- * version: "1.0.0"
- * updated: "2026.12.29"
+ * version: "1.1.0"
+ * updated: "2026.12.30"
  * ---
  */
 
 import { execFile, spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import { createInterface } from "node:readline";
+import { StringDecoder } from "node:string_decoder";
 
 export const DEFAULT_TIMEOUT_SECONDS = 300;
 export const MAX_TIMEOUT_SECONDS = 1800;
@@ -385,12 +385,25 @@ export function runAgy(
 			if (applyResultFields(finalResult, evt)) sawResult = true;
 		};
 
-		const lines = createInterface({ input: child.stdout, crlfDelay: Infinity });
+		// Strict LF-only JSONL framing so U+2028/U+2029 inside JSON strings never split a record.
 		let parserFailed = false;
 		const parsing = (async () => {
-			for await (const line of lines) {
+			const decoder = new StringDecoder("utf8");
+			let pending = "";
+			for await (const chunk of child.stdout) {
 				if (opts.signal?.aborted) break;
-				await handleLine(line);
+				pending += decoder.write(chunk);
+				let nl: number;
+				while ((nl = pending.indexOf("\n")) !== -1) {
+					const line = pending.slice(0, nl).replace(/\r$/, "");
+					pending = pending.slice(nl + 1);
+					if (opts.signal?.aborted) break;
+					await handleLine(line);
+				}
+			}
+			pending += decoder.end();
+			if (!opts.signal?.aborted && pending.trim()) {
+				await handleLine(pending.replace(/\r$/, ""));
 			}
 		})().catch(() => {
 			parserFailed = true;

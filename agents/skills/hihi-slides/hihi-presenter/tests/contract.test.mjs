@@ -1,3 +1,9 @@
+// ---
+// name: contract.test.mjs
+// description: Script contract.test.mjs for hihi-slides.
+// version: "1.0.0"
+// updated: "2026.12.30"
+// ---
 import {test} from 'node:test';import assert from 'node:assert/strict';import fs from 'node:fs';
 import {validateDeck,validateNotes,publicRenderDeck,safePath,lintDeck} from '../contracts/contract.mjs';
 import {interpolate,dissolve,ease} from '../app/engine.mjs';

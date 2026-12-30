@@ -1,3 +1,10 @@
+---
+name: pixel-web.md
+description: "hihi-theme: Pixel UI on the Web."
+version: "1.0.0"
+updated: "2026.12.30"
+---
+
 # Pixel UI on the Web
 
 Read this reference when applying the `pixel` UI theme to HTML, or maintaining its Web resources.

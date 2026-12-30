@@ -1,4 +1,10 @@
 #!/usr/bin/env python3
+# ---
+# name: author.py
+# description: Small, dependency-free helper for writing hihi Deck 1.0 manifests.
+# version: "1.0.0"
+# updated: "2026.12.30"
+# ---
 """Small, dependency-free helper for writing hihi Deck 1.0 manifests.
 
 Import it from an authoring script (build/my-topic/source/build.py):

@@ -1,3 +1,10 @@
+---
+name: pixel.md
+description: "hihi-theme: Pixel."
+version: "1.0.0"
+updated: "2026.12.30"
+---
+
 # Pixel
 
 Provides: `ui`.

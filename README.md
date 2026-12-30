@@ -1,8 +1,8 @@
 ---
 name: README.md
 description: AI, within your boundaries. Run agents in isolated workspaces on your own machine.
-version: 2.6.0
-updated: 2026.12.28
+version: 2.7.0
+updated: 2026.12.30
 ---
 
 # hihi
@@ -59,7 +59,7 @@ git clone https://github.com/harryngai/hihi-sh.git
 export PATH="$HOME/.local/bin:$PATH"
 ```
 
-The installed runtime is self-contained under `~/.local/share/hihi` and `~/.local/bin/hihi`. Installation validates prerequisites, guides initial setup (when run interactively), and builds the shared `hihi-vpn` and `hihi-cli` images before replacing installed files.
+The installed runtime is self-contained under `~/.local/share/hihi` and `~/.local/bin/hihi`. Installation validates prerequisites, guides initial setup (when run interactively), and builds the shared `hihi-gw` and `hihi-cli` images before replacing installed files.
 
 Before your first VPN session, review `~/.config/hihi/hihi.conf` (`0600`) and configure `[Interface]` and `[Peer]`, or point `HIHI_CONF` to a readable WireGuard config file.
 
@@ -98,7 +98,7 @@ All workspace commands support `--path <dir>`, `--vpn on|off` and `--debug`:
 | --- | --- | --- |
 | `hihi bash` | — | Open interactive `bash` in Docker |
 | `hihi pi [args...]` | `--browser` | Launch `pi` coding agent in Docker (`--browser` attaches headless Chromium CDP) |
-| `hihi agy [args...]` | `--browser` | Launch the shared `agy` CLI in Docker (defaults to `--dangerously-skip-permissions` with deny rules unless `--mode` is passed) |
+| `hihi agy [args...]` | `--browser` | Launch the shared `agy` CLI in Docker (defaults to `--dangerously-skip-permissions` with deny rules unless `--mode` is passed; set `HIHI_AGY_AUTO_APPROVE=0` to disable) |
 | `hihi run <cmd...>` | — | Run a command directly in Docker (e.g. `hihi run codex`) |
 | `hihi remote` | `--browser` | Start Remote container for this folder (starts Hub if stopped) |
 | `hihi browser [url...]` | `--port <port>`, `--clipboard`, `--download`, `--download-dir <dir>` | Launch disposable Chromium browser via noVNC + VPN (`--path` sets download folder when used with `--download`) |
@@ -128,10 +128,12 @@ All workspace commands support `--path <dir>`, `--vpn on|off` and `--debug`:
 
 | Command | Options | Description |
 | --- | --- | --- |
-| `hihi schedule <sched> <file\|"prompt">` | `--name <id>`, `--model <pattern>`, `--out <file>`, `--notify` | Add a scheduled `hihi pi` task (`add` alias; also respects global `--path`, `--vpn` and `--debug`) |
+| `hihi schedule <sched> <file\|"prompt">` | `--name <id>`, `--model <pattern>`, `--thinking <level>`, `--out <file>`, `--notify` | Add a scheduled `hihi pi` task (`add` alias; inline prompts default to `<project>/.hihi/schedule/<id>.md`; also respects global `--path`, `--vpn` and `--debug`) |
 | `hihi schedule ls` | — | Show registration state, runtime and last result |
 | `hihi schedule run <id>` | `--debug` | Run immediately and stream progress |
 | `hihi schedule logs <id>` | `-n <N>`, `-f` / `--follow`, `--debug` | Show or follow progress logs |
+| `hihi schedule pause <id>` | — | Pause OS registration without deleting |
+| `hihi schedule resume <id>` | — | Re-enable a paused schedule |
 | `hihi schedule rm <id>` | — | Remove a scheduled task |
 | `hihi schedule sync` | — | Re-register all saved schedules |
 | `hihi schedule help` | — | Show schedule formats and examples |
@@ -189,12 +191,12 @@ Configuration merges in order: **Default → User → Project**. Prefer project-
 
 ### Updating
 
-Run `hihi update` from any directory to refresh the shared `hihi-cli` and `hihi-vpn` images from Default and User settings:
+Run `hihi update` from any directory to refresh the shared `hihi-cli` and `hihi-gw` images from Default and User settings:
 
 - **Enter**: Normal update. Reuse the local `agy` binary without a network check, or install it if missing.
 - **2**: Refresh `pi` and npm tools within configured ranges and check `agy` for updates.
 - **3**: Rebuild `hihi-cli` with `--no-cache`
-- **4**: Rebuild both `hihi-cli` and `hihi-vpn` with `--no-cache`
+- **4**: Rebuild both `hihi-cli` and `hihi-gw` with `--no-cache`
 
 New installations include `agy` by default. Options **2–4** and `hihi update agy` check Google's release manifest and skip the binary download when the installed version matches. The shared binary survives image rebuilds. If the download or SHA-512 check fails, hihi warns and keeps the previous binary. Run `hihi install agy` to retry.
 
@@ -299,6 +301,8 @@ Type `/` at the start of the composer to see commands for this workspace. Keep t
 | `/new` or `/resume` | Start a chat or open the saved chat list. |
 | `/name <name>` | Rename the current chat. |
 | `/copy` | Copy the last completed Pi reply as its original Markdown. |
+| `/reload` | Restart the active Pi RPC session in place to reload extensions, skills, prompts and models. |
+| `/spec` | Toggle Spec mode or draft a 4-line execution capsule before editing. |
 | `/bash <command>` or `!command` | Run a shell command in the connected workspace. |
 
 Remote also lists extensions, prompt templates and `/skill:…` commands reported by Pi. The list refreshes when you connect or switch chats. Use **Send**, not **Steer**, for commands. An extension can run immediately even if Pi is busy.

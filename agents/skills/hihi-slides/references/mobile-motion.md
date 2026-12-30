@@ -1,3 +1,10 @@
+---
+name: mobile-motion.md
+description: "hihi-slides: Mobile motion: what the deck author controls."
+version: "1.0.0"
+updated: "2026.12.30"
+---
+
 # Mobile motion: what the deck author controls
 
 The presenter owns playback. Its **Motion** setting (System / Full / Gentle / Off) and **Quality** setting (Auto / Rich / Light / Minimal) are independent, and the deck never overrides them. System follows the operating system's reduced-motion preference. A small screen, touch input or a slow device never selects Gentle or Off. Light quality drops optional effects such as glow; the information stays. This file covers what deck data can do so that phones keep the explanation.

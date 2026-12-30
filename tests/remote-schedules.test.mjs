@@ -1,8 +1,8 @@
 // ---
 // name: remote-schedules.test.mjs
 // description: Offline checks for /chat entry, remote Bad Gateway drop, /schedule UI/API and hihi-schedule proposals.
-// version: 1.8.1
-// updated: 2026.12.28
+// version: 1.9.0
+// updated: 2026.12.30
 // ---
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
@@ -74,8 +74,15 @@ test('Remote drops / and unknown paths for proxied traffic while serving /chat a
   const cookie = await hub.pair();
   const chat = await rawGet(hub.origin, '/chat', { cookie });
   assert.equal(chat.status, 200);
-  assert.match(chat.body, /attachScheduleProposals/);
+  assert.match(chat.body, /href="\/ui\.css"/);
+  assert.match(chat.body, /src="\/ui\.js"/);
   assert.match(chat.body, /href="\/schedule"/);
+  const uiCss = await rawGet(hub.origin, '/ui.css', { cookie });
+  assert.equal(uiCss.status, 200);
+  const uiJs = await rawGet(hub.origin, '/ui.js', { cookie });
+  assert.equal(uiJs.status, 200);
+  assert.match(uiJs.body, /attachScheduleProposals/);
+  assert.equal((await rawGet(hub.origin, '/ui.js')).status, 401);
   assert.match(chat.body, /<span>Schedule<\/span>/);
   assert.match(chat.body, /href="\/icon\.svg\?v=/);
   assert.match(chat.body, /href="\/icon\.png\?v=/);
@@ -119,10 +126,17 @@ test('Remote drops / and unknown paths for proxied traffic while serving /chat a
   assert.deepEqual(data.tasks, []);
   assert.ok(data.workspaces.some((w) => w.workspace === hub.workspace));
 
-  // Rejects saving a schedule for an arbitrary host path not tied to an active workspace.
+  // Rejects cross-origin POST (CSRF protection) and arbitrary host paths not tied to an active workspace.
+  const csrfSave = await fetch(hub.origin + '/api/schedules/save', {
+    method: 'POST',
+    headers: { cookie, origin: 'https://evil.test', 'Content-Type': 'application/json' },
+    body: JSON.stringify({ id: 'evil', schedule: 'daily', project: hub.workspace, prompt: 'hi' }),
+  });
+  assert.equal(csrfSave.status, 403);
+
   const badSave = await fetch(hub.origin + '/api/schedules/save', {
     method: 'POST',
-    headers: { cookie, 'Content-Type': 'application/json' },
+    headers: { cookie, origin: hub.origin, 'Content-Type': 'application/json' },
     body: JSON.stringify({ id: 'evil', schedule: 'daily', project: '/tmp', prompt: 'hi' }),
   });
   assert.equal(badSave.status, 403);
@@ -310,4 +324,60 @@ test('Remote isolates PiSession per tab on the same container while sharing iden
   assert.ok(a1.events.some((e) => e.type === 'agent_end'), 'alpha tab 1 receives reply');
   assert.ok(a2.events.some((e) => e.type === 'hub_user_msg' && e.text === 'only-for-alpha'), 'same tab ID shares session');
   assert.equal(b1.events.some((e) => JSON.stringify(e).includes('only-for-alpha') || e.type === 'agent_end'), false, 'beta tab stays isolated');
+});
+
+test('schedules.mjs rolls back external promptFile edits when schedule validation fails', async (t) => {
+  const root = fs.mkdtempSync(join(tmpdir(), 'hihi-sched-rb-'));
+  t.after(() => fs.rmSync(root, { force: true, recursive: true }));
+  const proj = join(root, 'project');
+  const cfgDir = join(root, 'cfg');
+  const stateDir = join(root, 'state');
+  fs.mkdirSync(proj);
+  fs.mkdirSync(cfgDir);
+  fs.mkdirSync(join(cfgDir, 'schedules'));
+  const extPrompt = join(proj, 'daily.md');
+  fs.writeFileSync(extPrompt, 'original prompt\n', 'utf8');
+  fs.writeFileSync(
+    join(cfgDir, 'schedules', 'rb-task.conf'),
+    `ID=rb-task\nSCHEDULE=daily\nPROJECT_DIR=${proj}\nPROMPT_FILE=${extPrompt}\nOUT=reports/%Y%m%d.md\nENABLED=1\n`,
+    'utf8',
+  );
+  const oldEnv = { ...process.env };
+  process.env.HIHI_CFG_DIR = cfgDir;
+  process.env.HIHI_STATE_DIR = stateDir;
+  t.after(() => {
+    for (const k of ['HIHI_CFG_DIR', 'HIHI_STATE_DIR']) {
+      if (oldEnv[k] === undefined) delete process.env[k];
+      else process.env[k] = oldEnv[k];
+    }
+  });
+  const { handleScheduleRequest } = await import(`${schedulesMod}?t=${Date.now()}-rb`);
+  const { jsonRes, readJsonBody } = await import('../hub/sandbox.mjs');
+  let status = 0;
+  let body = '';
+  const req = {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    iterator: async function* () {
+      yield Buffer.from(JSON.stringify({
+        id: 'rb-task',
+        schedule: 'not-a-valid-schedule',
+        project: proj,
+        out: 'reports/%Y%m%d.md',
+        prompt: 'modified prompt',
+      }));
+    },
+  };
+  await handleScheduleRequest(
+    req,
+    { writeHead(c) { status = c; }, end(d) { body = String(d || ''); } },
+    new URL('http://localhost/api/schedules/save'),
+    {
+      listWorkspaces: async () => [{ name: 'hihi-cli-00001', workspace: proj, title: 'project', workspaceDisplay: '~/project' }],
+      jsonRes,
+      readJsonBody,
+    },
+  );
+  assert.equal(status, 400, body);
+  assert.equal(fs.readFileSync(extPrompt, 'utf8'), 'original prompt\n');
 });

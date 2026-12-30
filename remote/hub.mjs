@@ -1,13 +1,12 @@
 // ---
 // name: hub.mjs
-// description: Zero-dependency HTTP/WebSocket Remote Hub for hihi --remote containers.
-// version: 2.9.0
-// updated: 2026.12.29
+// description: Zero-dependency HTTP/WebSocket Remote Hub for hihi remote containers.
+// version: 2.10.0
+// updated: 2026.12.30
 // ---
 
 import http from 'node:http';
 import crypto from 'node:crypto';
-import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -17,7 +16,7 @@ import zlib from 'node:zlib';
 import { fileURLToPath } from 'node:url';
 import { buildMatrix } from './qr.mjs';
 import { appBearer, createCompletionHandler } from '../hub/app.mjs';
-import { attachWsDecoder, createStaleCodeChecker, findWorkspace, isDirectLocalhost, jsonRes, MAX_RPC_BYTES, MAX_WS_PAYLOAD, openPi, readJsonBody, requestBytes, workspaces, wsSend } from '../hub/sandbox.mjs';
+import { attachWsDecoder, createStaleCodeChecker, findWorkspace, isDirectLocalhost, jsonRes, MAX_WS_PAYLOAD, openPi, readJsonBody, requestBytes, workspaces, wsSend } from '../hub/sandbox.mjs';
 import { handleScheduleRequest } from './schedules.mjs';
 import { bindVoice, voiceRequest, voiceTarget, listen } from './voice-relay.mjs';
 
@@ -339,11 +338,20 @@ function isFixedDomainRequest(req) {
   if (!CF_URL) return false;
   try {
     const cfHost = new URL(CF_URL).hostname.toLowerCase();
-    const reqHost = String(req.headers['x-forwarded-host'] || req.headers.host || '').split(':')[0].toLowerCase();
+    const reqHost = String(req.headers.host || '').split(':')[0].toLowerCase();
     return Boolean(cfHost && reqHost && cfHost === reqHost);
   } catch {
     return false;
   }
+}
+
+function isAllowedOrigin(req) {
+  const origin = req.headers.origin;
+  if (!origin) return false;
+  if (isDirectLocalhost(req)) return origin === `http://${req.headers.host}`;
+  if (CF_URL && origin === CF_URL) return true;
+  const proto = req.headers['x-forwarded-proto'] === 'https' ? 'https' : 'http';
+  return Boolean(req.headers.host && origin === `${proto}://${req.headers.host}`);
 }
 
 function needsTotpForPair(req) {
@@ -739,7 +747,7 @@ function requestOrigin(req) {
   if (CF_URL) return CF_URL;
   const rawProto = String(req.headers['x-forwarded-proto'] || 'http').split(',')[0].trim().toLowerCase();
   const proto = rawProto === 'https' ? 'https' : 'http';
-  const host = String(req.headers['x-forwarded-host'] || req.headers.host || 'localhost').split(',')[0].trim();
+  const host = String(req.headers.host || 'localhost').trim();
   return `${proto}://${host}`;
 }
 
@@ -932,51 +940,55 @@ async function readUsageSummary(daysParam, projectFilter) {
     }
   }
 
-  let raw = '';
-  try {
-    raw = await fs.promises.readFile(USAGE_FILE, 'utf8');
-  } catch {
+  if (!fs.existsSync(USAGE_FILE)) {
     return { days: days ?? 'all', project: projectFilter || '', totals, today, week, all, daily: [...dailyMap.values()], bySource: [], byProject: [], byModel: [], projects: [] };
   }
 
-  for (const line of raw.split('\n')) {
-    if (!line.trim()) continue;
-    let r;
-    try { r = JSON.parse(line); } catch { continue; }
-    const p = String(r.project || 'unknown');
-    allProjects.add(p);
-    if (projectFilter && p !== projectFilter) continue;
+  const stream = fs.createReadStream(USAGE_FILE, { encoding: 'utf8' });
+  const rl = createInterface({ input: stream, crlfDelay: Infinity });
+  try {
+    for await (const line of rl) {
+      if (!line.trim()) continue;
+      let r;
+      try { r = JSON.parse(line); } catch { continue; }
+      const p = String(r.project || 'unknown');
+      allProjects.add(p);
+      if (projectFilter && p !== projectFilter) continue;
 
-    const ts = Date.parse(r.ts || '');
-    const age = Number.isFinite(ts) ? now - ts : Infinity;
-    add(all, r);
-    if (age <= dayMs) add(today, r);
-    if (age <= 7 * dayMs) add(week, r);
+      const ts = Date.parse(r.ts || '');
+      const age = Number.isFinite(ts) ? now - ts : Infinity;
+      add(all, r);
+      if (age <= dayMs) add(today, r);
+      if (age <= 7 * dayMs) add(week, r);
 
-    if (days && age > days * dayMs) continue;
-    add(totals, r);
+      if (days && age > days * dayMs) continue;
+      add(totals, r);
 
-    const s = String(r.source || 'unknown');
-    const prov = s === 'agy' ? 'agy' : String(r.provider || 'unknown');
-    const m = `${prov}/${String(r.model || 'unknown')}`;
-    add((bySource[s] ||= empty()), r);
-    add((byProject[p] ||= empty()), r);
-    add((byModel[m] ||= empty()), r);
+      const s = String(r.source || 'unknown');
+      const prov = s === 'agy' ? 'agy' : String(r.provider || 'unknown');
+      const m = `${prov}/${String(r.model || 'unknown')}`;
+      add((bySource[s] ||= empty()), r);
+      add((byProject[p] ||= empty()), r);
+      add((byModel[m] ||= empty()), r);
 
-    if (Number.isFinite(ts)) {
-      const key = new Date(ts).toISOString().slice(0, 10);
-      let row = dailyMap.get(key);
-      if (!row) {
-        row = { date: key, pi: 0, agy: 0, total: 0, calls: 0, cost: 0 };
-        dailyMap.set(key, row);
+      if (Number.isFinite(ts)) {
+        const key = new Date(ts).toISOString().slice(0, 10);
+        let row = dailyMap.get(key);
+        if (!row) {
+          row = { date: key, pi: 0, agy: 0, total: 0, calls: 0, cost: 0 };
+          dailyMap.set(key, row);
+        }
+        const t = Number(r.total) || 0;
+        if (s === 'agy') row.agy += t;
+        else row.pi += t;
+        row.total += t;
+        row.calls += 1;
+        row.cost += Number(r.cost) || 0;
       }
-      const t = Number(r.total) || 0;
-      if (s === 'agy') row.agy += t;
-      else row.pi += t;
-      row.total += t;
-      row.calls += 1;
-      row.cost += Number(r.cost) || 0;
     }
+  } finally {
+    rl.close();
+    stream.destroy();
   }
 
   const sortMap = (obj) => Object.entries(obj).map(([name, stats]) => ({ name, ...stats })).sort((a, b) => b.total - a.total);
@@ -1043,7 +1055,7 @@ async function handleRequest(req, res, url) {
       webauthnChallenges.clear();
       totpRates.clear();
       clearDevices();
-      logEvent(revoke ? 'all sessions revoked' : 'devices cleared (remote off)');
+      logEvent(revoke ? 'all sessions revoked' : 'devices cleared (hub stopped)');
       for (const s of sessions.values()) {
         for (const sock of s.clients) sock.destroy();
       }
@@ -1113,7 +1125,7 @@ async function handleRequest(req, res, url) {
     if (!t || !Number.isFinite(exp) || Date.now() >= exp) {
       logEvent(`pair fail: invalid/expired token (${clientInfo(req)})`);
       res.writeHead(403, { 'Content-Type': 'text/html; charset=utf-8' });
-      res.end('<h2>Pairing token invalid or expired</h2><p>Run <code>hihi remote on</code> on your MacBook to generate a new QR code.</p>');
+      res.end('<h2>Pairing token invalid or expired</h2><p>Run <code>hihi start</code> on your host to generate a new QR code.</p>');
       return;
     }
 
@@ -1241,10 +1253,11 @@ async function handleRequest(req, res, url) {
     saveState(state);
   }
 
-  if (['/temml.min.js', '/voice.js', '/voice-audio.js', '/pcm-worklet.js'].includes(url.pathname) && req.method === 'GET') {
+  if (['/ui.css', '/ui.js', '/temml.min.js', '/voice.js', '/voice-audio.js', '/pcm-worklet.js'].includes(url.pathname) && req.method === 'GET') {
     if (!authed) return jsonRes(res, 401, { error: 'unauthorized' });
     const source = await fs.promises.readFile(path.join(__dirname, url.pathname.slice(1)));
-    res.writeHead(200, { 'Content-Type': 'text/javascript; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' });
+    const mime = url.pathname.endsWith('.css') ? 'text/css; charset=utf-8' : 'text/javascript; charset=utf-8';
+    res.writeHead(200, { 'Content-Type': mime, 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' });
     return res.end(source);
   }
 
@@ -1252,6 +1265,11 @@ async function handleRequest(req, res, url) {
     if (!authed) return jsonRes(res, 401, { error: 'unauthorized' });
     if (!voiceOrigin(req)) return jsonRes(res, 403, { error: 'Voice requires a secure paired origin.' });
     return voiceRequest(req, res, url, authed.did, jsonRes);
+  }
+
+  if (url.pathname.startsWith('/api/') && req.method === 'POST' && !url.pathname.startsWith('/api/voice/')) {
+    if (!authed) return jsonRes(res, 401, { error: 'unauthorized' });
+    if (!isAllowedOrigin(req)) return jsonRes(res, 403, { error: 'invalid origin' });
   }
 
   if (url.pathname.startsWith('/api/schedules')) {
@@ -1729,7 +1747,7 @@ async function upgrade(req, socket, head) {
   if (origin) {
     try {
       const origHost = new URL(origin).hostname.toLowerCase();
-      const reqHost = String(req.headers['x-forwarded-host'] || req.headers.host || '').split(':')[0].toLowerCase();
+      const reqHost = String(req.headers.host || '').split(':')[0].toLowerCase();
       const cfHost = CF_URL ? new URL(CF_URL).hostname.toLowerCase() : '';
       if (origHost !== reqHost && (!cfHost || origHost !== cfHost)) {
         socket.write('HTTP/1.1 403 Forbidden\r\n\r\n');

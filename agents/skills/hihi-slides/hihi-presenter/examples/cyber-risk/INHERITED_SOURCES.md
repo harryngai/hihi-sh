@@ -1,3 +1,10 @@
+---
+name: INHERITED_SOURCES.md
+description: "hihi-slides: Sources and claim ledger."
+version: "1.0.0"
+updated: "2026.12.30"
+---
+
 # Sources and claim ledger
 
 Checked 2026-10-01. Every figure on a slide carries a visible short source label in that slide's footer.

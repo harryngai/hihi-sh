@@ -1,3 +1,9 @@
+// ---
+// name: audience-ui.test.mjs
+// description: Script audience-ui.test.mjs for hihi-slides.
+// version: "1.0.0"
+// updated: "2026.12.30"
+// ---
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {createAudienceChrome} from '../app/audience-ui.mjs';

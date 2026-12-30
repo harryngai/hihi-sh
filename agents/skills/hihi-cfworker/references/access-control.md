@@ -1,3 +1,10 @@
+---
+name: access-control.md
+description: "hihi-cfworker: Access control for Worker pages."
+version: "1.0.0"
+updated: "2026.12.30"
+---
+
 # Access control for Worker pages
 
 Read this reference when the task includes passkeys, hidden administration, secret links, authenticated pages, or accounts owning private records.

@@ -1,3 +1,10 @@
+---
+name: topic-directions.md
+description: "hihi-slides: Eight topic-specific design studies."
+version: "1.0.0"
+updated: "2026.12.30"
+---
+
 # Eight topic-specific design studies
 
 These are newly authored creative possibilities, not factual presentations, researched case studies, or templates to apply automatically. No empirical claim or result is established by these examples. Choose a different direction when the audience, material, or brand calls for it.

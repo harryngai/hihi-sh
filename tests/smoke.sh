@@ -2,7 +2,7 @@
 # ---
 # name: smoke.sh
 # description: Syntax and sandboxed smoke tests for hihi and schedule.sh.
-# version: 2.4.3
+# version: 2.5.0
 # updated: 2026.12.30
 # ---
 set -euo pipefail
@@ -14,14 +14,14 @@ ok() { PASS=$((PASS + 1)); printf '\033[1;32m[PASS]\033[0m %s\n' "$1"; }
 fail() { printf '\033[1;31m[FAIL]\033[0m %s\n' "$1" >&2; exit 1; }
 
 # 1. Syntax checks
-for f in "$ROOT_DIR/hihi" "$ROOT_DIR/schedule/schedule.sh" "$ROOT_DIR/remote/remote.sh" "$ROOT_DIR/container/cli.scripts/hihi.bashrc" "$ROOT_DIR/tests/smoke.sh"; do
+for f in "$ROOT_DIR/hihi" "$ROOT_DIR/hub/status.sh" "$ROOT_DIR/schedule/schedule.sh" "$ROOT_DIR/remote/remote.sh" "$ROOT_DIR/container/cli.scripts/hihi.bashrc" "$ROOT_DIR/tests/smoke.sh"; do
     bash -n "$f" || fail "bash -n $f"
 done
 sh -n "$ROOT_DIR/container/cli.scripts/hihi" || fail "sh -n container/cli.scripts/hihi"
 sh -n "$ROOT_DIR/container/browser.scripts/entrypoint.sh" || fail "sh -n container/browser.scripts/entrypoint.sh"
 node --check "$ROOT_DIR/container/cli.scripts/hihi-cdp" || fail "node --check container/cli.scripts/hihi-cdp"
 node --check "$ROOT_DIR/container/cli.scripts/hihi-schedule" || fail "node --check container/cli.scripts/hihi-schedule"
-for f in "$ROOT_DIR/remote/"*.mjs "$ROOT_DIR/hub/"*.mjs; do
+for f in "$ROOT_DIR/remote/"*.mjs "$ROOT_DIR/remote/"*.js "$ROOT_DIR/hub/"*.mjs; do
     node --check "$f" || fail "node --check $f"
 done
 awk '/^#!\/bin\/sh/{p=1} /^HIHI_EOF$/{p=0} p' "$ROOT_DIR/container/vpn.Dockerfile" | sh -n
@@ -294,5 +294,9 @@ EOF
     esac
 )
 ok "read-only container visibility and owner-scoped VPN probes"
+
+# Verify internal container _fetch handler is recognized (not Usage error).
+fetch_out=$(HIHI_INTERNAL=1 sh "$ROOT_DIR/container/cli.scripts/hihi" _fetch 2>&1 || true)
+case "$fetch_out" in *Usage:*) fail "container hihi _fetch rejected: $fetch_out" ;; esac
 
 printf '\n\033[1;32mAll %d smoke tests passed.\033[0m\n' "$PASS"

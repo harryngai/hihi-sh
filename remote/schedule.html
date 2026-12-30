@@ -1,10 +1,10 @@
+<!doctype html>
 <!--
 name: schedule.html
 description: Mobile-friendly schedule viewer and editor for hihi Remote (/schedule).
-version: 1.7.1
-updated: 2026.12.28
+version: 1.8.0
+updated: 2026.12.30
 -->
-<!doctype html>
 <html lang="en">
 <head>
   <meta charset="utf-8">
@@ -210,6 +210,9 @@ updated: 2026.12.28
           <option value="xhigh">xhigh</option>
           <option value="max">max</option>
         </select>
+      </label>
+      <label class="field">Output file (--out, optional relative path; supports %Y%m%d)
+        <input id="fOut" placeholder="reports/%Y%m%d.md">
       </label>
       <label class="check"><input type="checkbox" id="fNotify"> Desktop notification on completion</label>
       <label class="field">Prompt
@@ -476,6 +479,7 @@ async function openEdit(id) {
     populateProjects(proj);
     byId('fProject').disabled = false;
     byId('fThinking').value = '';
+    byId('fOut').value = '';
     byId('fNotify').checked = false;
     byId('fPrompt').value = '';
     byId('editDlg').showModal();
@@ -491,6 +495,7 @@ async function openEdit(id) {
     populateProjects(t.project || '');
     byId('fProject').disabled = true;
     byId('fThinking').value = t.thinking || '';
+    byId('fOut').value = t.out || '';
     byId('fNotify').checked = Boolean(t.notify);
     byId('fPrompt').value = t.prompt || '';
     byId('editDlg').showModal();
@@ -512,6 +517,7 @@ byId('editForm').onsubmit = async (e) => {
       project: byId('fProject').value,
       model: byId('fModel').value.trim(),
       thinking: byId('fThinking').value,
+      out: byId('fOut').value.trim(),
       notify: byId('fNotify').checked,
       prompt: byId('fPrompt').value,
     });

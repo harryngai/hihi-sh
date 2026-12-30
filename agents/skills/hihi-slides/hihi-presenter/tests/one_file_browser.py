@@ -1,4 +1,10 @@
 #!/usr/bin/env python3
+# ---
+# name: one_file_browser.py
+# description: One-file deck: viewer slideshow (fullscreen with idle-hidden controls) and presenter mode from the same file.
+# version: "1.0.0"
+# updated: "2026.12.30"
+# ---
 """One-file deck: viewer slideshow (fullscreen with idle-hidden controls) and presenter mode from the same file."""
 from pathlib import Path
 import json, subprocess, sys, tempfile

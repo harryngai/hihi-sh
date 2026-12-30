@@ -1,8 +1,8 @@
 # ---
 # name: hihi.bashrc
 # description: Interactive bashrc for hihi CLI container.
-# version: "1.23.1"
-# updated: "2026.12.28"
+# version: "1.23.2"
+# updated: "2026.12.30"
 # ---
 [[ $- == *i* ]] || return 0
 [ -d "$HOME/.local/bin" ] && case ":$PATH:" in *":$HOME/.local/bin:"*) ;; *) export PATH="$HOME/.local/bin:$PATH" ;; esac
@@ -27,7 +27,7 @@ __hihi_wg() {
     fi
 }
 
-printf '\n \e[1;35m█   ▀ █   ▀\e[0m  \e[2mv%s ·\e[0m \e[1;34m%s\e[0m\n' "${HIHI_VERSION:-1.2.0}" "${HIHI_HOST_PWD:-$PWD}"
+printf '\n \e[1;35m█   ▀ █   ▀\e[0m  \e[2mv%s ·\e[0m \e[1;34m%s\e[0m\n' "${HIHI_VERSION:-unknown}" "${HIHI_HOST_PWD:-$PWD}"
 printf ' \e[1;35m█▀█ █ █▀█ █\e[0m  \e[2mrun \x27hihi\x27 for status · \x27hihi vpn on|off|restart\x27\e[0m\n'
 printf '              \e[2mvpn checking...\e[0m'
 if __hihi_wg; then

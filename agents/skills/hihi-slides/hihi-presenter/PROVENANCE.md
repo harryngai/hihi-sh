@@ -1,3 +1,10 @@
+---
+name: PROVENANCE.md
+description: "hihi-slides: Source provenance."
+version: "1.0.0"
+updated: "2026.12.30"
+---
+
 # Source provenance
 
 The same-computer control foundation was adapted from the user-provided `Cybersecurity_Same_Computer_Repair.zip`. The library, versioned contract, grouped SVG renderer additions, SDK, validation and modular authoring guidance were authored for this update. The Cyber example comes from the user-provided deck and preserves its four static exports. Its factual claims were not newly checked. The Welcome example is newly authored explanatory design content. No original font binaries, account credentials or remote server tokens are distributed. Files may reference installed system fonts. Third-party developer tools are dependencies, not bundled binaries. No blanket license to unrelated supplied source assets is inferred.

@@ -1,8 +1,8 @@
 # ---
 # name: hihi.conf.template
 # description: User and project override template for hihi (settings, env keys, and WireGuard).
-# version: 1.23.0
-# updated: 2026.12.25
+# version: 1.23.1
+# updated: 2026.12.30
 # ---
 # Host: ~/.config/hihi/hihi.conf. Project: .hihi/hihi.conf. Keep both private (0600).
 # Uncomment section headers as well as keys. Use one KEY = value per line.
@@ -35,7 +35,7 @@
 # HIHI_REMOTE_LOCAL = 1
 # HIHI_REMOTE_LAN = 0             # Warning: plain HTTP for local testing only; do not use on public Wi-Fi
 # HIHI_REMOTE_AUTH = auto         # auto | totp | passkey | none (no second factor)
-# Use hihi remote setup <hostname> on the host to populate HIHI_CF_URL and HIHI_CF_TOKEN.
+# Use hihi setup remote <hostname> on the host to populate HIHI_CF_URL and HIHI_CF_TOKEN.
 
 # [env]
 # A non-empty value is passed literally. An empty USER key opts into inheriting

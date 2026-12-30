@@ -1,3 +1,10 @@
+---
+name: CHANGELOG.md
+description: "hihi-slides: 2.3.2 · 2026.12.03."
+version: "1.0.0"
+updated: "2026.12.30"
+---
+
 # 2.3.2 · 2026.12.03
 
 - Keep stable SVG sibling order without reparenting unchanged nodes.

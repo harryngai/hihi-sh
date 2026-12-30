@@ -1,3 +1,9 @@
+# ---
+# name: export_test.py
+# description: Export-adapter regressions. Run from the app root with Python unittest.
+# version: "1.0.0"
+# updated: "2026.12.30"
+# ---
 """Export-adapter regressions. Run from the app root with Python unittest."""
 import base64, copy, importlib.util, io, json, tempfile, unittest
 try:

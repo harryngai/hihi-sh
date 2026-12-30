@@ -1,3 +1,9 @@
+// ---
+// name: render.mjs
+// description: Script render.mjs for hihi-promo-video.
+// version: "1.0.0"
+// updated: "2026.12.30"
+// ---
 import {createRequire} from 'node:module';
 import {readFileSync, writeFileSync, mkdirSync, existsSync, lstatSync, mkdtempSync, realpathSync, renameSync, rmSync, unlinkSync} from 'node:fs';
 import {resolve, dirname, join, relative, isAbsolute} from 'node:path';

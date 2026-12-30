@@ -1,3 +1,10 @@
+---
+name: neon.md
+description: "hihi-theme: Neon."
+version: "1.0.0"
+updated: "2026.12.30"
+---
+
 # Neon
 
 Provides: `palette`, `ui`.

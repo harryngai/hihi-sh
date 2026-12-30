@@ -1,3 +1,10 @@
+---
+name: HELP.md
+description: "hihi-slides: hihi-slides help."
+version: "1.0.0"
+updated: "2026.12.30"
+---
+
 # hihi-slides help
 
 Prompts and tips for commissioning a hihi Deck presentation.

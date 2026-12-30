@@ -1,3 +1,9 @@
+# ---
+# name: connection_browser.py
+# description: Targeted connection regression. This simulates a file URL serializer only;.
+# version: "1.0.0"
+# updated: "2026.12.30"
+# ---
 """Targeted connection regression. This simulates a file URL serializer only;
 actual Window.origin, popup creation, MessageChannel, and navigation stay native.
 This is NOT a physical file-launch or Safari test.

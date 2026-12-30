@@ -1,3 +1,10 @@
+---
+name: CHANGELOG.md
+description: "hihi-slides: hihi-slides changelog."
+version: "1.0.0"
+updated: "2026.12.30"
+---
+
 # hihi-slides changelog
 
 ## 6.8.0 — 2026-10-22

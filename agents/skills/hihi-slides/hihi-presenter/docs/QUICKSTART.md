@@ -1,3 +1,10 @@
+---
+name: QUICKSTART.md
+description: "hihi-slides: hihi-slides + hihi Presenter — start here."
+version: "1.0.0"
+updated: "2026.12.30"
+---
+
 > **App 2.3.0:** slides paint the deck `background` role and carry the deck `language` tag; exports tag East Asian text; the validator lists every problem plus advisory warnings.
 > **App 2.2.0:** renderer 1.1 adds two-stop gradients, glow and stroke tracing (`gradients`, `glow`, `trace` in `requires`).
 > **App 2.1.0:** each one-file deck (`<topic>.html`) opens as a viewer, **Fullscreen** runs a slideshow, and **Presenter mode** opens the presenter with the deck loaded.

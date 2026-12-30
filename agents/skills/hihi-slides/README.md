@@ -1,3 +1,10 @@
+---
+name: README.md
+description: "hihi-slides: hihi-slides."
+version: "1.0.0"
+updated: "2026.12.30"
+---
+
 # hihi-slides
 
 The authoring skill for hihi Deck presentations; this folder is its master record.

@@ -1,3 +1,10 @@
+---
+name: SDK.md
+description: "hihi-slides: Authoring SDK."
+version: "1.0.0"
+updated: "2026.12.30"
+---
+
 # Authoring SDK
 
 Presenting needs only a browser. Authoring/packing uses Node.js; compiling HTML and exporting use Python. Developer tools are not silently installed and are not required at showtime.

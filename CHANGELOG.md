@@ -1,13 +1,21 @@
 ---
 name: hihi CLI changelog
 description: User-facing changes to hihi CLI.
-version: "2.6.29"
+version: "2.6.30"
 updated: 2026.12.30
 ---
 
 # hihi CLI changelog
 
 ## Unreleased
+
+- Restore container `hihi _fetch` so the interactive bash prompt reports VPN exit details instead of `unverified`, and drop stale `1.2.0`/`2.0.0` version fallbacks.
+- Wait for `Page.loadEventFired` in `hihi cdp` before checking `document.readyState` to avoid returning premature empty snapshots.
+- Add `--out` field to the Remote `/schedule` editor to prevent clearing `--out` on save, and roll back external prompt files if schedule validation fails.
+- Enforce same-origin `Origin` checks on authenticated Hub `POST` endpoints, stop trusting spoofable `x-forwarded-host`, stream `usage.jsonl`, use timing-safe API key digest comparison, and remove unused legacy helpers and commands.
+- Support `--opt=value` flags and symlink/size checks in container `hihi-schedule`, and remove unused `remote.sh on` helper wording.
+- Extract Remote UI styles and script into `/ui.css` and `/ui.js`, and modularize `hihi usage` (`hub/usage-cli.mjs`) and `hihi status` (`hub/status.sh`).
+- Update docs and clean up obsolete skill artifacts and missing frontmatter headers.
 
 ## 2.2.6 - 2026.12.30
 

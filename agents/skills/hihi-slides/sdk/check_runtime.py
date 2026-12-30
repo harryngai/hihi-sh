@@ -1,4 +1,10 @@
 #!/usr/bin/env python3
+# ---
+# name: check_runtime.py
+# description: Check the exact released app against the skill's pinned runtime.lock.json.
+# version: "1.0.0"
+# updated: "2026.12.30"
+# ---
 """Check the exact released app against the skill's pinned runtime.lock.json.
 
   python3 sdk/check_runtime.py hihi-presenter [--start /path/to/project/START.html ...]

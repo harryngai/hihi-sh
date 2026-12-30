@@ -1,3 +1,10 @@
+---
+name: design-checks.md
+description: "hihi-promo-video: Motion and asset checks."
+version: "1.0.0"
+updated: "2026.12.30"
+---
+
 # Motion and asset checks
 
 ## Reference-inspired originality

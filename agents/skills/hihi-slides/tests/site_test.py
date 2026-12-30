@@ -1,3 +1,9 @@
+# ---
+# name: site_test.py
+# description: Site ownership and incremental builds without browser or Office dependencies.
+# version: "1.0.0"
+# updated: "2026.12.30"
+# ---
 """Site ownership and incremental builds without browser or Office dependencies."""
 import json
 from pathlib import Path

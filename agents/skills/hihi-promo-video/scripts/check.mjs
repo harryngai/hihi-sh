@@ -1,3 +1,9 @@
+// ---
+// name: check.mjs
+// description: Script check.mjs for hihi-promo-video.
+// version: "1.0.0"
+// updated: "2026.12.30"
+// ---
 import {readFileSync, writeFileSync, mkdirSync} from 'node:fs';
 import {resolve, join} from 'node:path';
 import {pathToFileURL} from 'node:url';

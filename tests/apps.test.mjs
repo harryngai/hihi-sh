@@ -1,8 +1,8 @@
 // ---
 // name: apps.test.mjs
 // description: Offline checks for hihi api / hihi setup api, /v1/ completions, keys.json and credential isolation.
-// version: 2.3.4
-// updated: 2026.12.25
+// version: 2.3.5
+// updated: 2026.12.30
 // ---
 import assert from 'node:assert/strict';
 import { execFile, spawn } from 'node:child_process';

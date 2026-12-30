@@ -1,3 +1,9 @@
+// ---
+// name: paint-order.test.mjs
+// description: Script paint-order.test.mjs for hihi-slides.
+// version: "1.0.0"
+// updated: "2026.12.30"
+// ---
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { draw } from '../app/engine.mjs';

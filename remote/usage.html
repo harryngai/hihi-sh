@@ -1,10 +1,10 @@
+<!doctype html>
 <!--
 name: usage.html
 description: Responsive token usage statistics dashboard for hihi Remote (/usage).
-version: 1.0.1
-updated: 2026.12.28
+version: 1.1.0
+updated: 2026.12.30
 -->
-<!doctype html>
 <html lang="en">
 <head>
   <meta charset="utf-8">
@@ -325,6 +325,7 @@ updated: 2026.12.28
         const qs = new URLSearchParams({ days });
         if (project) qs.set('project', project);
         const res = await fetch('/api/usage?' + qs.toString(), { cache: 'no-store' });
+        if (res.status === 401) { location.href = '/chat'; return; }
         if (!res.ok) throw new Error('HTTP ' + res.status);
         const data = await res.json();
         updateRestartNotice(data);
@@ -348,9 +349,10 @@ updated: 2026.12.28
 
         const piRow = (data.bySource || []).find((s) => s.name === 'pi') || { total: 0, calls: 0 };
         const agyRow = (data.bySource || []).find((s) => s.name === 'agy') || { total: 0, calls: 0 };
-        const sum = Math.max(1, piRow.total + agyRow.total);
+        const totalAllSources = (data.bySource || []).reduce((acc, s) => acc + (Number(s.total) || 0), 0);
+        const sum = Math.max(1, totalAllSources);
         const piPct = piRow.total ? Math.round((piRow.total / sum) * 100) : 0;
-        const agyPct = agyRow.total ? 100 - piPct : 0;
+        const agyPct = agyRow.total ? Math.round((agyRow.total / sum) * 100) : 0;
         $('splitBar').innerHTML =
           `<div style="width:${piPct}%;background:var(--pi)"></div>` +
           `<div style="width:${agyPct}%;background:var(--agy)"></div>`;

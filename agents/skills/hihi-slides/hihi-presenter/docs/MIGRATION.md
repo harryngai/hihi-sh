@@ -1,3 +1,10 @@
+---
+name: MIGRATION.md
+description: "hihi-slides: Move from v4 skill / repaired per-deck player to the modular app."
+version: "1.0.0"
+updated: "2026.12.30"
+---
+
 # Move from v4 skill / repaired per-deck player to the modular app
 
 Keep your old files as backups. Installing a skill does not modify an existing deck automatically.

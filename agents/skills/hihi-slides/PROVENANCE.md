@@ -1,3 +1,10 @@
+---
+name: PROVENANCE.md
+description: "hihi-slides: Source provenance."
+version: "1.0.0"
+updated: "2026.12.30"
+---
+
 # Source provenance
 
 hihi-slides consolidates an earlier authoring method (versions 4 and 5, then named fancy-slides) with the modular presenter architecture. Selected art-direction, continuity, evidence, mobile and length references were retained with explicit ownership boundaries. The canonical contract and SDK files are copies of the bundled hihi Presenter release recorded in `runtime.lock.json`. No presenter server, font binaries or private user data is installed in this skill. Generated example topics must still be researched and reviewed independently.

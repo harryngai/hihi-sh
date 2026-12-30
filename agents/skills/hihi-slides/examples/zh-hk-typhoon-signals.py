@@ -1,4 +1,10 @@
 #!/usr/bin/env python3
+# ---
+# name: zh-hk-typhoon-signals.py
+# description: Worked example: a 5-page Traditional Chinese (Hong Kong) deck written with sdk/author.py.
+# version: "1.0.0"
+# updated: "2026.12.30"
+# ---
 """Worked example: a 5-page Traditional Chinese (Hong Kong) deck written with sdk/author.py.
 
     python3 examples/zh-hk-typhoon-signals.py /tmp/typhoon/build/hk-tc-signals/public-deck/deck.json

@@ -1,3 +1,9 @@
+// ---
+// name: smoke.mjs
+// description: Script smoke.mjs for hihi-promo-video.
+// version: "1.0.0"
+// updated: "2026.12.30"
+// ---
 import assert from 'node:assert/strict';
 import {mkdtempSync, mkdirSync, writeFileSync, readFileSync, renameSync, symlinkSync, chmodSync, readdirSync, rmSync} from 'node:fs';
 import {createRequire} from 'node:module';

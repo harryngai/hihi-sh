@@ -1,3 +1,9 @@
+# ---
+# name: ui_controls_browser.py
+# description: Targeted audience auto-hide and live-page selector regression checks.
+# version: "1.0.0"
+# updated: "2026.12.30"
+# ---
 """Targeted audience auto-hide and live-page selector regression checks.
 The launcher is injected into a blank Chromium document due the environment's
 file navigation policy. Audience windows and message channels are native Blob

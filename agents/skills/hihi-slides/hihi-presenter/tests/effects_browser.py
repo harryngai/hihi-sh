@@ -1,4 +1,10 @@
 #!/usr/bin/env python3
+# ---
+# name: effects_browser.py
+# description: Renderer 1.1 effects in a real browser: gradients, glow filter and stroke tracing, start to finish.
+# version: "1.0.0"
+# updated: "2026.12.30"
+# ---
 """Renderer 1.1 effects in a real browser: gradients, glow filter and stroke tracing, start to finish."""
 from pathlib import Path
 import json, subprocess, sys, tempfile

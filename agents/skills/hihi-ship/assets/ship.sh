@@ -1,4 +1,10 @@
 #!/usr/bin/env bash
+# ---
+# name: ship.sh
+# description: Shell script ship.sh for hihi-ship.
+# version: "1.0.0"
+# updated: "2026.12.30"
+# ---
 # Adapt the project commands once, then run: ./ship.sh 'commit message'
 # Only staged changes are committed. --check reports without mutation or network.
 # Development checks are selected by change impact and completed before this run.

@@ -1,8 +1,8 @@
 // ---
 // name: sandbox.mjs
 // description: Shared HTTP/WebSocket transport helpers, owner-verified Docker sandbox discovery and Pi RPC bridge.
-// version: 2.3.1
-// updated: 2026.12.25
+// version: 2.3.2
+// updated: 2026.12.30
 // ---
 import { execFile, spawn } from 'node:child_process';
 import fs from 'node:fs';

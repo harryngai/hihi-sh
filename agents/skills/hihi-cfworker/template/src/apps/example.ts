@@ -1,3 +1,9 @@
+// ---
+// name: example.ts
+// description: Script example.ts for hihi-cfworker.
+// version: "1.0.0"
+// updated: "2026.12.30"
+// ---
 interface Env {
   MY_APP_KV: KVNamespace;
 }

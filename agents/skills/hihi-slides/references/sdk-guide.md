@@ -1,3 +1,10 @@
+---
+name: sdk-guide.md
+description: "hihi-slides: Authoring SDK (skill copy)."
+version: "1.0.0"
+updated: "2026.12.30"
+---
+
 # Authoring SDK (skill copy)
 
 Presenting needs only a browser.

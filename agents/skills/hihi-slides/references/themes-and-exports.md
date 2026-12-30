@@ -1,3 +1,10 @@
+---
+name: themes-and-exports.md
+description: "hihi-slides: Appearance and complete-state exports in the modular workflow."
+version: "1.0.0"
+updated: "2026.12.30"
+---
+
 # Appearance and complete-state exports in the modular workflow
 
 The skill designs paired slide themes.

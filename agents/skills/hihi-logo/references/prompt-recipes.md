@@ -1,3 +1,10 @@
+---
+name: prompt-recipes.md
+description: "hihi-logo: Prompt recipes."
+version: "1.0.0"
+updated: "2026.12.30"
+---
+
 # Prompt recipes
 
 Inspect the actual photo before substituting the bracketed fields. Keep every image's role explicit. Use the active tool's image-reference mechanism; prose alone does not attach an image.

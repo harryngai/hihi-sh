@@ -1,8 +1,8 @@
 // ---
 // name: voice-relay.mjs
 // description: Short-lived, device-bound pipes to the selected voice adapter in a verified Pi container.
-// version: 2.2.0
-// updated: 2026.12.25
+// version: 2.2.1
+// updated: 2026.12.30
 // ---
 import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';

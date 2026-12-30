@@ -1,8 +1,8 @@
 // ---
 // name: qr.mjs
 // description: Zero-dependency pure-JS QR code generator (ISO 18004, ECC-L, V1-V9) for terminal rendering.
-// version: 1.23.0
-// updated: 2026.12.25
+// version: 1.23.1
+// updated: 2026.12.30
 // ---
 
 const DATA_CW = [0, 19, 34, 55, 80, 108, 136, 156, 194, 232];
@@ -274,42 +274,4 @@ export function buildMatrix(text) {
   for (let i = 8; i < 15; i++) put(8, size - 15 + i, (fmt >>> i) & 1);
 
   return grid;
-}
-
-export function renderTerminalQR(text) {
-  const m = buildMatrix(text);
-  const size = m.length;
-  const pad = 2;
-  const full = size + pad * 2;
-  const needCols = full * 2 + 2;
-  if (process.stdout.isTTY && process.stdout.columns && process.stdout.columns < needCols) {
-    process.stderr.write(`\x1b[1;33m[hihi-remote]\x1b[0m terminal width (${process.stdout.columns} cols) < QR width (${needCols} cols) — widen window so QR does not wrap\n`);
-  }
-  const get = (r, c) => {
-    const rr = r - pad;
-    const cc = c - pad;
-    return rr >= 0 && rr < size && cc >= 0 && cc < size ? m[rr][cc] : 0;
-  };
-  const W = '\x1b[48;5;231m';
-  const B = '\x1b[48;5;16m';
-  const lines = [];
-  for (let r = 0; r < full; r++) {
-    let line = '  ';
-    let cur = '';
-    for (let c = 0; c < full; c++) {
-      const style = get(r, c) === 1 ? B : W;
-      if (cur !== style) {
-        line += style;
-        cur = style;
-      }
-      line += '  ';
-    }
-    line += '\x1b[0m';
-    lines.push(line);
-  }
-  return lines.join('\n');
-}
-
-if (import.meta.url === `file://${process.argv[1]}` && process.argv[2]) {
-  console.log(renderTerminalQR(process.argv[2]));
 }

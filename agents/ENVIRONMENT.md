@@ -1,8 +1,8 @@
 ---
 name: hihi-environment
 description: Non-obvious constraints and boundaries when working inside a hihi container.
-version: "3.0.2"
-updated: "2026.12.29"
+version: "3.1.0"
+updated: "2026.12.30"
 ---
 
 # Working inside hihi
@@ -17,7 +17,7 @@ Never request a Docker socket or host shell. Prepare workspace edits inside the 
 
 - `/home/hihi` is the writable host workspace (`$HOME`) and survives rebuilds.
 - Root filesystem is read-only. `/tmp` is disposable and mounted `noexec` (invoke interpreters explicitly, e.g. `bash /tmp/script.sh`).
-- `/tmp/settings/pi` persists to host `~/.config/hihi/settings/pi/`. Mounted `AGENTS.md`, `ENVIRONMENT.md`, `skills/`, `references/`, and `extensions/` are read-only.
+- `/tmp/settings/pi` persists to host `~/.config/hihi/settings/pi/`. Mounted `AGENTS.md`, `ENVIRONMENT.md`, `skills/`, `prompts/`, `references/`, and `extensions/` are read-only.
 - Pi transcripts live in `.chat/pi/` and project memory lives in `.hihi/memory/`. Before creating private state, verify Git ignores `/.chat/` and `/.hihi/*` (add `!/.hihi/agents/` only when intentionally tracked, because ignoring `.hihi/` as a directory blocks negation). Never commit credentials, transcripts, memory, or imports.
 
 ## Remote uploads and notes
@@ -29,7 +29,7 @@ Never request a Docker socket or host shell. Prepare workspace edits inside the 
 ## Configuration and agent layers
 
 - Precedence: Default < User (host `~/.config/hihi/`) < Project (workspace `.hihi/`). Prefer Project unless global or host-only (host inheritance, VPN, custom images, host access, and Remote settings belong to User). Never create a user config inside `/home/hihi`.
-- Project `hihi.conf` permits `HIHI_AUTO_BUILD` under `[hihi]` and literal `[env]` values. `packages.conf` merges `[apt]`, `[npm]`, and `[pip]` across layers (apply Project packages by starting a new host session, User packages via `hihi update`).
+- Project `hihi.conf` permits `HIHI_AUTO_BUILD` and `HIHI_BROWSER` under `[hihi]` and literal `[env]` values. `packages.conf` merges `[apt]`, `[npm]`, and `[pip]` across layers (apply Project packages by starting a new host session, User packages via `hihi update`).
 - `AGENTS.md` appends across layers, while a same-named skill or extension in a higher layer replaces the entire entry. Restart the session to reload.
 
 ## Completion API and host schedules

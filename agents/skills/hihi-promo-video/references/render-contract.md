@@ -1,3 +1,10 @@
+---
+name: render-contract.md
+description: "hihi-promo-video: SVG production contract."
+version: "1.0.0"
+updated: "2026.12.30"
+---
+
 # SVG production contract
 
 Use this path for deterministic SVG motion and silent MP4 output.

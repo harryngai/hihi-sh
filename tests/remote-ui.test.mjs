@@ -1,7 +1,7 @@
 // ---
 // name: remote-ui.test.mjs
 // description: Remote chat, workspace uploads and simulated Pi WebSocket events.
-// version: 1.27.0
+// version: 1.28.0
 // updated: 2026.12.30
 // ---
 import assert from 'node:assert/strict';
@@ -17,7 +17,9 @@ import { createStaleCodeChecker } from '../hub/sandbox.mjs';
 import { startHub } from './fixtures/remote-hub.mjs';
 
 const html = readFileSync(new URL('../remote/ui.html', import.meta.url), 'utf8');
-const script = html.match(/<script>([\s\S]*?)<\/script>/)[1];
+assert.ok(html.includes('href="/ui.css"') && html.includes('src="/ui.js"'));
+const css = readFileSync(new URL('../remote/ui.css', import.meta.url), 'utf8');
+const script = readFileSync(new URL('../remote/ui.js', import.meta.url), 'utf8');
 
 // Run the page's own message handler without a browser, network or Pi credentials.
 async function openChat(opts = {}) {
@@ -376,8 +378,8 @@ test('reply keeps the draft and sends command-like text only as an explicitly su
 
 test('selection action bar overlays footer without resizing chat or showing Latest', () => {
   assert.match(html, /<footer>\s*<div id="pickBar"[^>]*hidden>/);
-  assert.match(html, /footer\s*\{\s*position:\s*relative;/);
-  assert.match(html, /#pickBar:not\(\[hidden\]\)\s*\{\s*position:\s*absolute;\s*inset:\s*0;/);
+  assert.match(css, /footer\s*\{\s*position:\s*relative;/);
+  assert.match(css, /#pickBar:not\(\[hidden\]\)\s*\{\s*position:\s*absolute;\s*inset:\s*0;/);
 });
 
 test('highlights are explicit, deduplicated, scoped to the chat and copied together', async () => {

@@ -1,3 +1,10 @@
+---
+name: project-layout.md
+description: "hihi-slides: Production files and build work."
+version: "1.0.0"
+updated: "2026.12.30"
+---
+
 # Production files and build work
 
 Read this before creating paths, building exports, rebuilding, or selecting a handoff.

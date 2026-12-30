@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # ---
 # name: remote.sh
-# description: Remote Hub controller for hihi --remote (Mode 1 LAN + Mode 2 Cloudflare).
-# version: 2.4.0
+# description: Remote Hub controller for hihi remote (Mode 1 LAN + Mode 2 Cloudflare).
+# version: 2.5.0
 # updated: 2026.12.30
 # ---
 set -euo pipefail
@@ -82,6 +82,20 @@ http_post() {
 
 json_get() {
     printf '%s' "$1" | node -e 'try{const v=JSON.parse(require("fs").readFileSync(0,"utf8"))[process.argv[1]];if(v!=null)console.log(typeof v==="boolean"?(v?"1":"0"):v)}catch{}' "$2"
+}
+
+json_fields() {
+    printf '%s' "$1" | node -e 'try{const j=JSON.parse(require("fs").readFileSync(0,"utf8"));for(const k of process.argv.slice(1)){const v=j[k];console.log(v==null?"":(typeof v==="boolean"?(v?"1":"0"):String(v).replace(/[\r\n]/g," ")))}}catch{for(const _ of process.argv.slice(1))console.log("")}' "$@"
+}
+
+stop_for_tunnel_switch() {
+    cf_off --quiet
+    if [ -f "$PID_FILE" ]; then
+        local pid
+        pid=$(<"$PID_FILE")
+        if owned_pid "$pid" "$REMOTE_DIR/hub.mjs"; then kill "$pid" 2>/dev/null || true; sleep 0.2; fi
+        rm -f "$PID_FILE"
+    fi
 }
 
 owned_pid() {
@@ -284,8 +298,10 @@ print_qr() {
     fi
 
     health=$(http_get "http://127.0.0.1:$PORT/_local/health" || true)
-    totp_uri=$(json_get "$health" totpUri)
-    totp_secret=$(json_get "$health" totpSecret)
+    {
+        IFS= read -r totp_uri || true
+        IFS= read -r totp_secret || true
+    } < <(json_fields "$health" totpUri totpSecret)
     if [ "$AUTH_MODE" != none ] && [ -n "$totp_uri" ]; then
         local totp_qr_url
         totp_qr_url="http://127.0.0.1:${PORT}/_local/qr?u=$(printf '%s' "$totp_uri" | node -e 'console.log(encodeURIComponent(require("fs").readFileSync(0,"utf8")))')"
@@ -302,7 +318,7 @@ print_qr() {
         printf '  \033[1;34m%-16s\033[0m \033[1;36m%s\033[0m\n' "local" "$local_url"
     fi
     if [ -n "$cf_pair_url" ] || [ -n "$lan_url" ] || [ -n "$mdns_url" ]; then
-        printf '\n\033[1;35m[hihi-remote]\033[0m Remote pairing (valid 10m, single-use — run \x27hihi remote on\x27 for another device):\n'
+        printf '\n\033[1;35m[hihi-remote]\033[0m Remote pairing (valid 10m, single-use — run \x27hihi start\x27 for another device):\n'
         [ -n "$cf_pair_url" ] && printf '  \033[1;34m%-16s\033[0m \033[1;36m%s\033[0m\n' "cloudflared" "$cf_pair_url"
         [ -n "$lan_url" ] && printf '  \033[1;34m%-16s\033[0m \033[1;36m%s\033[0m\n' "lan (test)" "$lan_url"
         [ -n "$mdns_url" ] && printf '  \033[1;34m%-16s\033[0m \033[1;36m%s\033[0m\n' "mdns (test)" "$mdns_url"
@@ -411,7 +427,7 @@ show_status() {
     local list
     list=$(docker ps --filter "label=$owner_label" --filter "label=hihi.remote=1" --filter "name=^/hihi-cli-" --format '{{.Names}}\t{{.Status}}\t{{.Label "hihi.workspace"}}' 2>/dev/null || true)
     if [ -z "$list" ]; then
-        printf '    \033[2mnone (run hihi --remote pi in a project)\033[0m\n'
+        printf '    \033[2mnone (run hihi remote in a project)\033[0m\n'
     else
         while IFS=$'\t' read -r name st ws; do
             [ -n "$name" ] || continue
@@ -497,7 +513,7 @@ cf_setup() {
             IFS= read -r host || host=""
             host="${host%$'\r'}"
         fi
-        [ -n "$host" ] || die "Usage: hihi remote setup <hostname>"
+        [ -n "$host" ] || die "Usage: hihi setup remote <hostname>"
     fi
     require_node
     svc_url="http://host.docker.internal:$PORT"
@@ -551,19 +567,9 @@ case "$cmd" in
         [ "${HIHI_INTERNAL:-}" = "1" ] || die "unknown remote command '$cmd'"
         mkdir -p "$STATE_DIR"
         if [ "$CF_QUICK" = 1 ] && [ ! -f "$CF_QUICK_FLAG" ] && { cf_running || hub_process_running; }; then
-            cf_off --quiet
-            if [ -f "$PID_FILE" ]; then
-                pid=$(<"$PID_FILE")
-                if owned_pid "$pid" "$REMOTE_DIR/hub.mjs"; then kill "$pid" 2>/dev/null || true; sleep 0.2; fi
-                rm -f "$PID_FILE"
-            fi
+            stop_for_tunnel_switch
         elif [ "$CF_QUICK" != 1 ] && [ -f "$CF_QUICK_FLAG" ] && [ -n "${HIHI_CF_TOKEN:-}" ] && { cf_running || hub_process_running; }; then
-            cf_off --quiet
-            if [ -f "$PID_FILE" ]; then
-                pid=$(<"$PID_FILE")
-                if owned_pid "$pid" "$REMOTE_DIR/hub.mjs"; then kill "$pid" 2>/dev/null || true; sleep 0.2; fi
-                rm -f "$PID_FILE"
-            fi
+            stop_for_tunnel_switch
         fi
         if [ "$CF_QUICK" != 1 ] && [ "$USE_CF" = 1 ] && [ -z "${HIHI_CF_TOKEN:-}" ] && [ -n "${HIHI_CF_URL:-}" ]; then
             printf '\033[1;33m[hihi]\033[0m configured hostname has no tunnel token (run \x27hihi setup remote\x27 or \x27hihi start --quick-tunnel\x27)\n' >&2

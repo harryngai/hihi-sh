@@ -2,8 +2,8 @@
 # ---
 # name: hihi-container-cli
 # description: Container-side status and VPN control helper for hihi.
-# version: "2.5.2"
-# updated: "2026.12.28"
+# version: "2.5.3"
+# updated: "2026.12.30"
 # ---
 set -eu
 
@@ -64,6 +64,11 @@ vpn_info() {
     printf '  %-10s %s\n' dns "${dns:-none}" ipv6 "$v6"
 }
 
+if [ "${1:-}" = _fetch ] && [ "${HIHI_INTERNAL:-}" = 1 ]; then
+    case "$(gateway_status || true)" in isolated\ *) fetch_vpn ;; *) exit 1 ;; esac
+    exit 0
+fi
+
 if [ "${1:-}" = api ]; then
     shift
     exec node /opt/hihi/app/app-cli.mjs "$@"
@@ -104,7 +109,7 @@ show_help() {
         c_dim=$(printf '\033[2m')
         c_rst=$(printf '\033[0m')
     fi
-    printf '%shihi%s %sv%s%s  %scontainer workspace tools%s\n\n' "$c_mag" "$c_rst" "$c_dim" "${HIHI_VERSION:-2.0.0}" "$c_rst" "$c_cyan" "$c_rst"
+    printf '%shihi%s %sv%s%s  %scontainer workspace tools%s\n\n' "$c_mag" "$c_rst" "$c_dim" "${HIHI_VERSION:-unknown}" "$c_rst" "$c_cyan" "$c_rst"
     printf '%sCommands:%s\n' "$c_cyan" "$c_rst"
     printf '  %shihi%s                              Show container, paths and VPN status\n' "$c_grn" "$c_rst"
     printf '  %shihi vpn%s [on|off|restart]         Inspect or control the VPN gateway\n' "$c_grn" "$c_rst"
@@ -128,7 +133,7 @@ fi
 [ $# -eq 0 ] || { printf 'Usage: hihi [help | vpn | api | cdp | schedule]\n' >&2; exit 1; }
 ro=$(awk '$2=="/"{for(i=1;i<=split($4,a,",");i++)if(a[i]=="ro"||a[i]=="rw"){print a[i];exit}}' /proc/mounts 2>/dev/null || echo "?")
 cid=$(awk -F'/' '/\/containers\/[0-9a-f]+\//{for(i=1;i<=NF;i++)if($i=="containers"){print substr($(i+1),1,12);exit}}' /proc/self/mountinfo 2>/dev/null || hostname 2>/dev/null || echo "?")
-printf '\033[1;35mhihi\033[0m \033[2mv%s\033[0m\n' "${HIHI_VERSION:-1.2.0}"
+printf '\033[1;35mhihi\033[0m \033[2mv%s\033[0m\n' "${HIHI_VERSION:-unknown}"
 printf '  \033[1;34m%-10s\033[0m %s\n' "container" "${HIHI_CONTAINER:+${HIHI_CONTAINER} · }${cid}"
 [ -n "${HIHI_HOST_PWD:-}" ] && printf '  \033[1;34m%-10s\033[0m %s\n' "host" "$HIHI_HOST_PWD"
 printf '  \033[1;34m%-10s\033[0m %s  \033[2m(%s rootfs)\033[0m\n' "home" "${HOME:-?}" "$ro"

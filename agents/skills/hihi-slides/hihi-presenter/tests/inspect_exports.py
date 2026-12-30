@@ -1,3 +1,9 @@
+# ---
+# name: inspect_exports.py
+# description: Inspect actual artifacts and render every delivered example PDF page.
+# version: "1.0.0"
+# updated: "2026.12.30"
+# ---
 """Inspect actual artifacts and render every delivered example PDF page."""
 from pathlib import Path
 import json,hashlib

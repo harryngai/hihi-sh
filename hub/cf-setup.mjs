@@ -1,8 +1,8 @@
 // ---
 // name: cf-setup.mjs
-// description: Idempotent Cloudflare Named Tunnel and DNS provisioning for hihi remote setup.
-// version: 1.23.0
-// updated: 2026.12.25
+// description: Idempotent Cloudflare Named Tunnel and DNS provisioning for hihi setup remote.
+// version: 1.23.1
+// updated: 2026.12.30
 // ---
 
 import fs from 'node:fs';

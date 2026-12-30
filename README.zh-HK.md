@@ -1,8 +1,8 @@
 ---
 name: README.zh-HK.md
 description: hihi 繁體中文（香港）使用指南：在本機隔離工作區內安全運行 AI 代理、Remote 與 OpenAI 相容 /v1/ API。
-version: 2.6.0
-updated: 2026.12.28
+version: 2.7.0
+updated: 2026.12.30
 ---
 
 # hihi
@@ -94,6 +94,7 @@ hihi api                          # 啟動此資料夾的 /v1/ API
 | --- | --- | --- |
 | `hihi bash` | — | 在 Docker 內開啟互動式 Bash |
 | `hihi pi [args...]` | `--browser` | 在 Docker 內啟動 Pi（`--browser` 附掛無頭 Chromium CDP） |
+| `hihi agy [args...]` | `--browser` | 啟動共用 `agy` CLI（預設帶 `--dangerously-skip-permissions` 及 `deny` 規則，除非指定 `--mode`；可設 `HIHI_AGY_AUTO_APPROVE=0` 停用） |
 | `hihi run <cmd...>` | — | 直接在 Docker 內執行任意指令（例：`hihi run codex`） |
 | `hihi remote` | `--browser` | 啟動此資料夾的 Remote 容器（如 Hub 未開會順手啟動） |
 | `hihi browser [url...]` | `--port <port>`, `--clipboard`, `--download`, `--download-dir <dir>` | 開啟用完即棄的 Chromium（noVNC + VPN；配合 `--download` 時可用 `--path` 指定下載資料夾） |
@@ -123,10 +124,12 @@ hihi api                          # 啟動此資料夾的 /v1/ API
 
 | 指令 | 選項 | 作用 |
 | --- | --- | --- |
-| `hihi schedule <sched> <file\|"prompt">` | `--name <id>`, `--model <pattern>`, `--out <file>`, `--notify` | 新增定時 `hihi pi` 任務（`add` 同義，並支援全域 `--path`、`--vpn`、`--debug`） |
+| `hihi schedule <sched> <file\|"prompt">` | `--name <id>`, `--model <pattern>`, `--thinking <level>`, `--out <file>`, `--notify` | 新增定時 `hihi pi` 任務（`add` 同義；行內提示預設存於 `<project>/.hihi/schedule/<id>.md`，支援全域 `--path`、`--vpn`、`--debug`） |
 | `hihi schedule ls` | — | 顯示註冊狀態、執行時間與上次結果 |
 | `hihi schedule run <id>` | `--debug` | 立即執行並即時顯示進度 |
 | `hihi schedule logs <id>` | `-n <N>`, `-f` / `--follow`, `--debug` | 查看或追蹤日誌進度 |
+| `hihi schedule pause <id>` | — | 暫停 OS 排程註冊而不刪除設定 |
+| `hihi schedule resume <id>` | — | 重新啟用已暫停的排程 |
 | `hihi schedule rm <id>` | — | 移除排程任務 |
 | `hihi schedule sync` | — | 重新註冊所有已儲存排程 |
 | `hihi schedule help` | — | 顯示完整排程格式與範例 |
@@ -138,9 +141,8 @@ hihi api                          # 啟動此資料夾的 /v1/ API
 | Host | `hihi update` | `--all` | 更新共用的 CLI 與 VPN 映像（`--all` 跳過快取重建並清理） |
 | Host | `hihi install agy` | — | 安裝或修復共用 `agy` CLI（Linux 執行檔）並建立預設 `deny` 規則 |
 | Host | `hihi update agy` | — | 只更新共用 `agy` CLI binary，不重建 Docker 映像 |
-| Host | `hihi usage` | `[all] [--project <name>] [--json]` | 查看目前專案 token 用量（或加 `all` 睇全部） |
+| Host | `hihi usage` | `[all] [--project <name>] [--json]` | 查看目前專案 token 用量（或加 `all` 查看全部） |
 | Host | `hihi usage reset` | `[all] [--project <name>] [--yes]` | 重設目前專案用量（或加 `all` 清空全域） |
-| Host | `hihi agy [args...]` | `--browser` | 啟動共用 `agy` CLI（預設帶 `--dangerously-skip-permissions` 及 `deny` 規則） |
 | Host | `hihi safe` | `--save`, 或 `<args>` | 保存或執行上一個穩定版本快照 |
 | Host | `hihi install` | — | 保留供 `https://hihi.sh` 安裝腳本呼叫 |
 | Host | `hihi help` | `-h`, `--help` | 顯示總說明 |
@@ -174,7 +176,7 @@ hihi api                          # 啟動此資料夾的 /v1/ API
 
 ## 更新與 Safe Mode
 
-在任何目錄執行 `hihi update` 即可更新共用的 `hihi-cli` 與 `hihi-vpn` 映像（**Enter** 正常更新、**2** 更新 Pi、npm 及 agy、**3** 無快取重建 CLI、**4** 無快取重建 CLI 與 VPN）。正在運行的容器與 Hub 不會自動重啟。
+在任何目錄執行 `hihi update` 即可更新共用的 `hihi-cli` 與 `hihi-gw` 映像（**Enter** 正常更新、**2** 更新 Pi、npm 及 agy、**3** 無快取重建 CLI、**4** 無快取重建 CLI 與 VPN）。正在運行的容器與 Hub 不會自動重啟。
 
 新安裝預設包括 `agy`。一般更新直接沿用本機的 `agy`，缺少時才下載。選項 **2–4** 及 `hihi update agy` 會查閱 Google 的發佈清單，版本相同就不會重新下載，即使重建映像亦一樣。下載或 SHA-512 校驗失敗時，hihi 會顯示警告並保留舊版。可執行 `hihi install agy` 重試。
 
@@ -253,7 +255,7 @@ echo "Hello" | hihi api dev --model provider/model -- hihi api ask
 
 ### Remote 詳細說明
 
-Remote 支援斜線指令（`/compact`、`/model`、`/thinking`、`/session`、`/new`、`/resume`、`/name`、`/copy`、`/bash`）、排隊與 Context 用量顯示、瀏覽器標記與匯出、本機 Temml MathML 數學公式、單檔最高 32 MiB 上傳，以及多供應商語音（Google Direct、Vercel AI Gateway、OpenRouter）。完整設定細節與安全說明請參閱[英文版 Remote 章節](README.md#remote-hub-configuration)。
+Remote 支援斜線指令（`/compact`、`/model`、`/thinking`、`/session`、`/new`、`/resume`、`/name`、`/copy`、`/reload`、`/spec`、`/bash`）、排隊與 Context 用量顯示、瀏覽器標記與匯出、本機 Temml MathML 數學公式、單檔最高 32 MiB 上傳，以及多供應商語音（Google Direct、Vercel AI Gateway、OpenRouter）。完整設定細節與安全說明請參閱[英文版 Remote 章節](README.md#remote-hub-configuration)。
 
 ---
 

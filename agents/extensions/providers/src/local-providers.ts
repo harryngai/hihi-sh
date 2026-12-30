@@ -2,8 +2,8 @@
  * ---
  * name: local-providers
  * description: Preset Ollama and LM Studio providers for Pi, with user/project config and host auto-detection.
- * version: "1.24.0"
- * updated: "2026.12.29"
+ * version: "1.25.0"
+ * updated: "2026.12.30"
  * ---
  */
 
@@ -84,7 +84,6 @@ function readLayeredProviderConfig(id: ProviderId): LocalProviderUserConfig {
 	return {
 		...userCfg,
 		...projCfg,
-		...(projCfg.models !== undefined ? { models: projCfg.models } : {}),
 	};
 }
 
@@ -217,22 +216,29 @@ async function fetchLiveModels(baseUrl: string, apiKey: string, signal?: AbortSi
 export default async function (pi: ExtensionAPI) {
 	const defaultHost = await resolveDefaultHost();
 
-	for (const preset of PRESETS) {
-		const cfg = readLayeredProviderConfig(preset.id);
-		if (cfg.enabled === false) continue;
+	const registrations = await Promise.all(
+		PRESETS.map(async (preset) => {
+			const cfg = readLayeredProviderConfig(preset.id);
+			if (cfg.enabled === false) return null;
 
-		const envBaseUrl = process.env[`${preset.envPrefix}_BASE_URL`]?.trim();
-		const baseUrl = normalizeBaseUrl(
-			envBaseUrl || cfg.baseUrl || `http://${defaultHost}:${preset.defaultPort}/v1`,
-		);
+			const envBaseUrl = process.env[`${preset.envPrefix}_BASE_URL`]?.trim();
+			const baseUrl = normalizeBaseUrl(
+				envBaseUrl || cfg.baseUrl || `http://${defaultHost}:${preset.defaultPort}/v1`,
+			);
 
-		const envApiKey = process.env[`${preset.envPrefix}_API_KEY`]?.trim();
-		const apiKey = envApiKey || resolveEnvValue(cfg.apiKey) || preset.defaultApiKey;
+			const envApiKey = process.env[`${preset.envPrefix}_API_KEY`]?.trim();
+			const apiKey = envApiKey || resolveEnvValue(cfg.apiKey) || preset.defaultApiKey;
 
-		const configuredModels = parseEnvModels(process.env[`${preset.envPrefix}_MODELS`]) ?? cfg.models;
-		const staticModels = configuredModels ? configuredModels.map(toChatModel) : undefined;
-		const initialModels = staticModels ?? (await fetchLiveModels(baseUrl, apiKey));
+			const configuredModels = parseEnvModels(process.env[`${preset.envPrefix}_MODELS`]) ?? cfg.models;
+			const staticModels = configuredModels ? configuredModels.map(toChatModel) : undefined;
+			const initialModels = staticModels ?? (await fetchLiveModels(baseUrl, apiKey));
+			return { preset, baseUrl, apiKey, staticModels, initialModels };
+		}),
+	);
 
+	for (const entry of registrations) {
+		if (!entry) continue;
+		const { preset, baseUrl, apiKey, staticModels, initialModels } = entry;
 		pi.registerProvider(preset.id, {
 			name: preset.displayName,
 			baseUrl,

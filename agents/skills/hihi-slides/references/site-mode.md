@@ -1,3 +1,10 @@
+---
+name: site-mode.md
+description: "hihi-slides: Site mode: preview over HTTP and publish online."
+version: "1.0.0"
+updated: "2026.12.30"
+---
+
 # Site mode: preview over HTTP and publish online
 
 Use this when the user asks to preview decks in a browser tab, share a link, or put decks online.

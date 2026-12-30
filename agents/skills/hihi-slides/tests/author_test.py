@@ -1,4 +1,10 @@
 #!/usr/bin/env python3
+# ---
+# name: author_test.py
+# description: Tests for sdk/author.py and the skill-level sync check. Run from the skill directory:.
+# version: "1.0.0"
+# updated: "2026.12.30"
+# ---
 """Tests for sdk/author.py and the skill-level sync check. Run from the skill directory:
 
     python3 tests/author_test.py

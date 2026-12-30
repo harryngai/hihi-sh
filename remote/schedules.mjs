@@ -1,7 +1,7 @@
 // ---
 // name: schedules.mjs
 // description: Authenticated Remote API bridge to host schedule/schedule.sh (launchd / cron).
-// version: 1.7.0
+// version: 1.8.0
 // updated: 2026.12.30
 // ---
 import { execFile, spawn } from 'node:child_process';
@@ -24,6 +24,7 @@ const MODEL_RE = /^[a-zA-Z0-9][a-zA-Z0-9_./:+~-]{0,159}$/;
 const THINKING_LEVELS = new Set(['', 'off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max']);
 const MAX_PROMPT_BYTES = 128 * 1024;
 const modelsCache = new Map(); // containerId -> { at, models }
+const MAX_MODELS_CACHE = 16;
 
 function parseModelList(stdout) {
   const seen = new Set();
@@ -54,7 +55,16 @@ function listModelsInContainer(containerId) {
     const finish = (models) => {
       if (done) return;
       done = true;
-      if (models.length) modelsCache.set(containerId, { at: Date.now(), models });
+      if (models.length) {
+        const now = Date.now();
+        for (const [k, v] of modelsCache) {
+          if (now - v.at >= 60_000) modelsCache.delete(k);
+        }
+        if (modelsCache.size >= MAX_MODELS_CACHE) {
+          modelsCache.delete(modelsCache.keys().next().value);
+        }
+        modelsCache.set(containerId, { at: now, models });
+      }
       resolve(models);
     };
     child.stdout?.on('data', (chunk) => {
@@ -266,10 +276,12 @@ export async function handleScheduleRequest(req, res, url, { listWorkspaces, jso
       (project && existing.promptFile === path.join(project, '.hihi', 'schedule', `${id}.md`))
     );
     let promptArg = prompt.trim();
+    let backupPrompt = null;
     if (!inlineFile && existing?.promptFile && fs.existsSync(existing.promptFile)) {
       const realProj = fs.realpathSync(project);
       const realPrompt = fs.realpathSync(existing.promptFile);
       if (realPrompt.startsWith(realProj + path.sep) && !fs.lstatSync(existing.promptFile).isSymbolicLink()) {
+        backupPrompt = { file: existing.promptFile, content: fs.readFileSync(existing.promptFile, 'utf8') };
         fs.writeFileSync(existing.promptFile, prompt, 'utf8');
         promptArg = existing.promptFile;
       }
@@ -289,6 +301,9 @@ export async function handleScheduleRequest(req, res, url, { listWorkspaces, jso
       const matched = stripAnsi(stdout).match(/scheduled\s+([a-zA-Z0-9_-]+)/);
       return jsonRes(res, 200, { ok: true, id: matched?.[1] || id });
     } catch (err) {
+      if (backupPrompt) {
+        try { fs.writeFileSync(backupPrompt.file, backupPrompt.content, 'utf8'); } catch {}
+      }
       return jsonRes(res, 400, { error: stripAnsi(err?.stderr || err?.message || 'Failed to save schedule.').trim() });
     }
   }

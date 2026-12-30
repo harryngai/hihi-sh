@@ -1,3 +1,10 @@
+---
+name: continuity-and-choreography.md
+description: "hihi-slides: Continuity and choreography."
+version: "1.0.0"
+updated: "2026.12.30"
+---
+
 > **v5 ownership:** this is design/review guidance. Author public deck data using the pinned contract. Do not reimplement presenter controls, clocks or transport. Unsupported engine features require an independent presenter release, not a per-deck core patch.
 
 # Continuity and choreography

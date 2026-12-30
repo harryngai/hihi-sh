@@ -2,8 +2,8 @@
 // ---
 // name: hihi-cdp
 // description: Zero-dependency Chrome DevTools Protocol helper for Pi inside hihi containers.
-// version: 2.5.0
-// updated: 2026.12.28
+// version: 2.5.1
+// updated: 2026.12.30
 // ---
 
 import { writeFileSync } from "node:fs";
@@ -42,6 +42,7 @@ async function withPage(fn) {
 
   let nextId = 1;
   const pending = new Map();
+  const waiters = new Map();
   ws.addEventListener("message", (ev) => {
     const msg = JSON.parse(String(ev.data));
     if (msg.id && pending.has(msg.id)) {
@@ -49,8 +50,28 @@ async function withPage(fn) {
       pending.delete(msg.id);
       if (msg.error) reject(new Error(msg.error.message || JSON.stringify(msg.error)));
       else resolve(msg.result);
+    } else if (msg.method && waiters.has(msg.method)) {
+      const list = waiters.get(msg.method);
+      waiters.delete(msg.method);
+      for (const fn of list) fn(msg.params || {});
     }
   });
+
+  const onceEvent = (method) =>
+    new Promise((resolve, reject) => {
+      const t = setTimeout(() => {
+        const list = waiters.get(method);
+        if (list) waiters.set(method, list.filter((fn) => fn !== onEvent));
+        reject(new Error(`CDP timeout waiting for ${method}`));
+      }, TIMEOUT_MS);
+      const onEvent = (params) => {
+        clearTimeout(t);
+        resolve(params);
+      };
+      const list = waiters.get(method) || [];
+      list.push(onEvent);
+      waiters.set(method, list);
+    });
 
   const send = (method, params = {}) =>
     new Promise((resolve, reject) => {
@@ -69,14 +90,18 @@ async function withPage(fn) {
   try {
     await send("Page.enable");
     await send("Runtime.enable");
-    return await fn(send);
+    return await fn(send, onceEvent);
   } finally {
     ws.close();
   }
 }
 
-async function navigateAndWait(send, url) {
-  await send("Page.navigate", { url });
+async function navigateAndWait(send, onceEvent, url) {
+  const loaded = onceEvent("Page.loadEventFired");
+  loaded.catch(() => {});
+  const nav = await send("Page.navigate", { url });
+  if (nav?.errorText) throw new Error(`Navigation failed: ${nav.errorText}`);
+  await loaded;
   const deadline = Date.now() + TIMEOUT_MS;
   while (Date.now() < deadline) {
     const res = await send("Runtime.evaluate", {
@@ -104,8 +129,8 @@ if (cmd === "status") {
 if (cmd === "open") {
   const url = args[0];
   if (!url) die("Usage: hihi cdp open <url>");
-  const out = await withPage(async (send) => {
-    await navigateAndWait(send, url);
+  const out = await withPage(async (send, onceEvent) => {
+    await navigateAndWait(send, onceEvent, url);
     const res = await send("Runtime.evaluate", {
       expression: "({ url: location.href, title: document.title, text: (document.body?.innerText || '').slice(0, 12000) })",
       returnByValue: true,
@@ -119,8 +144,8 @@ if (cmd === "open") {
 if (cmd === "screenshot") {
   const [url, outPath] = args;
   if (!url || !outPath) die("Usage: hihi cdp screenshot <url> <out.png>");
-  const data = await withPage(async (send) => {
-    await navigateAndWait(send, url);
+  const data = await withPage(async (send, onceEvent) => {
+    await navigateAndWait(send, onceEvent, url);
     const shot = await send("Page.captureScreenshot", { format: "png" });
     return shot.data;
   });
@@ -132,8 +157,8 @@ if (cmd === "screenshot") {
 if (cmd === "eval") {
   const [url, expr] = args;
   if (!url || !expr) die("Usage: hihi cdp eval <url> <js>");
-  const out = await withPage(async (send) => {
-    await navigateAndWait(send, url);
+  const out = await withPage(async (send, onceEvent) => {
+    await navigateAndWait(send, onceEvent, url);
     const res = await send("Runtime.evaluate", {
       expression: expr,
       awaitPromise: true,

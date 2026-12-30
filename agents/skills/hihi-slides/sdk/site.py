@@ -1,4 +1,10 @@
 #!/usr/bin/env python3
+# ---
+# name: site.py
+# description: Create or update a static hihi-slides site: the unchanged presenter, public decks,.
+# version: "1.0.0"
+# updated: "2026.12.30"
+# ---
 """Create or update a static hihi-slides site: the unchanged presenter, public decks,
 their public viewers and an index page, ready for `npx wrangler dev` or `npx wrangler deploy`.
 

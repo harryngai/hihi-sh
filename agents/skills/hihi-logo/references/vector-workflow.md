@@ -1,3 +1,10 @@
+---
+name: vector-workflow.md
+description: "hihi-logo: Editable vector workflow."
+version: "1.0.0"
+updated: "2026.12.30"
+---
+
 # Editable vector workflow
 
 Use when the user requests editable geometry or a manual construction tutorial. Preserve the distinction between steps visible in the source clip and recommended implementation details.

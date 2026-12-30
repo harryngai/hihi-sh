@@ -1,4 +1,10 @@
 #!/bin/bash
+# ---
+# name: setup.sh
+# description: Shell script setup.sh for hihi-cfworker.
+# version: "1.0.0"
+# updated: "2026.12.30"
+# ---
 set -euo pipefail
 
 if [ "${1:-}" != --provision ] || [ "$#" -ne 1 ]; then

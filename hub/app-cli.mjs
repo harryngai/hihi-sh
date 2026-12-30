@@ -1,8 +1,8 @@
 // ---
 // name: app-cli.mjs
 // description: Per-folder /v1/ completions CLI (hihi api & hihi setup api) and workspace dev.
-// version: 2.3.4
-// updated: 2026.12.25
+// version: 2.3.5
+// updated: 2026.12.30
 // ---
 import { execFile, spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
@@ -201,15 +201,27 @@ async function stopQuickTunnel(appName) {
   fs.rmSync(pf, { force: true });
 }
 
+function findExecutable(bin) {
+  for (const dir of (process.env.PATH || '').split(path.delimiter)) {
+    if (!dir) continue;
+    const candidate = path.join(dir, bin);
+    try {
+      fs.accessSync(candidate, fs.constants.X_OK);
+      return candidate;
+    } catch {}
+  }
+  return null;
+}
+
 async function startQuickTunnel(appName) {
   await stopQuickTunnel(appName);
-  const hasCloudflared = await execFileAsync('which', ['cloudflared']).then(() => true, () => false);
-  if (!hasCloudflared) fail('cloudflared is required for --quick-tunnel.');
+  const cloudflaredBin = findExecutable('cloudflared');
+  if (!cloudflaredBin) fail('cloudflared is required for --quick-tunnel.');
   fs.mkdirSync(tunnelDir(), { recursive: true, mode: 0o700 });
   const lf = tunnelLogFile(appName);
   fs.rmSync(lf, { force: true });
   const out = fs.openSync(lf, 'a', 0o600);
-  const child = spawn('cloudflared', ['tunnel', '--no-autoupdate', '--url', `http://127.0.0.1:${port}`], {
+  const child = spawn(cloudflaredBin, ['tunnel', '--no-autoupdate', '--url', `http://127.0.0.1:${port}`], {
     stdio: ['ignore', out, out],
     detached: true,
   });

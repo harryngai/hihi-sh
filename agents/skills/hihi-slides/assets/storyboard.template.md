@@ -1,3 +1,10 @@
+---
+name: storyboard.template.md
+description: "hihi-slides: Storyboard."
+version: "1.0.0"
+updated: "2026.12.30"
+---
+
 # Storyboard
 
 Audience takeaway:

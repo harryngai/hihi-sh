@@ -1,8 +1,8 @@
 ---
 name: hihi-agent-rules
 description: Authoritative shared rules for hihi agents across hosts.
-version: "2.0.3"
-updated: "2026.12.29"
+version: "2.0.4"
+updated: "2026.12.30"
 ---
 
 # hihi Agent Rules

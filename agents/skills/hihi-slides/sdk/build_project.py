@@ -1,4 +1,10 @@
 #!/usr/bin/env python3
+# ---
+# name: build_project.py
+# description: Authoring-side project layout; the released SDK and presenter stay unchanged.
+# version: "1.0.0"
+# updated: "2026.12.30"
+# ---
 """Authoring-side project layout; the released SDK and presenter stay unchanged.
 
 Invoke through sdk/author.py build|check|handoff PROJECT --deck ID.

@@ -1,3 +1,10 @@
+---
+name: direction.template.md
+description: "hihi-slides: Art direction."
+version: "1.0.0"
+updated: "2026.12.30"
+---
+
 # Art direction
 
 ## Three compact alternatives
