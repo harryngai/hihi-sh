@@ -1,13 +1,15 @@
 ---
 name: hihi CLI changelog
 description: User-facing changes to hihi CLI.
-version: "2.6.31"
+version: "2.6.32"
 updated: 2026.12.30
 ---
 
 # hihi CLI changelog
 
 ## Unreleased
+
+- Give Remote Chat, Schedule and Usage distinct purple tab icons.
 
 ## 2.2.7 - 2026.12.30
 

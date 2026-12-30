@@ -1,7 +1,7 @@
 // ---
 // name: remote-schedules.test.mjs
 // description: Offline checks for /chat entry, remote Bad Gateway drop, /schedule UI/API and hihi-schedule proposals.
-// version: 1.9.0
+// version: 1.9.1
 // updated: 2026.12.30
 // ---
 import assert from 'node:assert/strict';
@@ -108,6 +108,16 @@ test('Remote drops / and unknown paths for proxied traffic while serving /chat a
   assert.match(usage.body, /href="\/manifest\.webmanifest\?v=/);
   assert.match(usage.body, /property="og:image" content="https:\/\/remote\.example\.test\/og-image\.png\?v=/);
   assert.doesNotMatch(usage.body, /__ICON_VER__|__ORIGIN__/);
+
+  const icons = new Set();
+  for (const page of [chat, sched, usage]) {
+    const path = page.body.match(/href="(\/icon\.svg[^"]+)"/)[1].replaceAll('&amp;', '&');
+    const icon = await rawGet(hub.origin, path);
+    assert.equal(icon.status, 200);
+    assert.match(icon.body, /fill="#c084fc"/);
+    icons.add(icon.body);
+  }
+  assert.equal(icons.size, 3);
   assert.match(sched.body, /<select id="fProvider">/);
   assert.match(sched.body, /<select id="fModel" disabled>/);
   assert.match(sched.body, /<select id="fThinking">/);

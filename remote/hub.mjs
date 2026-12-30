@@ -1,7 +1,7 @@
 // ---
 // name: hub.mjs
 // description: Zero-dependency HTTP/WebSocket Remote Hub for hihi remote containers.
-// version: 2.10.0
+// version: 2.10.1
 // updated: 2026.12.30
 // ---
 
@@ -537,9 +537,14 @@ function buildIconPng(size = 180) {
 }
 
 const ICON_PNG = buildIconPng(180);
-const ICON_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="14" fill="#0d1117"/><path d="M12 16v30M12 30h14a3 3 0 0 1 3 3v13M38 28v18" fill="none" stroke="#c084fc" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round"/><circle cx="38" cy="19" r="3.2" fill="#c084fc"/><line x1="45" y1="44" x2="55" y2="44" stroke="#d8b4fe" stroke-width="5.5" stroke-linecap="round"/></svg>`;
+function tabIcon(mark) {
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="14" fill="#c084fc"/><g fill="none" stroke="#0d1117" stroke-width="7" stroke-linecap="round" stroke-linejoin="round">${mark}</g></svg>`;
+}
+const ICON_SVG = tabIcon('<path d="M11 15v32M11 30h12q4 0 4 4v13M38 30v17M38 17v1M47 46h7"/>');
+const SCHEDULE_ICON = tabIcon('<rect x="12" y="16" width="40" height="36" rx="5"/><path d="M22 11v10M42 11v10M12 30h40"/>');
+const USAGE_ICON = tabIcon('<path stroke-width="10" stroke-linecap="butt" d="M16 51V34M32 51V13M48 51V24"/>');
 const OG_IMAGE_PNG = fs.readFileSync(OG_IMAGE_FILE);
-const ICON_VER = crypto.createHash('sha256').update(ICON_PNG).update(ICON_SVG).update(OG_IMAGE_PNG).digest('hex').slice(0, 8);
+const ICON_VER = crypto.createHash('sha256').update(ICON_PNG).update(ICON_SVG).update(SCHEDULE_ICON).update(USAGE_ICON).update(OG_IMAGE_PNG).digest('hex').slice(0, 8);
 const MANIFEST_JSON = JSON.stringify({
   name: 'hihi remote',
   short_name: 'hihi',
@@ -855,7 +860,8 @@ async function handleRequest(req, res, url) {
 
   if (url.pathname === '/icon.svg') {
     res.writeHead(200, { 'Content-Type': 'image/svg+xml; charset=utf-8', 'Cache-Control': 'public, max-age=86400' });
-    res.end(ICON_SVG);
+    const page = url.searchParams.get('page');
+    res.end(page === 'schedule' ? SCHEDULE_ICON : page === 'usage' ? USAGE_ICON : ICON_SVG);
     return;
   }
   if (url.pathname === '/icon.png') {
