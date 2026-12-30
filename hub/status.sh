@@ -2,7 +2,7 @@
 # ---
 # name: status.sh
 # description: Compact and verbose container, VPN, and Remote Hub status renderer for hihi.
-# version: 1.0.0
+# version: 1.1.0
 # updated: 2026.12.30
 # ---
 show_wg_layer() {
@@ -115,40 +115,38 @@ format_vpn_cell() {
 
 render_status() {
     local parsed_pairs vpn_tmp cols term_lines layout
-    local -a p_id p_cli p_cs p_gw p_gs p_br p_bs p_sf p_ws p_rm p_pa p_cnt p_flg
+    local -a p_id p_cli p_cs p_gw p_gs p_br p_bs p_sf p_ws p_rm p_pp p_cnt p_flg
     local -a vpn_pids bg_pids
-    local pid cli_id cs gw_id gs br_id bs sf ws rm_flag
+    local pid cli_id cs gw_id gs br_id bs sf ws rm_flag pp
 
     # Pin probes to the IDs returned by the owner-filtered inventory. A name
     # could have been reused by a different container by the time we probe it.
     parsed_pairs=$(docker ps --no-trunc --filter "label=$owner_label" \
-        --format '{{.Names}}\t{{.ID}}\t{{.Status}}\t{{.Label "hihi.safe"}}\t{{.Label "hihi.workspace"}}\t{{.Label "hihi.remote"}}' |
+        --format '{{.Names}}\t{{.ID}}\t{{.Status}}\t{{.Label "hihi.safe"}}\t{{.Label "hihi.workspace"}}\t{{.Label "hihi.remote"}}\t{{.Image}}' |
         awk -F'\t' '
         $1 ~ /^hihi-(cli|gw|browser)-[0-9]+$/ && length($2)==64 && $2 ~ /^[0-9a-f]+$/ {
             id=$1; sub(/^hihi-(cli|gw|browser)-/,"",id); if(length(id)!=5) next
             if(!seen[id]++) order[++n]=id
-            if($1~/^hihi-cli-/){cli[id]=$2; cs[id]=$3}
+            if($1~/^hihi-cli-/){cli[id]=$2; cs[id]=$3; pp[id]=($7 ~ /^hihi-cli:pkg-/)}
             else if($1~/^hihi-browser-/){br[id]=$2; bs[id]=$3}
             else {gw[id]=$2; gs[id]=$3}
             if($4=="1") sf[id]=1
             if($5!="" && !ws[id]) ws[id]=$5
             if($6=="1") rm[id]=1
         }
-        END { for(i=1;i<=n;i++){id=order[i]; printf "%s|%s|%s|%s|%s|%s|%s|%s|%s|%s\n",id,cli[id],cs[id],gw[id],gs[id],br[id],bs[id],sf[id]+0,ws[id],rm[id]+0} }') || die "cannot list Docker containers"
+        END { for(i=1;i<=n;i++){id=order[i]; printf "%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s\n",id,cli[id],cs[id],gw[id],gs[id],br[id],bs[id],sf[id]+0,ws[id],rm[id]+0,pp[id]+0} }') || die "cannot list Docker containers"
 
     vpn_tmp=$(mktemp -d)
     vpn_pids=()
     bg_pids=()
-    p_id=() p_cli=() p_cs=() p_gw=() p_gs=() p_br=() p_bs=() p_sf=() p_ws=() p_rm=() p_pa=() p_cnt=() p_flg=()
+    p_id=() p_cli=() p_cs=() p_gw=() p_gs=() p_br=() p_bs=() p_sf=() p_ws=() p_rm=() p_pp=() p_cnt=() p_flg=()
 
     if [ -n "$parsed_pairs" ]; then
-        while IFS='|' read -r pid cli_id cs gw_id gs br_id bs sf ws rm_flag; do
+        while IFS='|' read -r pid cli_id cs gw_id gs br_id bs sf ws rm_flag pp; do
             [ -z "$ws" ] && [ -n "$cli_id" ] && ws=$(docker inspect -f '{{range .Mounts}}{{if eq .Destination "/home/hihi"}}{{.Source}}{{end}}{{end}}' "$cli_id" 2>/dev/null || true)
             p_id+=("$pid"); p_cli+=("$cli_id"); p_cs+=("$cs"); p_gw+=("$gw_id"); p_gs+=("$gs")
             p_br+=("$br_id"); p_bs+=("$bs"); p_sf+=("$sf"); p_ws+=("$ws"); p_rm+=("$rm_flag")
-            local pa=0
-            [ -n "$ws" ] && has_proj_agents "$ws" && pa=1
-            p_pa+=("$pa")
+            p_pp+=("$pp")
 
             local cnt="" up=""
             [ -n "$cli_id" ] && { cnt="cli"; up=$(compact_uptime "$cs"); }
@@ -160,7 +158,8 @@ render_status() {
             local flg=""
             [ "$rm_flag" = "1" ] && flg="r"
             [ "$sf" = "1" ] && flg="${flg:+$flg, }s"
-            [ "$pa" = "1" ] && flg="${flg:+$flg, }pa"
+            [ -n "$ws" ] && has_proj_agents "$ws" && flg="${flg:+$flg, }pa"
+            [ "$pp" = "1" ] && flg="${flg:+$flg, }pp"
             p_flg+=("$flg")
 
             if [ -n "$gw_id" ]; then
@@ -205,6 +204,7 @@ render_status() {
                 printf '  \033[1;35mRunning pair %s\033[0m' "$pid"
                 [ "$rm_flag" = "1" ] && printf ' \033[1;32m[remote]\033[0m'
                 [ "$sf" = "1" ] && printf ' \033[1;33m[safe]\033[0m'
+                [ "${p_pp[$i]}" = "1" ] && printf ' \033[1;34m[proj-packages]\033[0m'
                 [ -n "$ws" ] && printf '  \033[2m(%s)\033[0m' "$(short_path "$ws")"
                 printf '\n'
                 if [ -n "$cli_id" ]; then
@@ -435,7 +435,7 @@ render_status() {
             print_pair_entry "$i" "$vspec"
             printf '\n'
         done
-        printf '  \033[2mflags: r=remote · s=safe · pa=proj-agents\033[0m\n\n'
+        printf '  \033[2mflags: r=remote · s=safe · pa=proj-agents · pp=proj-packages\033[0m\n\n'
     fi
 
     [ -n "$footer_text" ] && printf '%s\n\n' "$footer_text"

@@ -1,13 +1,15 @@
 ---
 name: hihi CLI changelog
 description: User-facing changes to hihi CLI.
-version: "2.6.33"
+version: "2.6.34"
 updated: 2026.12.30
 ---
 
 # hihi CLI changelog
 
 ## Unreleased
+
+- `hihi ls` marks pairs running a CLI image built with project packages as `pp` (`proj-packages`).
 
 ## 2.2.8 - 2026.12.30
 
