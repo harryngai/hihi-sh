@@ -2,8 +2,8 @@
 # ---
 # name: remote.sh
 # description: Remote Hub controller for hihi --remote (Mode 1 LAN + Mode 2 Cloudflare).
-# version: 2.3.5
-# updated: 2026.12.25
+# version: 2.4.0
+# updated: 2026.12.30
 # ---
 set -euo pipefail
 umask 077
@@ -507,24 +507,6 @@ cf_setup() {
     if hub_running; then printf '[hihi] Restart Remote Hub to use the new hostname.\n'; fi
 }
 
-remote_on() {
-    mkdir -p "$STATE_DIR"
-    if [ "$USE_CF" = 1 ] && [ -z "${HIHI_CF_TOKEN:-}" ] && [ -n "${HIHI_CF_URL:-}" ]; then
-        die "configured hostname has no tunnel token. Run hihi remote setup <hostname> explicitly."
-    fi
-    ensure_hub
-    if [ "$USE_CF" = 1 ]; then
-        cf_on
-    fi
-    : > "$MANUAL_FLAG"
-    print_qr
-    if [ "${HIHI_DEBUG:-0}" -eq 1 ] && [ -s "$LOG_FILE" ]; then
-        printf '\033[1;36mHub Logs:\033[0m\n'
-        tail -n 15 "$LOG_FILE" | sed 's/^/  /'
-        printf '\n'
-    fi
-}
-
 cmd="" args=()
 while [ $# -gt 0 ]; do
     case "$1" in
@@ -532,7 +514,7 @@ while [ $# -gt 0 ]; do
         *) if [ -z "$cmd" ]; then cmd="$1"; else args+=("$1"); fi; shift ;;
     esac
 done
-[ -n "$cmd" ] || die "Usage: hihi remote <on|off|setup [host]|revoke> (run 'hihi ls' to see remote status)"
+[ -n "$cmd" ] || die "Use 'hihi start', 'hihi stop', or 'hihi setup remote'"
 
 case "$cmd" in
     _ensure)
@@ -546,7 +528,7 @@ case "$cmd" in
             [ "$USE_LOCAL" -eq 1 ] && ready_urls="${ready_urls}http://127.0.0.1:$PORT"
             cf_running && cfu=$(cf_get_url || true)
             [ -n "$cfu" ] && ready_urls="${ready_urls:+${ready_urls} · }${cfu}"
-            printf '\033[1;35m[hihi-remote]\033[0m ready · \033[1;36m%s\033[0m  \033[2m(hihi remote on to pair another device)\033[0m\n' "${ready_urls:-http://127.0.0.1:$PORT}" >&2
+            printf '\033[1;35m[hihi-remote]\033[0m ready · \033[1;36m%s\033[0m\n' "${ready_urls:-http://127.0.0.1:$PORT}" >&2
         else
             print_qr >&2
         fi
@@ -613,9 +595,17 @@ case "$cmd" in
             printf '\033[1;35m[hihi]\033[0m hub not running\n\n'
         fi
         ;;
-    on) [ "${#args[@]}" -eq 0 ] || die "unexpected argument '${args[0]}'"; remote_on ;;
-    off) [ "${#args[@]}" -eq 0 ] || die "unexpected argument '${args[0]}'"; stop_hub ;;
-    setup) [ "${#args[@]}" -le 1 ] || die "unexpected argument '${args[1]}'"; cf_setup "${args[0]:-}" ;;
-    revoke) [ "${#args[@]}" -eq 0 ] || die "unexpected argument '${args[0]}'"; revoke_sessions ;;
+    _uninstall)
+        [ "${HIHI_INTERNAL:-}" = "1" ] || die "unknown remote command '$cmd'"
+        [ "${#args[@]}" -eq 0 ] || die "unexpected argument '${args[0]}'"
+        stop_hub ;;
+    _setup)
+        [ "${HIHI_INTERNAL:-}" = "1" ] || die "unknown remote command '$cmd'"
+        [ "${#args[@]}" -le 1 ] || die "unexpected argument '${args[1]}'"
+        cf_setup "${args[0]:-}" ;;
+    _revoke)
+        [ "${HIHI_INTERNAL:-}" = "1" ] || die "unknown remote command '$cmd'"
+        [ "${#args[@]}" -eq 0 ] || die "unexpected argument '${args[0]}'"
+        revoke_sessions ;;
     *) die "unknown remote command '$cmd'" ;;
 esac
