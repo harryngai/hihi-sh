@@ -1,13 +1,18 @@
 ---
 name: hihi CLI changelog
 description: User-facing changes to hihi CLI.
-version: "2.6.27"
-updated: 2026.12.29
+version: "2.6.28"
+updated: 2026.12.30
 ---
 
 # hihi CLI changelog
 
 ## Unreleased
+
+- Default inline schedule prompts to `<project>/.hihi/schedule/<id>.md` while keeping explicit file paths anywhere supported.
+- Add `/spec` prompt template, Spec toggle, and one-tap capsule actions in Remote `/chat`.
+- Surface stale backend `.mjs` restart status in Remote `/chat`, `/schedule`, and `/usage`.
+- Fix nested Markdown lists and preserve `<ol start="N">` numbering in Remote `/chat`.
 
 ## 2.2.5 - 2026.12.29
 
