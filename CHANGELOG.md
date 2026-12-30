@@ -1,13 +1,15 @@
 ---
 name: hihi CLI changelog
 description: User-facing changes to hihi CLI.
-version: "2.6.38"
+version: "2.6.39"
 updated: 2026.12.30
 ---
 
 # hihi CLI changelog
 
 ## Unreleased
+
+- Explain container abbreviations in compact status and keep VPN and flag columns aligned when a browser is running.
 
 ## 2.4.1 - 2026.12.30
 

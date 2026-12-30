@@ -2,7 +2,7 @@
 # ---
 # name: status.sh
 # description: Compact and verbose container, VPN, and Remote Hub status renderer for hihi.
-# version: 1.1.0
+# version: 1.1.1
 # updated: 2026.12.30
 # ---
 show_wg_layer() {
@@ -114,7 +114,7 @@ format_vpn_cell() {
 }
 
 render_status() {
-    local parsed_pairs vpn_tmp cols term_lines layout
+    local parsed_pairs vpn_tmp cols term_lines layout cnt_w=15 vpn_w=27
     local -a p_id p_cli p_cs p_gw p_gs p_br p_bs p_sf p_ws p_rm p_pp p_cnt p_flg
     local -a vpn_pids bg_pids
     local pid cli_id cs gw_id gs br_id bs sf ws rm_flag pp
@@ -154,6 +154,7 @@ render_status() {
             [ -n "$gw_id" ] && { cnt="${cnt:+$cnt, }gw"; [ -z "$up" ] && up=$(compact_uptime "$gs"); }
             [ -n "$up" ] && cnt="$cnt ($up)"
             p_cnt+=("$cnt")
+            [ "${#cnt}" -gt "$cnt_w" ] && cnt_w=${#cnt}
 
             local flg=""
             [ "$rm_flag" = "1" ] && flg="r"
@@ -376,14 +377,14 @@ render_status() {
     if [ "$n" -eq 0 ]; then
         pair_lines=2
     elif [ "$layout" = "table" ]; then
-        pair_lines=$((n + 4))
+        pair_lines=$((n + 5))
     else
-        pair_lines=$((n * 2 + 3))
+        pair_lines=$((n * 2 + 4))
     fi
     local total_lines=$((2 + pair_lines + footer_lines))
 
     local live=0
-    if [ -t 1 ] && [ "${#vpn_pids[@]}" -gt 0 ] && [ "$total_lines" -lt "$term_lines" ]; then
+    if [ -t 1 ] && [ "$cols" -gt 67 ] && [ "${#vpn_pids[@]}" -gt 0 ] && [ "$total_lines" -lt "$term_lines" ]; then
         live=1
     fi
 
@@ -391,8 +392,8 @@ render_status() {
         for bpid in ${bg_pids[@]:+"${bg_pids[@]}"}; do wait "$bpid" 2>/dev/null || true; done
     fi
 
-    local ws_w=$((cols - 68))
-    [ "$ws_w" -lt 24 ] && ws_w=24
+    # Reserve indent, ID, four gaps, all flags and one spare column.
+    local ws_w=$((cols - cnt_w - vpn_w - 28))
     [ "$ws_w" -gt 48 ] && ws_w=48
 
     print_pair_entry() {
@@ -403,9 +404,9 @@ render_status() {
         if [ "$layout" = "table" ]; then
             local ws_t pad=""
             ws_t=$(trunc_path "$ws_s" "$ws_w")
-            local pad_n=$((26 - ${#vpn_raw}))
+            local pad_n=$((vpn_w - ${#vpn_raw}))
             [ "$pad_n" -gt 0 ] && printf -v pad '%*s' "$pad_n" ''
-            printf '  \033[1;35m%-5s\033[0m  %-*s  %-15s  %b%s  %s' "$pid" "$ws_w" "$ws_t" "$cnt" "$vpn_col" "$pad" "$flg"
+            printf '  \033[1;35m%-5s\033[0m  %-*s  %-*s  %b%s  %s' "$pid" "$ws_w" "$ws_t" "$cnt_w" "$cnt" "$vpn_col" "$pad" "$flg"
         else
             local flg_tag="" max_ws=$((cols - 11))
             [ -n "$flg" ] && { flg_tag=" [$flg]"; max_ws=$((max_ws - ${#flg_tag})); }
@@ -421,7 +422,7 @@ render_status() {
     else
         printf '\033[1;36mPairs\033[0m \033[2m(%d running)\033[0m\n' "$n"
         if [ "$layout" = "table" ]; then
-            printf '  \033[2m%-5s  %-*s  %-15s  %-26s  %s\033[0m\n' "ID" "$ws_w" "WORKSPACE" "CONTAINERS" "VPN EXIT" "FLAGS"
+            printf '  \033[2m%-5s  %-*s  %-*s  %-*s  %s\033[0m\n' "ID" "$ws_w" "WORKSPACE" "$cnt_w" "CONTAINERS" "$vpn_w" "VPN EXIT" "FLAGS"
         fi
         local i vspec
         for ((i=0; i<n; i++)); do
@@ -435,12 +436,16 @@ render_status() {
             print_pair_entry "$i" "$vspec"
             printf '\n'
         done
-        printf '  \033[2mflags: r=remote · s=safe · pa=proj-agents · pp=proj-packages\033[0m\n\n'
+        printf '  \033[2mcontainers: cli=command line · br=browser · gw=gateway\033[0m\n'
+        printf '  \033[2mflags:      r=remote · s=safe · pa=proj-agents · pp=proj-packages\033[0m\n\n'
     fi
 
     [ -n "$footer_text" ] && printf '%s\n\n' "$footer_text"
 
     if [ "$live" -eq 1 ]; then
+        # From the cursor back to the last pair: footer, blank, two legends and row itself.
+        local last_up=$((footer_lines + 4)) stride=1
+        [ "$layout" = list ] && stride=2
         local pending="${#vpn_pids[@]}" ticks=0 max_ticks=80
         local -a done_arr=()
         local i
@@ -457,21 +462,15 @@ render_status() {
                     progressed=1
                     local vspec up_lines
                     vspec=$(format_vpn_cell "$vpn_tmp/$pid.done")
+                    up_lines=$(( (n - 1 - i) * stride + last_up ))
+                    printf '\033[%dA\r\033[K' "$up_lines"
                     if [ "$layout" = "table" ]; then
-                        # After footer_text\n, cursor is on line below footer.
-                        # Below pair row i are: (n-1-i) pair rows, flags line, blank line, footer_lines.
-                        up_lines=$(( (n - 1 - i) + 3 + footer_lines ))
-                        printf '\033[%dA\r\033[K' "$up_lines"
                         print_pair_entry "$i" "$vspec"
-                        printf '\033[%dB\r' "$up_lines"
                     else
-                        # Below pair i's detail row are: (n-1-i)*2 pair rows, flags line, blank line, footer_lines.
-                        up_lines=$(( (n - 1 - i) * 2 + 3 + footer_lines ))
-                        printf '\033[%dA\r\033[K' "$up_lines"
                         local vpn_col="${vspec%%|*}"
                         printf '         %s \033[2m·\033[0m %b' "${p_cnt[$i]}" "$vpn_col"
-                        printf '\033[%dB\r' "$up_lines"
                     fi
+                    printf '\033[%dB\r' "$up_lines"
                 fi
             done
             if [ "$pending" -gt 0 ] && [ "$progressed" -eq 0 ]; then
@@ -483,18 +482,14 @@ render_status() {
             for ((i=0; i<n; i++)); do
                 [ "${done_arr[$i]}" -eq 0 ] || continue
                 [ -n "${p_gw[$i]}" ] || continue
-                local up_lines
+                local up_lines=$(( (n - 1 - i) * stride + last_up ))
+                printf '\033[%dA\r\033[K' "$up_lines"
                 if [ "$layout" = "table" ]; then
-                    up_lines=$(( (n - 1 - i) + 3 + footer_lines ))
-                    printf '\033[%dA\r\033[K' "$up_lines"
                     print_pair_entry "$i" '\033[1;33mtimeout\033[0m|timeout'
-                    printf '\033[%dB\r' "$up_lines"
                 else
-                    up_lines=$(( (n - 1 - i) * 2 + 3 + footer_lines ))
-                    printf '\033[%dA\r\033[K' "$up_lines"
                     printf '         %s \033[2m·\033[0m \033[1;33mtimeout\033[0m' "${p_cnt[$i]}"
-                    printf '\033[%dB\r' "$up_lines"
                 fi
+                printf '\033[%dB\r' "$up_lines"
             done
             for bpid in ${bg_pids[@]:+"${bg_pids[@]}"}; do
                 kill "$bpid" 2>/dev/null || true
