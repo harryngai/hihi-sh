@@ -1,13 +1,15 @@
 ---
 name: hihi CLI changelog
 description: User-facing changes to hihi CLI.
-version: "2.6.40"
+version: "2.6.41"
 updated: 2026.12.30
 ---
 
 # hihi CLI changelog
 
 ## Unreleased
+
+## 2.5.0 - 2026.12.30
 
 - Delete open chats from Remote history. After confirmation, Remote stops running work and opens a fresh chat in each affected tab before removing the saved conversation.
 - Explain container abbreviations in compact status and keep VPN and flag columns aligned when a browser is running.
