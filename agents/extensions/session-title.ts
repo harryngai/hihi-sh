@@ -1,8 +1,8 @@
 /**
  * ---
  * name: session-title
- * description: Auto-generate concise AI titles for untitled Pi chat sessions and throttle-backfill older untitled sessions into session_info records.
- * version: "1.0.0"
+ * description: Auto-generate concise AI titles for untitled Pi chat sessions using openai-codex/gpt-6.3-astra (with fallback) and throttle-backfill older untitled sessions into session_info records.
+ * version: "1.1.0"
  * updated: "2026.12.30"
  * ---
  */
@@ -17,7 +17,9 @@ const SNIPPET_MAX_CHARS = 500;
 const MAX_BACKFILL_PER_START = 5;
 const BACKFILL_DELAY_MS = 1200;
 const BACKFILL_STEP_DELAY_MS = 800;
-const GENERATE_TIMEOUT_MS = 10000;
+const GENERATE_TIMEOUT_MS = 15000;
+const TITLE_MAX_TOKENS = 256;
+const DEFAULT_TITLE_MODEL = "openai-codex/gpt-6.3-astra";
 const TITLE_WINDOW_BYTES = 64 * 1024;
 const SESSION_FILE_RE = /^[A-Za-z0-9._-]+\.jsonl$/;
 
@@ -319,47 +321,126 @@ function withTimeout(parentSignal: AbortSignal | undefined, ms: number): {
 	};
 }
 
+function parseModelSpec(spec: string): { provider: string; modelId: string } | null {
+	const trimmed = spec.trim();
+	const slash = trimmed.indexOf("/");
+	if (slash <= 0 || slash >= trimmed.length - 1) return null;
+	return {
+		provider: trimmed.slice(0, slash).trim(),
+		modelId: trimmed.slice(slash + 1).trim(),
+	};
+}
+
+export function resolveTitleModel(ctx: {
+	model?: { provider?: string; id?: string } | null;
+	modelRegistry?: {
+		find?: (provider: string, modelId: string) => unknown;
+		hasConfiguredAuth?: (model: unknown) => boolean;
+	};
+}): { provider?: string; id?: string } | null {
+	const rawSpec = process.env.HIHI_TITLE_MODEL?.trim() || DEFAULT_TITLE_MODEL;
+	const parsed = parseModelSpec(rawSpec);
+	const registry = ctx.modelRegistry;
+	if (parsed && typeof registry?.find === "function") {
+		try {
+			const candidate = registry.find(parsed.provider, parsed.modelId) as
+				| { provider?: string; id?: string }
+				| undefined
+				| null;
+			if (candidate) {
+				const canAuth =
+					typeof registry.hasConfiguredAuth !== "function" ||
+					registry.hasConfiguredAuth(candidate);
+				if (canAuth) return candidate;
+			}
+		} catch {
+			// Fall back to active session model below
+		}
+	}
+	return ctx.model || null;
+}
+
+function logFailure(reason: string, modelLabel?: string) {
+	try {
+		const baseDir = process.env.HIHI_USAGE_DIR?.trim() || path.join(process.env.HOME || "", ".hihi");
+		if (!baseDir) return;
+		fs.mkdirSync(baseDir, { recursive: true, mode: 0o700 });
+		const logPath = path.join(baseDir, "session-title.log");
+		const safeReason = reason.replace(/\s+/g, " ").trim().slice(0, 200);
+		const tag = modelLabel ? ` [${modelLabel}]` : "";
+		fs.appendFileSync(logPath, `${new Date().toISOString()}${tag} ${safeReason}\n`, {
+			encoding: "utf8",
+			mode: 0o600,
+		});
+	} catch {
+		// Never interrupt the session if logging fails
+	}
+}
+
 async function generateTitleWithModel(
 	ctx: ExtensionContext,
 	exchange: SessionExchange,
 	parentSignal?: AbortSignal,
 ): Promise<string> {
-	const model = ctx.model;
+	const model = resolveTitleModel(ctx as unknown as Parameters<typeof resolveTitleModel>[0]);
 	if (!model || !exchange.user || !exchange.assistant) return "";
+	const modelLabel = `${model.provider || "unknown"}/${model.id || "unknown"}`;
 	const prompt = `User: ${exchange.user}\n\nAssistant: ${exchange.assistant}`;
 	const { signal, cleanup } = withTimeout(parentSignal, GENERATE_TIMEOUT_MS);
 	try {
+		const contextPayload = {
+			systemPrompt: SYSTEM_PROMPT,
+			messages: [
+				{
+					role: "user",
+					content: [{ type: "text", text: prompt }],
+					timestamp: Date.now(),
+				},
+			],
+		};
+		const options = {
+			maxTokens: TITLE_MAX_TOKENS,
+			signal,
+		};
 		const registry = ctx.modelRegistry as {
+			streamSimple?: (
+				m: unknown,
+				c: typeof contextPayload,
+				o: typeof options,
+			) => { result: () => Promise<{ stopReason?: string; errorMessage?: string; content?: unknown }> };
 			complete?: (
 				m: unknown,
-				c: { systemPrompt: string; messages: Array<{ role: string; content: Array<{ type: string; text: string }>; timestamp: number }> },
-				o: { maxTokens: number; temperature: number; signal: AbortSignal },
-			) => Promise<{ stopReason?: string; content?: unknown }>;
+				c: typeof contextPayload,
+				o: typeof options,
+			) => Promise<{ stopReason?: string; errorMessage?: string; content?: unknown }>;
 		};
-		if (typeof registry?.complete !== "function") return "";
-		const result = await registry.complete(
-			model,
-			{
-				systemPrompt: SYSTEM_PROMPT,
-				messages: [
-					{
-						role: "user",
-						content: [{ type: "text", text: prompt }],
-						timestamp: Date.now(),
-					},
-				],
-			},
-			{
-				maxTokens: 48,
-				temperature: 0.2,
-				signal,
-			},
-		);
-		if (!result || result.stopReason === "error" || result.stopReason === "aborted") {
+
+		let result: { stopReason?: string; errorMessage?: string; content?: unknown } | undefined;
+		if (typeof registry?.streamSimple === "function") {
+			const stream = registry.streamSimple(model, contextPayload, options);
+			result = await stream.result();
+		} else if (typeof registry?.complete === "function") {
+			result = await registry.complete(model, contextPayload, options);
+		} else {
+			logFailure("no streamSimple/complete on modelRegistry", modelLabel);
 			return "";
 		}
-		return sanitizeTitle(extractContentText(result.content));
-	} catch {
+
+		if (!result || result.stopReason === "error" || result.stopReason === "aborted") {
+			logFailure(
+				`stopReason=${result?.stopReason || "empty"}${result?.errorMessage ? `: ${result.errorMessage}` : ""}`,
+				modelLabel,
+			);
+			return "";
+		}
+		const title = sanitizeTitle(extractContentText(result.content));
+		if (!title) {
+			logFailure(`empty text output (stopReason=${result.stopReason || "unknown"})`, modelLabel);
+		}
+		return title;
+	} catch (err) {
+		const msg = err instanceof Error ? err.message : String(err);
+		logFailure(msg, modelLabel);
 		return "";
 	} finally {
 		cleanup();
@@ -378,7 +459,7 @@ export default function (pi: ExtensionAPI) {
 			currentAttempted = true;
 			return;
 		}
-		if (!ctx.model) return;
+		if (!resolveTitleModel(ctx as unknown as Parameters<typeof resolveTitleModel>[0])) return;
 		const exchange = extractExchangeFromEntries(ctx.sessionManager.getEntries());
 		if (exchange.hasName) {
 			currentAttempted = true;
@@ -415,7 +496,7 @@ export default function (pi: ExtensionAPI) {
 			await delay(BACKFILL_DELAY_MS, signal);
 			if (signal.aborted) return;
 			await maybeNameCurrentSession(ctx);
-			if (signal.aborted || !sessionDir || !ctx.model) return;
+			if (signal.aborted || !sessionDir || !resolveTitleModel(ctx as unknown as Parameters<typeof resolveTitleModel>[0])) return;
 			await backfillUntitledSessions({
 				sessionDir,
 				activeFile,

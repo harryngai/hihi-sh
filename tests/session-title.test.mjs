@@ -2,7 +2,7 @@
  * ---
  * name: session-title.test
  * description: Unit tests for AI session title extraction, sanitization, manual rename protection, and throttled backfill.
- * version: "1.0.0"
+ * version: "1.1.0"
  * updated: "2026.12.30"
  * ---
  */
@@ -17,6 +17,7 @@ import {
   compactSnippet,
   extractExchangeFromEntries,
   parseSessionLines,
+  resolveTitleModel,
   appendSessionNameIfEmpty,
   backfillUntitledSessions,
 } from '../agents/extensions/session-title.ts';
@@ -77,6 +78,29 @@ test('appendSessionNameIfEmpty writes session_info only when unnamed', async () 
   } finally {
     await fs.rm(dir, { recursive: true, force: true });
   }
+});
+
+test('resolveTitleModel prefers openai-codex/gpt-6.3-astra when authenticated and falls back to ctx.model', () => {
+  const preferred = { provider: 'openai-codex', id: 'gpt-6.3-astra' };
+  const active = { provider: 'github-copilot', id: 'gemini-helium' };
+
+  const picked = resolveTitleModel({
+    model: active,
+    modelRegistry: {
+      find: (p, id) => (p === 'openai-codex' && id === 'gpt-6.3-astra' ? preferred : null),
+      hasConfiguredAuth: () => true,
+    },
+  });
+  assert.deepEqual(picked, preferred);
+
+  const fallback = resolveTitleModel({
+    model: active,
+    modelRegistry: {
+      find: () => preferred,
+      hasConfiguredAuth: () => false,
+    },
+  });
+  assert.deepEqual(fallback, active);
 });
 
 test('backfillUntitledSessions skips active/named/incomplete files and enforces maxItems', async () => {

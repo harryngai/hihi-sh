@@ -1,7 +1,7 @@
 ---
 name: hihi CLI changelog
 description: User-facing changes to hihi CLI.
-version: "2.6.43"
+version: "2.6.44"
 updated: 2026.12.30
 ---
 
@@ -9,7 +9,7 @@ updated: 2026.12.30
 
 ## Unreleased
 
-- Auto-generate concise AI titles for untitled chat sessions in Remote **Resume Chat Session**, and gently backfill older untitled sessions in the background without overwriting manual renames.
+- Auto-generate concise AI titles for untitled chat sessions in Remote **Resume Chat Session** using `openai-codex/gpt-6.3-astra` (with active-model fallback and `HIHI_TITLE_MODEL` override), and gently backfill older untitled sessions in the background without overwriting manual renames.
 - Copy individual code blocks in Remote chat without including the surrounding message or language label.
 
 ## 2.5.0 - 2026.12.30
