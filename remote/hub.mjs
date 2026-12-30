@@ -15,7 +15,7 @@ import { pipeline } from 'node:stream/promises';
 import zlib from 'node:zlib';
 import { fileURLToPath } from 'node:url';
 import { createAuthStore, summarizeUA, verifySameOrigin } from './auth.mjs';
-import { createFreshnessChecker, handleLocalControl, readFormBody, stealthDrop } from './local-server.mjs';
+import { createBrandAssets, createFreshnessChecker, handleLocalControl, isImplicitBrandPath, readFormBody, stealthDrop } from './local-server.mjs';
 import { appBearer, createCompletionHandler } from '../hub/app.mjs';
 import { attachWsDecoder, findWorkspace, isDirectLocalhost, jsonRes, MAX_WS_PAYLOAD, openPi, readJsonBody, requestBytes, workspaces, wsSend } from '../hub/sandbox.mjs';
 import { handleScheduleRequest } from './schedules.mjs';
@@ -544,7 +544,12 @@ const ICON_SVG = tabIcon('<path d="M11 15v32M11 30h12q4 0 4 4v13M38 30v17M38 17v
 const SCHEDULE_ICON = tabIcon('<rect x="12" y="16" width="40" height="36" rx="5"/><path d="M22 11v10M42 11v10M12 30h40"/>');
 const USAGE_ICON = tabIcon('<path stroke-width="10" stroke-linecap="butt" d="M16 51V34M32 51V13M48 51V24"/>');
 const OG_IMAGE_PNG = fs.readFileSync(OG_IMAGE_FILE);
-const ICON_VER = crypto.createHash('sha256').update(ICON_PNG).update(ICON_SVG).update(SCHEDULE_ICON).update(USAGE_ICON).update(OG_IMAGE_PNG).digest('hex').slice(0, 8);
+const brandAssets = createBrandAssets({ appSlug: 'hihi-remote' });
+const ICON_SVG_URL = brandAssets.register('icon.svg', ICON_SVG, 'image/svg+xml; charset=utf-8', 'icon.svg');
+const SCHEDULE_ICON_URL = brandAssets.register('icon-schedule.svg', SCHEDULE_ICON, 'image/svg+xml; charset=utf-8', 'icon-schedule.svg');
+const USAGE_ICON_URL = brandAssets.register('icon-usage.svg', USAGE_ICON, 'image/svg+xml; charset=utf-8', 'icon-usage.svg');
+const ICON_PNG_URL = brandAssets.register('icon.png', ICON_PNG, 'image/png', 'icon.png');
+const OG_IMAGE_URL = brandAssets.register('og-image.png', OG_IMAGE_PNG, 'image/png', 'og-image.png');
 const MANIFEST_JSON = JSON.stringify({
   name: 'hihi remote',
   short_name: 'hihi',
@@ -553,10 +558,11 @@ const MANIFEST_JSON = JSON.stringify({
   background_color: '#0d1117',
   theme_color: '#0d1117',
   icons: [
-    { src: `/icon.png?v=${ICON_VER}`, sizes: '180x180', type: 'image/png', purpose: 'any' },
-    { src: `/icon.svg?v=${ICON_VER}`, sizes: 'any', type: 'image/svg+xml', purpose: 'any' },
+    { src: ICON_PNG_URL, sizes: '180x180', type: 'image/png', purpose: 'any' },
+    { src: ICON_SVG_URL, sizes: 'any', type: 'image/svg+xml', purpose: 'any' },
   ],
 });
+const MANIFEST_URL = brandAssets.register('manifest.webmanifest', MANIFEST_JSON, 'application/manifest+json; charset=utf-8', 'manifest.webmanifest');
 
 function requestOrigin(req) {
   if (CF_URL) return CF_URL;
@@ -567,7 +573,14 @@ function requestOrigin(req) {
 }
 
 function applyBrandTokens(html, req) {
-  return html.replaceAll('__ICON_VER__', ICON_VER).replaceAll('__ORIGIN__', requestOrigin(req));
+  return html
+    .replaceAll('__ICON_SVG_URL__', ICON_SVG_URL)
+    .replaceAll('__SCHEDULE_ICON_URL__', SCHEDULE_ICON_URL)
+    .replaceAll('__USAGE_ICON_URL__', USAGE_ICON_URL)
+    .replaceAll('__ICON_PNG_URL__', ICON_PNG_URL)
+    .replaceAll('__OG_IMAGE_URL__', OG_IMAGE_URL)
+    .replaceAll('__MANIFEST_URL__', MANIFEST_URL)
+    .replaceAll('__ORIGIN__', requestOrigin(req));
 }
 
 let uiHtmlCache = { mtimeMs: 0, html: '' };
@@ -576,10 +589,10 @@ function getUiHtml(req) {
   if (st.mtimeMs !== uiHtmlCache.mtimeMs || !uiHtmlCache.html) {
     uiHtmlCache = {
       mtimeMs: st.mtimeMs,
-      html: fs.readFileSync(UI_FILE, 'utf8').replaceAll('__ICON_VER__', ICON_VER),
+      html: fs.readFileSync(UI_FILE, 'utf8'),
     };
   }
-  return uiHtmlCache.html.replaceAll('__ORIGIN__', requestOrigin(req));
+  return applyBrandTokens(uiHtmlCache.html, req);
 }
 
 const SESSION_FILE_RE = /^[A-Za-z0-9][A-Za-z0-9._-]*\.jsonl$/;
@@ -858,27 +871,12 @@ async function handleRequest(req, res, url) {
     });
   }
 
-  if (url.pathname === '/icon.svg') {
-    res.writeHead(200, { 'Content-Type': 'image/svg+xml; charset=utf-8', 'Cache-Control': 'public, max-age=86400' });
-    const page = url.searchParams.get('page');
-    res.end(page === 'schedule' ? SCHEDULE_ICON : page === 'usage' ? USAGE_ICON : ICON_SVG);
+  // Stealth-drop implicit browser favicon paths; serve only content-hashed brand assets.
+  if (isImplicitBrandPath(url.pathname)) {
+    stealthDrop(req, res, { mode: 'destroy' });
     return;
   }
-  if (url.pathname === '/icon.png') {
-    res.writeHead(200, { 'Content-Type': 'image/png', 'Cache-Control': 'public, max-age=86400' });
-    res.end(ICON_PNG);
-    return;
-  }
-  if (url.pathname === '/manifest.webmanifest') {
-    res.writeHead(200, { 'Content-Type': 'application/manifest+json; charset=utf-8', 'Cache-Control': 'public, max-age=86400' });
-    res.end(MANIFEST_JSON);
-    return;
-  }
-  if (url.pathname === '/og-image.png') {
-    res.writeHead(200, { 'Content-Type': 'image/png', 'Cache-Control': 'public, max-age=86400' });
-    res.end(OG_IMAGE_PNG);
-    return;
-  }
+  if (brandAssets.serve(req, res, url.pathname)) return;
 
   // Pairing endpoint (GET renders form with zero side effects; POST redeems once)
   if (url.pathname === '/pair') {
@@ -1350,7 +1348,7 @@ async function handleRequest(req, res, url) {
       const canPasskey = isFixedDomainRequest(req) && auth.state.passkeys.length > 0;
       const origin = requestOrigin(req);
       res.writeHead(401, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
-      res.end(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#0d1117"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-status-bar-style" content="default"><meta name="apple-mobile-web-app-title" content="hihi"><link rel="icon" type="image/svg+xml" href="/icon.svg?v=${ICON_VER}"><link rel="apple-touch-icon" href="/icon.png?v=${ICON_VER}"><link rel="manifest" href="/manifest.webmanifest?v=${ICON_VER}"><meta name="description" content="Private remote workspace for hihi chat, schedule and usage."><meta property="og:type" content="website"><meta property="og:site_name" content="hihi remote"><meta property="og:title" content="hihi remote"><meta property="og:description" content="Private remote workspace for hihi chat, schedule and usage."><meta property="og:image" content="${origin}/og-image.png?v=${ICON_VER}"><meta property="og:image:type" content="image/png"><meta property="og:image:width" content="1200"><meta property="og:image:height" content="630"><meta property="og:image:alt" content="hihi remote — chat, schedule and usage."><meta name="twitter:card" content="summary_large_image"><meta name="twitter:title" content="hihi remote"><meta name="twitter:description" content="Private remote workspace for hihi chat, schedule and usage."><meta name="twitter:image" content="${origin}/og-image.png?v=${ICON_VER}"><meta name="twitter:image:alt" content="hihi remote — chat, schedule and usage."><title>hihi remote</title>
+      res.end(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#0d1117"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-status-bar-style" content="default"><meta name="apple-mobile-web-app-title" content="hihi"><link rel="icon" type="image/svg+xml" href="${ICON_SVG_URL}"><link rel="apple-touch-icon" href="${ICON_PNG_URL}"><link rel="manifest" href="${MANIFEST_URL}"><meta name="description" content="Private remote workspace for hihi chat, schedule and usage."><meta property="og:type" content="website"><meta property="og:site_name" content="hihi remote"><meta property="og:title" content="hihi remote"><meta property="og:description" content="Private remote workspace for hihi chat, schedule and usage."><meta property="og:image" content="${origin}${OG_IMAGE_URL}"><meta property="og:image:type" content="image/png"><meta property="og:image:width" content="1200"><meta property="og:image:height" content="630"><meta property="og:image:alt" content="hihi remote — chat, schedule and usage."><meta name="twitter:card" content="summary_large_image"><meta name="twitter:title" content="hihi remote"><meta name="twitter:description" content="Private remote workspace for hihi chat, schedule and usage."><meta name="twitter:image" content="${origin}${OG_IMAGE_URL}"><meta name="twitter:image:alt" content="hihi remote — chat, schedule and usage."><title>hihi remote</title>
 <style>*{box-sizing:border-box}body{font-family:system-ui,sans-serif;background:#0d1117;color:#e6edf3;display:grid;place-items:center;min-height:100dvh;margin:0;padding:24px;text-align:center}code{background:#161b22;padding:3px 7px;border-radius:6px}.pk-btn{margin-top:14px;background:#c084fc;color:#0d1117;border:none;border-radius:8px;padding:10px 18px;font-size:15px;font-weight:600;cursor:pointer}#pkErr{color:#f85149;font-size:13px;margin-top:8px}</style></head><body>
 <div><h2>hihi remote</h2><p>${canPasskey ? 'Device not paired. Sign in with Passkey or scan the QR code from <code>hihi start</code>.' : 'Device not paired. Run <code>hihi start</code> and scan the QR code.'}</p>${canPasskey ? `<button id="pkBtn" class="pk-btn">Sign in with Passkey</button><p id="pkErr"></p>
 <script>

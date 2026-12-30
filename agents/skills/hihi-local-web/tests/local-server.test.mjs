@@ -6,8 +6,11 @@ import path from 'node:path';
 import { afterEach, describe, it } from 'node:test';
 import { createAuthStore } from '../template/lib/auth.mjs';
 import {
+  createBrandAssets,
   createFreshnessChecker,
   handleLocalControl,
+  IMPLICIT_BRAND_PATHS,
+  isImplicitBrandPath,
   readJsonBody,
   stealthDrop,
 } from '../template/lib/local-server.mjs';
@@ -94,5 +97,38 @@ describe('local-server.mjs helpers', () => {
     const future = new Date(Date.now() + 5_000);
     fs.utimesSync(f, future, future);
     assert.deepEqual(check().staleFiles, ['src/sub/a.mjs']);
+  });
+
+  it('enforces stealth-safe content-hashed branding assets and blocks implicit favicon paths', async () => {
+    for (const p of ['/favicon.ico', '/apple-touch-icon.png', '/apple-touch-icon-precomposed.png']) {
+      assert.equal(IMPLICIT_BRAND_PATHS.has(p), true);
+      assert.equal(isImplicitBrandPath(p), true);
+    }
+    const brand = createBrandAssets({ prefix: '/v1', appSlug: 'demo' });
+    const iconPath = brand.register('icon', '<svg></svg>', 'image/svg+xml; charset=utf-8', 'icon.svg');
+    assert.match(iconPath, /^\/v1\/demo-icon-[a-f0-9]{10}\.svg$/);
+    assert.equal(brand.has('/v1/icon.svg'), false);
+    assert.equal(brand.has('/favicon.ico'), false);
+
+    const server = http.createServer((req, res) => {
+      const url = new URL(req.url || '/', `http://${req.headers.host || '127.0.0.1'}`);
+      if (isImplicitBrandPath(url.pathname)) return stealthDrop(req, res, { mode: 'destroy' });
+      if (brand.serve(req, res, url.pathname)) return;
+      return stealthDrop(req, res, { mode: 'destroy' });
+    });
+    await new Promise((r) => server.listen(0, '127.0.0.1', r));
+    const base = `http://127.0.0.1:${server.address().port}`;
+    try {
+      for (const p of ['/', '/favicon.ico', '/apple-touch-icon.png', '/apple-touch-icon-precomposed.png', '/v1/icon.svg']) {
+        await assert.rejects(() => fetch(`${base}${p}`));
+      }
+      const okRes = await fetch(`${base}${iconPath}`);
+      assert.equal(okRes.status, 200);
+      assert.match(okRes.headers.get('cache-control') || '', /immutable/);
+      assert.equal(okRes.headers.get('x-content-type-options'), 'nosniff');
+      assert.equal(await okRes.text(), '<svg></svg>');
+    } finally {
+      await new Promise((r) => server.close(r));
+    }
   });
 });

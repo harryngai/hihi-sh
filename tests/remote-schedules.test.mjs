@@ -43,21 +43,31 @@ test('Remote drops / and unknown paths for proxied traffic while serving /chat a
   assert.equal(localRoot.headers.location, '/chat');
   assert.equal((await rawGet(hub.origin, '/chat')).status, 401);
 
-  // Manifest starts at /chat; OG share image is served unauthenticated.
-  const manifest = await rawGet(hub.origin, '/manifest.webmanifest');
-  assert.equal(manifest.status, 200);
-  assert.equal(JSON.parse(manifest.body).start_url, '/chat');
-  const ogImg = await rawGet(hub.origin, '/og-image.png');
-  assert.equal(ogImg.status, 200);
-  assert.equal(ogImg.headers['content-type'], 'image/png');
+  // Implicit browser favicon paths always stealth-drop, even on direct localhost.
+  for (const blocked of ['/favicon.ico', '/apple-touch-icon.png', '/apple-touch-icon-precomposed.png']) {
+    await assert.rejects(() => rawGet(hub.origin, blocked), `expected stealth drop for ${blocked}`);
+  }
+  // Unhashed generic branding paths are no longer registered (404 on localhost, stealth-dropped when proxied).
+  for (const oldPath of ['/icon.svg', '/icon.png', '/manifest.webmanifest', '/og-image.png']) {
+    assert.equal((await rawGet(hub.origin, oldPath)).status, 404, `expected 404 for unhashed ${oldPath}`);
+  }
 
-  // Unauthenticated /chat login page includes favicon and share card metadata.
+  // Unauthenticated /chat login page includes content-hashed app-specific branding and share metadata.
   const unauthChat = await rawGet(hub.origin, '/chat');
   assert.equal(unauthChat.status, 401);
-  assert.match(unauthChat.body, /href="\/icon\.svg\?v=/);
-  assert.match(unauthChat.body, /href="\/icon\.png\?v=/);
-  assert.match(unauthChat.body, /href="\/manifest\.webmanifest\?v=/);
-  assert.match(unauthChat.body, /property="og:image" content="https:\/\/remote\.example\.test\/og-image\.png\?v=/);
+  const svgMatch = unauthChat.body.match(/href="(\/hihi-remote-icon-[a-f0-9]{10}\.svg)"/);
+  const pngMatch = unauthChat.body.match(/href="(\/hihi-remote-icon-[a-f0-9]{10}\.png)"/);
+  const manifestMatch = unauthChat.body.match(/href="(\/hihi-remote-manifest-[a-f0-9]{10}\.webmanifest)"/);
+  const ogMatch = unauthChat.body.match(/property="og:image" content="https:\/\/remote\.example\.test(\/hihi-remote-og-image-[a-f0-9]{10}\.png)"/);
+  assert.ok(svgMatch && pngMatch && manifestMatch && ogMatch, 'expected content-hashed branding URLs');
+  const manifest = await rawGet(hub.origin, manifestMatch[1]);
+  assert.equal(manifest.status, 200);
+  assert.equal(JSON.parse(manifest.body).start_url, '/chat');
+  const ogImg = await rawGet(hub.origin, ogMatch[1]);
+  assert.equal(ogImg.status, 200);
+  assert.equal(ogImg.headers['content-type'], 'image/png');
+  assert.equal((await rawGet(hub.origin, svgMatch[1])).status, 200);
+  assert.equal((await rawGet(hub.origin, pngMatch[1])).status, 200);
 
   // Unauthenticated /schedule redirects to /chat; /api/schedules returns 401.
   const unauthSched = await rawGet(hub.origin, '/schedule');
@@ -84,34 +94,34 @@ test('Remote drops / and unknown paths for proxied traffic while serving /chat a
   assert.match(uiJs.body, /attachScheduleProposals/);
   assert.equal((await rawGet(hub.origin, '/ui.js')).status, 401);
   assert.match(chat.body, /<span>Schedule<\/span>/);
-  assert.match(chat.body, /href="\/icon\.svg\?v=/);
-  assert.match(chat.body, /href="\/icon\.png\?v=/);
-  assert.match(chat.body, /href="\/manifest\.webmanifest\?v=/);
-  assert.match(chat.body, /property="og:image" content="https:\/\/remote\.example\.test\/og-image\.png\?v=/);
+  assert.match(chat.body, /href="\/hihi-remote-icon-[a-f0-9]{10}\.svg"/);
+  assert.match(chat.body, /href="\/hihi-remote-icon-[a-f0-9]{10}\.png"/);
+  assert.match(chat.body, /href="\/hihi-remote-manifest-[a-f0-9]{10}\.webmanifest"/);
+  assert.match(chat.body, /property="og:image" content="https:\/\/remote\.example\.test\/hihi-remote-og-image-[a-f0-9]{10}\.png"/);
 
   const sched = await rawGet(hub.origin, '/schedule', { cookie });
   assert.equal(sched.status, 200);
   assert.match(sched.body, /hihi · schedule/);
   assert.doesNotMatch(sched.body, /hihi · schedules/);
-  assert.match(sched.body, /href="\/icon\.svg\?v=/);
-  assert.match(sched.body, /href="\/icon\.png\?v=/);
-  assert.match(sched.body, /href="\/manifest\.webmanifest\?v=/);
-  assert.match(sched.body, /property="og:image" content="https:\/\/remote\.example\.test\/og-image\.png\?v=/);
-  assert.doesNotMatch(sched.body, /__ICON_VER__|__ORIGIN__/);
+  assert.match(sched.body, /href="\/hihi-remote-icon-schedule-[a-f0-9]{10}\.svg"/);
+  assert.match(sched.body, /href="\/hihi-remote-icon-[a-f0-9]{10}\.png"/);
+  assert.match(sched.body, /href="\/hihi-remote-manifest-[a-f0-9]{10}\.webmanifest"/);
+  assert.match(sched.body, /property="og:image" content="https:\/\/remote\.example\.test\/hihi-remote-og-image-[a-f0-9]{10}\.png"/);
+  assert.doesNotMatch(sched.body, /__ICON_SVG_URL__|__SCHEDULE_ICON_URL__|__USAGE_ICON_URL__|__ICON_PNG_URL__|__MANIFEST_URL__|__OG_IMAGE_URL__|__ORIGIN__/);
 
   const usage = await rawGet(hub.origin, '/usage', { cookie });
   assert.equal(usage.status, 200);
   assert.match(usage.body, /hihi · usage/);
   assert.match(usage.body, />Schedule<\/a>/);
-  assert.match(usage.body, /href="\/icon\.svg\?v=/);
-  assert.match(usage.body, /href="\/icon\.png\?v=/);
-  assert.match(usage.body, /href="\/manifest\.webmanifest\?v=/);
-  assert.match(usage.body, /property="og:image" content="https:\/\/remote\.example\.test\/og-image\.png\?v=/);
+  assert.match(usage.body, /href="\/hihi-remote-icon-usage-[a-f0-9]{10}\.svg"/);
+  assert.match(usage.body, /href="\/hihi-remote-icon-[a-f0-9]{10}\.png"/);
+  assert.match(usage.body, /href="\/hihi-remote-manifest-[a-f0-9]{10}\.webmanifest"/);
+  assert.match(usage.body, /property="og:image" content="https:\/\/remote\.example\.test\/hihi-remote-og-image-[a-f0-9]{10}\.png"/);
   assert.doesNotMatch(usage.body, /__ICON_VER__|__ORIGIN__/);
 
   const icons = new Set();
   for (const page of [chat, sched, usage]) {
-    const path = page.body.match(/href="(\/icon\.svg[^"]+)"/)[1].replaceAll('&amp;', '&');
+    const path = page.body.match(/href="(\/hihi-remote-icon(?:-[a-z]+)?-[a-f0-9]{10}\.svg)"/)[1];
     const icon = await rawGet(hub.origin, path);
     assert.equal(icon.status, 200);
     assert.match(icon.body, /fill="#c084fc"/);

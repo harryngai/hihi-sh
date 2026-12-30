@@ -5,10 +5,74 @@
 // updated: 2026.12.30
 // upstream: hihi-local-web/template/lib/local-server.mjs
 // ---
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { isDirectLocalhost } from './auth.mjs';
 import { renderSvg } from './qr.mjs';
+
+export const IMPLICIT_BRAND_PATHS = new Set([
+  '/favicon.ico',
+  '/apple-touch-icon.png',
+  '/apple-touch-icon-precomposed.png',
+]);
+
+export function isImplicitBrandPath(pathname) {
+  return IMPLICIT_BRAND_PATHS.has(String(pathname || '').toLowerCase());
+}
+
+/**
+ * Build an allowlisted, content-hashed branding asset registry for stealth-safe apps.
+ * Never registers unhashed generic filenames or domain-wide implicit browser paths.
+ */
+export function createBrandAssets({ prefix = '', appSlug = 'app', hashLen = 10, maxAge = 86400 } = {}) {
+  const cleanPrefix = String(prefix || '').replace(/\/+$/, '');
+  const cleanSlug = String(appSlug || 'app').toLowerCase().replace(/[^a-z0-9-]+/g, '-').replace(/^-+|-+$/g, '') || 'app';
+  const files = new Map();
+  const urls = new Map();
+
+  function register(key, rawData, contentType, filename = key) {
+    const data = Buffer.isBuffer(rawData) ? rawData : Buffer.from(rawData);
+    const ext = path.extname(filename).toLowerCase() || '';
+    const rawStem = path.basename(filename, ext).toLowerCase().replace(/[^a-z0-9-]+/g, '-').replace(/^-+|-+$/g, '') || 'asset';
+    const stem = rawStem.startsWith(`${cleanSlug}-`) ? rawStem : `${cleanSlug}-${rawStem}`;
+    const hash = crypto.createHash('sha256').update(data).digest('hex').slice(0, hashLen);
+    const assetPath = `${cleanPrefix}/${stem}-${hash}${ext}`;
+    if (isImplicitBrandPath(assetPath)) {
+      throw new Error(`Refusing to register implicit browser brand path: ${assetPath}`);
+    }
+    files.set(assetPath, { data, contentType });
+    urls.set(key, assetPath);
+    return assetPath;
+  }
+
+  function url(key) {
+    return urls.get(key) || '';
+  }
+
+  function has(pathname) {
+    return files.has(pathname);
+  }
+
+  function serve(req, res, pathname) {
+    const entry = files.get(pathname);
+    if (!entry) return false;
+    const method = req?.method || 'GET';
+    if (method !== 'GET' && method !== 'HEAD') return false;
+    res.writeHead(200, {
+      'Content-Type': entry.contentType,
+      'Content-Length': entry.data.length,
+      'Cache-Control': `public, max-age=${maxAge}, immutable`,
+      'X-Content-Type-Options': 'nosniff',
+      'X-Robots-Tag': 'noindex, nofollow, noarchive',
+    });
+    if (method === 'HEAD') res.end();
+    else res.end(entry.data);
+    return true;
+  }
+
+  return { register, url, has, serve, paths: () => [...files.keys()] };
+}
 
 export const DEFAULT_CSP = [
   "default-src 'self'",

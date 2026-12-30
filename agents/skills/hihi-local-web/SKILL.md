@@ -47,7 +47,7 @@ Read [references/security-and-ops.md](references/security-and-ops.md) before con
 
 1. Bind HTTP servers strictly to `127.0.0.1` and launch them with scrubbed `env -i` so tunnel/Cloudflare credentials never enter the app process.
 2. Restrict `/_local/*` with `isDirectLocalhost(req)` (blocking `cf-ray`, `cf-connecting-ip`, `x-forwarded-for`, `x-forwarded-proto`, and `forwarded`) and reject any Bearer header.
-3. Expose only the explicit app prefix (e.g. `/v1`); drop `/` and unknown probes via `stealthDrop` (`req.socket.destroy()` for Cloudflare native `502`, or explicit `502` behind path-scoped ingress).
+3. Expose only the explicit app prefix (e.g. `/v1`); drop `/` and unknown probes via `stealthDrop` (`req.socket.destroy()` for Cloudflare native `502`, or explicit `502` behind path-scoped ingress). Never serve a domain-wide `/favicon.ico`, `/apple-touch-icon.png`, or `/apple-touch-icon-precomposed.png` fallback; serve app-specific content-hashed branding assets via `createBrandAssets()`.
 4. Redeem pairing tokens only via `POST`, store only SHA-256 digests in memory, and never persist plaintext pairing/session/Bearer tokens. Direct `127.0.0.1` and direct LAN (no proxy/CF headers) pair with the single-use token only (no TOTP); Named Tunnel and Quick Tunnel traffic always require TOTP 2FA (plus Passkeys on fixed HTTPS domains).
 5. Separate cookie sessions (`__Host-` + `Secure` on HTTPS, `HttpOnly`, `SameSite=Strict`, hashed opaque tokens for per-device revocation) from scoped Bearer tokens. Reject Bearer headers on cookie-only endpoints (`403`) and reject browser `Origin` headers on Bearer-only endpoints (`403`).
 6. Read `hihi-shell` before editing `.sh` scripts. Store `cloudflared` tunnel tokens in `0600` files passed via `--token-file`.
