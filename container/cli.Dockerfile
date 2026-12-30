@@ -1,8 +1,8 @@
 # ---
 # name: cli.Dockerfile
 # description: Minimal Node/Debian (bookworm-slim) CLI container with pi, colorful bashrc, and status tool.
-# version: 2.5.0
-# updated: 2026.12.28
+# version: 2.6.1
+# updated: 2026.12.30
 # ---
 ARG HIHI_BASE=core
 FROM node:22-bookworm-slim AS core
@@ -13,32 +13,46 @@ ENV DEBIAN_FRONTEND=noninteractive \
     PIP_CACHE_DIR=/tmp/.cache/pip \
     PYTHONPYCACHEPREFIX=/tmp/.cache/pycache
 
-RUN apt-get update \
+ARG TARGETARCH
+# Debian's docker-clean hook would empty the mounted archive cache after each install.
+RUN --mount=type=cache,id=hihi-shared-${TARGETARCH}-deb,target=/var/cache/apt,sharing=locked \
+    --mount=type=cache,id=hihi-shared-${TARGETARCH}-lists,target=/var/lib/apt/lists,sharing=locked \
+    rm -f /etc/apt/apt.conf.d/docker-clean \
+    && apt-get update \
     && apt-get install -y --no-install-recommends \
         bash git ripgrep fd-find tini curl ca-certificates iproute2 netcat-openbsd python3 python3-pip \
-    && rm -rf /var/lib/apt/lists/* \
     && ln -sf /usr/bin/fdfind /usr/local/bin/fd
 
 COPY pkg.run* /tmp/
-RUN if [ -s /tmp/pkg.run ]; then bash -euo pipefail /tmp/pkg.run; fi && rm -f /tmp/pkg.run
+RUN --mount=type=cache,id=hihi-gitleaks-${TARGETARCH},target=/var/cache/hihi-gitleaks,sharing=locked \
+    if [ -s /tmp/pkg.run ]; then bash -euo pipefail /tmp/pkg.run; fi && rm -f /tmp/pkg.run
 
 # Project builds install only additions on top of the shared CLI.
 FROM ${HIHI_BASE}
+ARG TARGETARCH
+ARG CACHE_SCOPE=shared
 COPY pkg.apt* /tmp/
-RUN if [ -s /tmp/pkg.apt ]; then \
-        set -f && apt-get update && apt-get install -y --no-install-recommends $(cat /tmp/pkg.apt) && rm -rf /var/lib/apt/lists/*; \
+RUN --mount=type=cache,id=hihi-${CACHE_SCOPE}-${TARGETARCH}-deb,target=/var/cache/apt,sharing=locked \
+    --mount=type=cache,id=hihi-${CACHE_SCOPE}-${TARGETARCH}-lists,target=/var/lib/apt/lists,sharing=locked \
+    if [ -s /tmp/pkg.apt ]; then \
+        set -f && apt-get update && apt-get install -y --no-install-recommends $(cat /tmp/pkg.apt); \
     fi && rm -f /tmp/pkg.apt
 
+# A new generation refreshes metadata once, then normal builds reuse the same layer key.
 ARG PKG_BUST=0
 COPY pkg.npm* /tmp/
-RUN if [ -s /tmp/pkg.npm ]; then \
-        set -f && npm install -g $(cat /tmp/pkg.npm) && npm cache clean --force; \
+RUN --mount=type=cache,id=hihi-${CACHE_SCOPE}-${TARGETARCH}-npm,target=/tmp/.npm,sharing=locked \
+    if [ -s /tmp/pkg.npm ]; then \
+        set -f; policy=--prefer-offline; marker=/tmp/.npm/.hihi-generation; \
+        if [ "$PKG_BUST" != 0 ] && ! grep -Fqx "$PKG_BUST" "$marker" 2>/dev/null; then policy=--prefer-online; fi; \
+        npm install -g "$policy" --no-audit --no-fund $(cat /tmp/pkg.npm) && printf '%s\n' "$PKG_BUST" > "$marker"; \
     fi && rm -f /tmp/pkg.npm
 
 COPY pkg.pip* /tmp/
-RUN if [ -s /tmp/pkg.pip ]; then \
+RUN --mount=type=cache,id=hihi-${CACHE_SCOPE}-${TARGETARCH}-pip,target=/tmp/.cache/pip \
+    if [ -s /tmp/pkg.pip ]; then \
         set -f; pkgs=$(cat /tmp/pkg.pip); \
-        pip3 install --no-cache-dir --break-system-packages $pkgs || pip3 install --no-cache-dir $pkgs; \
+        pip3 install --break-system-packages $pkgs || pip3 install $pkgs; \
     fi && rm -f /tmp/pkg.pip
 
 # @INCLUDE_SCRIPT cli.scripts/hihi.bashrc -> /etc/hihi.bashrc 0644

@@ -2,7 +2,7 @@
 # ---
 # name: hihi
 # description: Disposable Docker sandbox launcher for CLI agents behind Surfshark WireGuard.
-# version: 2.7.0
+# version: 2.8.1
 # updated: 2026.12.30
 # ---
 set -euo pipefail
@@ -567,7 +567,10 @@ ensure_image() {
     key=${df##*/}
     if [ -n "$base" ]; then
         key="project.$key"
-        bflags+=(--build-arg HIHI_BASE=hihi-cli:latest)
+        # Keep downloads across package edits without sharing writable caches with other workspaces.
+        local scope
+        scope=$(printf '%s' "$PWD" | "${HASH_CMD[@]}" | awk '{print $1}')
+        bflags+=(--build-arg HIHI_BASE=hihi-cli:latest --build-arg "CACHE_SCOPE=project-$scope")
     fi
     ctx="$scratch/$key.build"
     mkdir "$ctx"
@@ -1473,8 +1476,8 @@ if [ "$mode" = "update" ]; then
         printf '\n\033[1;35m[hihi]\033[0m Update hihi for all workspaces\n\n' >&2
         printf '  \033[1;36m1)\033[0m Normal update       \033[1;32mRecommended\033[0m · rebuild only what changed\n' >&2
         printf '  \033[1;36m2)\033[0m Refresh Pi/npm/agy  Reuse agy if already current\n' >&2
-        printf '  \033[1;36m3)\033[0m Rebuild CLI         For CLI problems · skip the CLI cache\n' >&2
-        printf '  \033[1;36m4)\033[0m Rebuild CLI + VPN   For VPN or persistent problems · skip both caches\n' >&2
+        printf '  \033[1;36m3)\033[0m Rebuild CLI         For CLI problems · skip CLI layer cache\n' >&2
+        printf '  \033[1;36m4)\033[0m Rebuild CLI + VPN   For VPN or persistent problems · skip layer caches\n' >&2
         printf '  \033[1;36mq)\033[0m Cancel\n\n' >&2
         printf '  agy: 1 uses the local copy. 2–4 check for updates.\n\n' >&2
         printf 'Choose [1-4/q] or press Enter for 1: ' >&2

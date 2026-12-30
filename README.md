@@ -1,7 +1,7 @@
 ---
 name: README.md
 description: AI, within your boundaries. Run agents in isolated workspaces on your own machine.
-version: 2.7.0
+version: 2.8.0
 updated: 2026.12.30
 ---
 
@@ -197,6 +197,8 @@ Run `hihi update` from any directory to refresh the shared `hihi-cli` and `hihi-
 - **2**: Refresh `pi` and npm tools within configured ranges and check `agy` for updates.
 - **3**: Rebuild `hihi-cli` with `--no-cache`
 - **4**: Rebuild both `hihi-cli` and `hihi-gw` with `--no-cache`
+
+CLI and browser builds use local BuildKit download caches, separate from image layers. The CLI caches apt, npm, pip and verified Gitleaks archives. The browser caches apt. Each workspace has its own download caches for extra packages. Options **2–4** still check npm for updates. A new builder or cache eviction can require fresh downloads. Builds still need network access.
 
 New installations include `agy` by default. Options **2–4** and `hihi update agy` check Google's release manifest and skip the binary download when the installed version matches. The shared binary survives image rebuilds. If the download or SHA-512 check fails, hihi warns and keeps the previous binary. Run `hihi install agy` to retry.
 

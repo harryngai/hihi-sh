@@ -1,7 +1,7 @@
 ---
 name: README.zh-HK.md
 description: hihi 繁體中文（香港）使用指南：在本機隔離工作區內安全運行 AI 代理、Remote 與 OpenAI 相容 /v1/ API。
-version: 2.7.0
+version: 2.8.0
 updated: 2026.12.30
 ---
 
@@ -176,7 +176,9 @@ hihi api                          # 啟動此資料夾的 /v1/ API
 
 ## 更新與 Safe Mode
 
-在任何目錄執行 `hihi update` 即可更新共用的 `hihi-cli` 與 `hihi-gw` 映像（**Enter** 正常更新、**2** 更新 Pi、npm 及 agy、**3** 無快取重建 CLI、**4** 無快取重建 CLI 與 VPN）。正在運行的容器與 Hub 不會自動重啟。
+在任何目錄執行 `hihi update` 即可更新共用的 `hihi-cli` 與 `hihi-gw` 映像（**Enter** 正常更新、**2** 更新 Pi、npm 及 agy、**3** 跳過映像層快取重建 CLI、**4** 跳過映像層快取重建 CLI 與 VPN）。正在運行的容器與 Hub 不會自動重啟。
+
+CLI 與瀏覽器的建置程序會使用本機 BuildKit 下載快取，與映像層快取分開。CLI 會快取 apt、npm、pip 套件及通過驗證的 Gitleaks 壓縮檔，瀏覽器則會快取 apt 套件。各工作區的額外套件使用獨立下載快取。選項 **2–4** 仍會檢查 npm 更新。更換建置器或快取被清理後，可能需要重新下載。建置仍需網絡連線。
 
 新安裝預設包括 `agy`。一般更新直接沿用本機的 `agy`，缺少時才下載。選項 **2–4** 及 `hihi update agy` 會查閱 Google 的發佈清單，版本相同就不會重新下載，即使重建映像亦一樣。下載或 SHA-512 校驗失敗時，hihi 會顯示警告並保留舊版。可執行 `hihi install agy` 重試。
 

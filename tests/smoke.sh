@@ -2,7 +2,7 @@
 # ---
 # name: smoke.sh
 # description: Syntax and sandboxed smoke tests for hihi and schedule.sh.
-# version: 2.5.0
+# version: 2.6.1
 # updated: 2026.12.30
 # ---
 set -euo pipefail
@@ -164,7 +164,8 @@ cat > "$TMP/bin/docker" <<'EOF'
 case "$1 $2" in
     "image inspect")
         if [ "${!#}" = hihi-cli:latest ] && [ -n "${TEST_NPM_CACHE:-}" ]; then
-            printf 'sha256:%064d|%s|%064d|%s\n' 1 "$HIHI_OWNER" 1 "$TEST_NPM_CACHE"
+            if [ "$4" = '{{.Id}}' ]; then printf 'sha256:%064d\n' 1
+            else printf 'sha256:%064d|%s|%064d|%s\n' 1 "$HIHI_OWNER" 1 "$TEST_NPM_CACHE"; fi
         else
             exit 1
         fi ;;
@@ -216,6 +217,21 @@ chmod +x "$TMP/bin/docker"
     fi
     grep -Fxq 'PKG_BUST=hihi-123-45-6' "$HOME/build-args" || fail 'normal rebuild dropped refreshed npm cache key'
     grep -Fxq 'hihi.npm-cache=hihi-123-45-6' "$HOME/build-args" || fail 'normal rebuild did not carry the generation forward'
+    if grep -q '^CACHE_SCOPE=project-' "$HOME/build-args"; then fail 'wrong shared cache scope'; fi
+    project_scope() {
+        if TEST_NPM_CACHE=hihi-123-45-6 HIHI_AUTO_BUILD=0 "$ROOT_DIR/hihi" pi </dev/null >/dev/null 2>"$TMP/error"; then
+            fail 'ignored project build failure'
+        fi
+        grep -E '^CACHE_SCOPE=project-[0-9a-f]{64}$' "$HOME/build-args" || fail 'missing project cache scope'
+    }
+    scope=$(project_scope)
+    printf 'tree\n' >> .hihi/packages.conf
+    edited=$(project_scope)
+    [ "$scope" = "$edited" ] || fail 'package edit lost download cache'
+    mkdir -p "$TMP/other/.hihi"
+    cp .hihi/packages.conf "$TMP/other/.hihi/"
+    other=$(cd "$TMP/other" && project_scope)
+    [ "$scope" != "$other" ] || fail 'workspaces shared writable download caches'
 )
 ok "project build command checks, failed update recovery and shared npm cache reuse"
 
