@@ -1,7 +1,7 @@
 // ---
 // name: remote-ui.test.mjs
 // description: Remote chat, workspace uploads and simulated Pi WebSocket events.
-// version: 1.28.0
+// version: 1.29.0
 // updated: 2026.12.30
 // ---
 import assert from 'node:assert/strict';
@@ -1038,13 +1038,17 @@ test('chat session export streams Markdown and delete protects open chats and re
     ws.addEventListener('open', resolve, { once: true });
     ws.addEventListener('error', reject, { once: true });
   });
+  const events = [];
+  ws.addEventListener('message', e => events.push(JSON.parse(e.data)));
   ws.send(JSON.stringify({ id: 'sw-1', type: 'switch_session', sessionPath: '/home/hihi/.chat/pi/chat-a.jsonl' }));
-  await delay(60);
+  ws.send(JSON.stringify({ id: 'run', type: 'prompt', message: 'hold until switch' }));
+  for (let i = 0; i < 100 && !events.some(e => e.type === 'agent_start'); i++) await delay(20);
+  assert.ok(events.some(e => e.type === 'agent_start'));
 
-  const postDelete = file => fetch(`${origin}/api/chat-sessions/delete`, {
+  const postDelete = (file, replaceOpen = false) => fetch(`${origin}/api/chat-sessions/delete`, {
     method: 'POST',
     headers: { cookie, origin, 'content-type': 'application/json' },
-    body: JSON.stringify({ container, file }),
+    body: JSON.stringify({ container, file, replaceOpen }),
   });
 
   const conflict = await postDelete('chat-a.jsonl');
@@ -1055,6 +1059,17 @@ test('chat session export streams Markdown and delete protects open chats and re
   const remaining = await readdir(chatDir);
   assert.ok(remaining.includes('chat-a.jsonl'));
   assert.ok(!remaining.includes('chat-b.jsonl'));
+
+  const cancel = join(workspace, '..', 'cancel-switch');
+  await writeFile(cancel, '');
+  assert.equal((await postDelete('chat-a.jsonl', true)).status, 409);
+  assert.equal(await readFile(join(chatDir, 'chat-a.jsonl'), 'utf8'), jsonlA);
+  await unlink(cancel);
+  assert.equal((await postDelete('chat-a.jsonl', true)).status, 200);
+  assert.ok(!(await readdir(chatDir)).includes('chat-a.jsonl'));
+  for (let i = 0; i < 100 && !events.some(e => e.data?.cancelled === false); i++) await delay(20);
+  assert.ok(events.some(e => e.type === 'agent_settled' && e.aborted));
+  assert.ok(events.some(e => e.command === 'new_session' && e.data?.cancelled === false));
 
   // /api/import-file/delete rejects symlinks and removes regular files cleanly
   const importDir = join(workspace, '.hihi', 'import');
@@ -1072,7 +1087,7 @@ test('chat session export streams Markdown and delete protects open chats and re
   assert.ok(!(await readdir(importDir)).includes('note.txt'));
 });
 
-test('history rows show rename, download and delete buttons with active-chat protection', async () => {
+test('history confirms deletion and closes only for the active chat', async () => {
   const apiCalls = [];
   let confirmCalls = 0;
   let sessionsList = [
@@ -1126,18 +1141,19 @@ test('history rows show rename, download and delete buttons with active-chat pro
   assert.equal(downloads.length, 1);
   assert.equal(downloads[0].download, 'Active-Chat.md');
 
-  // Deleting the active chat is blocked immediately without prompting or hitting the API.
-  await openDelBtn.click();
-  assert.equal(confirmCalls, 0);
-  assert.equal(apiCalls.filter(c => c.url === '/api/chat-sessions/delete').length, 0);
-
   // Deleting an inactive chat prompts and sends POST /api/chat-sessions/delete.
   const inactiveDelBtn = el('historyList').children[1].children[3];
   await inactiveDelBtn.click();
   await delay(10);
   assert.equal(confirmCalls, 1);
-  assert.deepEqual(apiCalls.at(-1), { url: '/api/chat-sessions/delete', body: { container: 'test', file: 'old.jsonl' } });
+  assert.deepEqual(apiCalls.at(-1), { url: '/api/chat-sessions/delete', body: { container: 'test', file: 'old.jsonl', replaceOpen: true } });
   assert.equal(el('historyList').children.length, 1);
+  assert.ok(el('historyModal').classList.contains('open'));
+  rpc({ type: 'agent_start' });
+  await el('historyList').children[0].children[3].onclick();
+  assert.equal(confirmCalls, 2);
+  assert.deepEqual(apiCalls.at(-1).body, { container: 'test', file: 'open.jsonl', replaceOpen: true });
+  assert.ok(!el('historyModal').classList.contains('open'));
 });
 
 test('/reload appears in the slash picker, guards busy runs, and restarts Pi via hub_reload', async t => {

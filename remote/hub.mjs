@@ -1,7 +1,7 @@
 // ---
 // name: hub.mjs
 // description: Zero-dependency HTTP/WebSocket Remote Hub for hihi remote containers.
-// version: 2.10.1
+// version: 2.11.0
 // updated: 2026.12.30
 // ---
 
@@ -337,6 +337,7 @@ class PiSession {
     child.once('close', (code) => {
       if (this.proc !== child) return;
       this.proc = null;
+      this.replacement?.finish(false);
       this.clearIdle();
       logEvent(`pi stopped (${code ?? '?'})`, this.containerName);
       this.broadcast(JSON.stringify({ type: 'hub_exit', code }));
@@ -416,7 +417,9 @@ class PiSession {
   logActivity(line) {
     try {
       const obj = JSON.parse(line);
-      if (obj.type === 'agent_start') {
+      if (obj.type === 'response' && obj.command === 'new_session' && obj.id && obj.id === this.replacement?.id) {
+        this.replacement.finish(obj.success && !obj.data?.cancelled);
+      } else if (obj.type === 'agent_start') {
         this.busy = true;
         this.clearIdle();
         this.turnStart = Date.now();
@@ -443,6 +446,25 @@ class PiSession {
     for (const sock of this.clients) {
       wsSend(sock, text);
     }
+  }
+
+  replaceForDeletion(file) {
+    if (this.replacement || !this.proc?.stdin.writable || this.activeSessionFile !== file) return false;
+    // Pi's new_session settles the aborted turn before acknowledging the switch.
+    // Keep the old file marked open until then, including on cancellation or timeout.
+    return new Promise(resolve => {
+      const id = `delete-${crypto.randomUUID()}`;
+      const timer = setTimeout(() => finish(false), 30000);
+      const finish = ok => {
+        clearTimeout(timer);
+        this.replacement = null;
+        if (!ok || this.activeSessionFile !== file) return resolve(false);
+        this.activeSessionPath = this.activeSessionFile = '';
+        resolve(true);
+      };
+      this.replacement = { id, finish };
+      try { this.send({ id, type: 'new_session' }); } catch { finish(false); }
+    });
   }
 
   sendCommand(command) {
@@ -598,11 +620,8 @@ function getUiHtml(req) {
 const SESSION_FILE_RE = /^[A-Za-z0-9][A-Za-z0-9._-]*\.jsonl$/;
 const MAX_EXPORT_MARKDOWN_CHARS = 8 * 1024 * 1024;
 
-function isSessionOpen(containerId, file) {
-  for (const s of sessions.values()) {
-    if (s.id === containerId && s.proc && s.activeSessionFile === file) return true;
-  }
-  return false;
+function openSessions(containerId, file) {
+  return [...sessions.values()].filter(s => s.id === containerId && s.proc && s.activeSessionFile === file);
 }
 
 function extractSessionText(content) {
@@ -1148,16 +1167,19 @@ async function handleRequest(req, res, url) {
     }
     const match = await findContainer(container);
     if (!match) return jsonRes(res, 404, { error: 'container not found' });
-    if (isSessionOpen(match.id, file)) {
-      return jsonRes(res, 409, { error: 'This chat is open. Switch to another chat before deleting it.' });
-    }
     try {
       const full = path.join(workspaceDir(match.workspace, '.chat', 'pi'), file);
       const st = await fs.promises.lstat(full);
       if (!st.isFile()) return jsonRes(res, 400, { error: 'invalid session file' });
-      if (isSessionOpen(match.id, file)) {
-        return jsonRes(res, 409, { error: 'This chat is open. Switch to another chat before deleting it.' });
+      const open = openSessions(match.id, file);
+      if (open.length) {
+        if (body.replaceOpen !== true) return jsonRes(res, 409, { error: 'This chat is open.' });
+        const switched = await Promise.all(open.map(s => s.replaceForDeletion(file)));
+        if (!switched.every(Boolean)) return jsonRes(res, 409, { error: 'Could not switch chats. Chat not deleted.' });
+        const current = await fs.promises.lstat(full);
+        if (current.dev !== st.dev || current.ino !== st.ino) return jsonRes(res, 409, { error: 'Chat file changed. Refresh and retry.' });
       }
+      if (openSessions(match.id, file).length) return jsonRes(res, 409, { error: 'Chat reopened. Refresh and retry.' });
       await fs.promises.unlink(full);
       logEvent('chat session delete', container);
       return jsonRes(res, 200, { ok: true, file });
@@ -1498,6 +1520,10 @@ async function upgrade(req, socket, head) {
         const parsed = JSON.parse(msg);
         if (parsed.type === 'hub_ping') {
           wsSend(socket, JSON.stringify({ type: 'hub_pong' }));
+          return;
+        }
+        if (session.replacement && !parsed.type?.startsWith('get_') && parsed.type !== 'abort') {
+          wsSend(socket, JSON.stringify({ type: 'response', command: parsed.type, id: parsed.id, success: false, error: 'Switching chats. Please retry.' }));
           return;
         }
         if (parsed.type === 'hub_reload') {

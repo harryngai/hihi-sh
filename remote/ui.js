@@ -1,7 +1,7 @@
 // ---
 // name: ui.js
 // description: Client logic for the mobile-first hihi Remote /chat interface.
-// version: 1.0.0
+// version: 1.1.0
 // updated: 2026.12.30
 // ---
 (() => {
@@ -2076,26 +2076,24 @@
         delBtn.innerHTML = HIST_DEL_ICON;
         delBtn.onclick = async (e) => {
           e?.stopPropagation?.();
-          if (isActive) {
-            return notice('This chat is open. Switch to another chat before deleting it.');
-          }
           const label = item.name || item.preview || item.file;
-          if (!confirm(`Delete this chat?\n${label}`)) return;
+          const warning = isActive
+            ? 'Delete this chat and start a new one?'
+            : 'Delete this chat?';
+          if (!confirm(`${warning}\n${label}\n\nAny work running in this chat will stop in all tabs.`)) return;
           delBtn.disabled = true;
           try {
             const r = await fetch('/api/chat-sessions/delete', {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ container, file: item.file }),
+              body: JSON.stringify({ container, file: item.file, replaceOpen: true }),
             });
             const body = await r.json().catch(() => ({}));
-            if (!r.ok) {
-              return notice(r.status === 409
-                ? (body.error || 'This chat is open. Switch to another chat before deleting it.')
-                : (body.error || 'Could not delete this chat.'));
-            }
+            if (!r.ok) return notice(body.error || 'Could not delete this chat.');
             notice('Chat deleted.');
-            if (isCurrent()) openHistory();
+            if (!isCurrent()) return;
+            if (isActive) historyModal.classList.remove('open');
+            else openHistory();
           } catch {
             notice('Could not delete this chat.');
           } finally {

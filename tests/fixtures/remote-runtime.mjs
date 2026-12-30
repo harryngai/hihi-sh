@@ -2,7 +2,7 @@
 // ---
 // name: remote-runtime.mjs
 // description: Isolated Docker, Pi and speech-provider stand-ins for Remote Hub integration tests.
-// version: 2.0.1
+// version: 2.0.2
 // updated: 2026.12.30
 // ---
 import assert from 'node:assert/strict';
@@ -94,10 +94,20 @@ if (basename(process.argv[1]) === 'pi' && args[0] === '--mode') {
     assert.match(args[2], /^[0-9a-f]{64}$/);
     assert.deepEqual(args.slice(0, piIdx + 3), ['exec', '-i', args[2], 'pi', '--mode', 'rpc']);
     const lines = createInterface({ input: process.stdin });
+    let pending = false;
     for await (const line of lines) {
       const { type, id, message } = JSON.parse(line);
-      if (type === 'prompt') {
+      if (type === 'new_session' && pending) {
+        if (existsSync(process.env.HOME + '/cancel-switch')) {
+          emit({ type: 'response', id, command: type, success: true, data: { cancelled: true } });
+          continue;
+        }
+        pending = false;
+        emit({ type: 'agent_settled', aborted: true });
+        emit({ type: 'response', id, command: type, success: true, data: { cancelled: false } });
+      } else if (type === 'prompt') {
         emit({ type: 'agent_start' });
+        if (message === 'hold until switch') { pending = true; continue; }
         emit({ type: 'message_end', message: { role: 'user', content: message } });
         emit({ type: 'tool_execution_start', toolName: 'check', toolCallId: 'demo' });
         emit({ type: 'message_end', message: { role: 'assistant', stopReason: 'stop', content: 'Tests passed.' } });
