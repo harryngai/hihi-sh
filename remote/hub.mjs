@@ -17,7 +17,7 @@ import zlib from 'node:zlib';
 import { fileURLToPath } from 'node:url';
 import { buildMatrix } from './qr.mjs';
 import { appBearer, createCompletionHandler } from '../hub/app.mjs';
-import { attachWsDecoder, findWorkspace, isDirectLocalhost, jsonRes, MAX_RPC_BYTES, MAX_WS_PAYLOAD, openPi, readJsonBody, requestBytes, workspaces, wsSend } from '../hub/sandbox.mjs';
+import { attachWsDecoder, createStaleCodeChecker, findWorkspace, isDirectLocalhost, jsonRes, MAX_RPC_BYTES, MAX_WS_PAYLOAD, openPi, readJsonBody, requestBytes, workspaces, wsSend } from '../hub/sandbox.mjs';
 import { handleScheduleRequest } from './schedules.mjs';
 import { bindVoice, voiceRequest, voiceTarget, listen } from './voice-relay.mjs';
 
@@ -41,6 +41,12 @@ const HUB_VERSION = (() => {
   try { return fs.readFileSync(path.join(__dirname, '..', 'VERSION'), 'utf8').trim() || 'unknown'; }
   catch { return 'unknown'; }
 })();
+const checkStaleCode = createStaleCodeChecker({
+  dirs: [
+    { dir: __dirname, prefix: 'remote' },
+    { dir: path.join(__dirname, '..', 'hub'), prefix: 'hub' },
+  ],
+});
 const completion = createCompletionHandler(STATE_DIR, {
   tunnel: AUTH_MODE !== 'none' && HOST === '127.0.0.1' ? CF_URL : '',
 });
@@ -1004,6 +1010,7 @@ async function handleRequest(req, res, url) {
         pid: process.pid,
         port: PORT,
         version: HUB_VERSION,
+        ...checkStaleCode(),
         paired: Boolean(state.paired),
         devices: state.devices || [],
         authMode: AUTH_MODE,
@@ -1249,7 +1256,7 @@ async function handleRequest(req, res, url) {
 
   if (url.pathname.startsWith('/api/schedules')) {
     if (!authed) return jsonRes(res, 401, { error: 'unauthorized' });
-    return handleScheduleRequest(req, res, url, { listWorkspaces: listRemoteContainers, jsonRes, readJsonBody });
+    return handleScheduleRequest(req, res, url, { listWorkspaces: listRemoteContainers, jsonRes, readJsonBody, getStaleStatus: checkStaleCode });
   }
 
   if (url.pathname === '/schedule' || url.pathname === '/schedule/') {
@@ -1274,7 +1281,7 @@ async function handleRequest(req, res, url) {
     const days = url.searchParams.get('days') || '14';
     const project = url.searchParams.get('project') || '';
     const summary = await readUsageSummary(days, project);
-    return jsonRes(res, 200, summary);
+    return jsonRes(res, 200, { ...summary, ...checkStaleCode() });
   }
 
   if (url.pathname === '/usage' || url.pathname === '/usage/') {
@@ -1297,7 +1304,7 @@ async function handleRequest(req, res, url) {
   if (url.pathname === '/api/sessions') {
     if (!authed) return jsonRes(res, 401, { error: 'unauthorized' });
     const list = await listRemoteContainers();
-    return jsonRes(res, 200, { sessions: list.map(({ id, ...item }) => item), importMaxBytes: MAX_IMPORT_BYTES, hubVersion: HUB_VERSION });
+    return jsonRes(res, 200, { sessions: list.map(({ id, ...item }) => item), importMaxBytes: MAX_IMPORT_BYTES, hubVersion: HUB_VERSION, ...checkStaleCode() });
   }
 
   if (url.pathname === '/api/chat-sessions') {

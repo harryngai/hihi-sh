@@ -1,7 +1,7 @@
 ---
 name: hihi-agent-rules
 description: Authoritative shared rules for hihi agents across hosts.
-version: "2.0.2"
+version: "2.0.3"
 updated: "2026.12.29"
 ---
 
@@ -32,6 +32,7 @@ Shared constraints across hosts and models. Follow the host instruction hierarch
 4. **Surface uncertainty.** Distinguish observed facts, inferences, and assumptions. Investigate before asking.
 5. **Execution order and references.** Parallelize independent reads and checks, and keep mutations, dependencies, and approvals sequential. Consult `references/software.md` or `references/writing.md` when relevant, and read `hihi-shell` before writing or editing shell scripts when supplied.
 6. **Rule hygiene.** Prefer removing causes over adding rules. Add persistent instructions only for recurring, material failures that cannot be prevented more simply.
+7. **Scope gate.** For open-ended, multi-file, or cross-repo builds with unclear boundaries, reply first with a 4-line capsule (Goal, Constraints, Verify, Ship) and wait for approval. Execute small or unambiguous requests directly.
 
 ## Memory
 

@@ -1,8 +1,8 @@
 // ---
 // name: schedules.mjs
 // description: Authenticated Remote API bridge to host schedule/schedule.sh (launchd / cron).
-// version: 1.6.0
-// updated: 2026.12.28
+// version: 1.7.0
+// updated: 2026.12.30
 // ---
 import { execFile, spawn } from 'node:child_process';
 import fs from 'node:fs';
@@ -188,11 +188,12 @@ function stripAnsi(s) {
   return String(s || '').replace(/\x1b\[[0-9;]*m/g, '');
 }
 
-export async function handleScheduleRequest(req, res, url, { listWorkspaces, jsonRes, readJsonBody }) {
+export async function handleScheduleRequest(req, res, url, { listWorkspaces, jsonRes, readJsonBody, getStaleStatus }) {
   if (url.pathname === '/api/schedules' && req.method === 'GET') {
     const ws = await listWorkspaces();
     const workspaces = ws.map((w) => ({ name: w.name, workspace: w.workspace, title: w.title, workspaceDisplay: w.workspaceDisplay }));
-    return jsonRes(res, 200, { tasks: listSchedules(), workspaces });
+    const stale = typeof getStaleStatus === 'function' ? getStaleStatus() : {};
+    return jsonRes(res, 200, { tasks: listSchedules(), workspaces, ...stale });
   }
 
   if (url.pathname === '/api/schedules/models' && req.method === 'GET') {
@@ -260,7 +261,10 @@ export async function handleScheduleRequest(req, res, url, { listWorkspaces, jso
 
     // If prompt looks like a path, ensure schedule.sh treats it as inline text rather than reading a host file.
     const args = ['add', schedule];
-    const inlineFile = existing && existing.promptFile === path.join(SCHED_CFG_DIR, `${id}.prompt.md`);
+    const inlineFile = existing && (
+      existing.promptFile === path.join(SCHED_CFG_DIR, `${id}.prompt.md`) ||
+      (project && existing.promptFile === path.join(project, '.hihi', 'schedule', `${id}.md`))
+    );
     let promptArg = prompt.trim();
     if (!inlineFile && existing?.promptFile && fs.existsSync(existing.promptFile)) {
       const realProj = fs.realpathSync(project);

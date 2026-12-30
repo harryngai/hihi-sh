@@ -2,8 +2,8 @@
 # ---
 # name: smoke.sh
 # description: Syntax and sandboxed smoke tests for hihi and schedule.sh.
-# version: 2.4.2
-# updated: 2026.12.28
+# version: 2.4.3
+# updated: 2026.12.30
 # ---
 set -euo pipefail
 
@@ -132,7 +132,8 @@ export HIHI_BIN="$TMP/bin/hihi"
     if READ_FAIL=1 "$sched" daily changed --name smoke >/dev/null 2>&1; then fail 'ignored read error'; fi
     if WRITE_FAIL=1 "$sched" daily changed --name smoke >/dev/null 2>&1; then fail 'ignored write error'; fi
     cmp "$TMP/before" "$HIHI_TEST_CRON" || fail 'crontab changed on failure'
-    grep -qx 'say hello' "$TMP/cfg/schedules/smoke.prompt.md" || fail 'prompt replaced'
+    grep -qx 'say hello' "$TMP/proj/.hihi/schedule/smoke.md" || fail 'prompt replaced'
+    grep -q "^PROMPT_FILE=$TMP/proj/.hihi/schedule/smoke.md$" "$TMP/cfg/schedules/smoke.conf" || fail 'default prompt path mismatch'
     grep -q '^SCHEDULE=30 9 ' "$TMP/cfg/schedules/smoke.conf" || fail 'schedule replaced'
     printf 'previous\n' > "$today_file"
     if JOB_EXIT=9 "$sched" run smoke >/dev/null 2>&1; then fail 'ignored failed task'; fi

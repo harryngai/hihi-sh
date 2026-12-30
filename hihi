@@ -2314,7 +2314,7 @@ fi
 for layer in "$SHARE_DIR/agents" "$CFG_DIR/agents" "$PROJ_DIR/agents"; do
     [ -d "$layer" ] || continue
     [ ! -L "$layer" ] || die "refusing linked agent layer: $layer"
-    for f in AGENTS.md ENVIRONMENT.md skills references extensions; do
+    for f in AGENTS.md ENVIRONMENT.md skills prompts references extensions; do
         [ ! -L "$layer/$f" ] || die "refusing linked agent input: $layer/$f"
     done
     if [ -f "$layer/AGENTS.md" ]; then
@@ -2326,7 +2326,7 @@ for layer in "$SHARE_DIR/agents" "$CFG_DIR/agents" "$PROJ_DIR/agents"; do
         fi
     fi
     if [ -f "$layer/ENVIRONMENT.md" ]; then cp "$layer/ENVIRONMENT.md" "$agents_tmp/ENVIRONMENT.md"; fi
-    for d in skills references extensions; do
+    for d in skills prompts references extensions; do
         [ -d "$layer/$d" ] || continue
         # Link immutable installed assets into a session, so an update cannot empty live mounts.
         if [ "$layer" = "$SHARE_DIR/agents" ]; then
@@ -2358,7 +2358,7 @@ done
 mkdir -p "$USAGE_DIR"
 chmod 700 "$USAGE_DIR"
 run_args+=(-e HIHI_USAGE_DIR=/tmp/hihi-usage -v "$USAGE_DIR:/tmp/hihi-usage")
-for d in skills references extensions; do
+for d in skills prompts references extensions; do
     [ -d "$agents_tmp/$d" ] && { mkdir -p "$CFG_DIR/settings/pi/$d"; run_args+=(-v "$agents_tmp/$d:/tmp/settings/pi/$d:ro"); }
 done
 if [ "$use_agy" -eq 1 ]; then

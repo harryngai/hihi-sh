@@ -2,8 +2,8 @@
 # ---
 # name: schedule.sh
 # description: Host-side scheduler for hihi (launchd on macOS, cron on Linux).
-# version: 1.25.0
-# updated: 2026.12.28
+# version: 1.26.0
+# updated: 2026.12.30
 # ---
 set -euo pipefail
 umask 077
@@ -572,8 +572,9 @@ cmd_add() {
     validate_id "$id"
     begin_edit
     lock_task "$id"
+    local sched_prompt_dir="$proj_abs/.hihi/schedule"
     if [ "$is_inline" -eq 1 ]; then
-        prompt_abs="$SCHED_CFG_DIR/${id}.prompt.md"
+        prompt_abs="$sched_prompt_dir/${id}.md"
         printf '%s\n' "$prompt_arg" > "$work/prompt"
     fi
     case "$prompt_abs" in *$'\r'*|*$'\n'*) die "invalid prompt path" ;; esac
@@ -594,7 +595,12 @@ cmd_add() {
         [ -f "$cfg_file" ] && [ ! -L "$cfg_file" ] && read_sched_conf "$cfg_file" || die "invalid schedule file: $cfg_file"
         [ -z "$SCHED_CREATED" ] || today="$SCHED_CREATED"
     fi
-    if [ "$is_inline" = 1 ] && { [ -L "$prompt_abs" ] || [ -d "$prompt_abs" ]; }; then die "invalid inline prompt path"; fi
+    if [ "$is_inline" = 1 ]; then
+        if [ -L "$proj_abs/.hihi" ] || [ -L "$sched_prompt_dir" ] || [ -L "$prompt_abs" ] || [ -d "$prompt_abs" ]; then
+            die "invalid inline prompt path"
+        fi
+        mkdir -p "$sched_prompt_dir"
+    fi
     cat > "$work/config" <<EOF
 ID=$id
 SCHEDULE=$sched_raw
@@ -611,7 +617,7 @@ EOF
     # Hold the previous files until OS registration succeeds. Runs share this lock.
     if [ -f "$cfg_file" ]; then cp -p "$cfg_file" "$work/$id.conf"; fi
     if [ "$is_inline" -eq 1 ]; then
-        if [ -f "$prompt_abs" ]; then cp -p "$prompt_abs" "$work/$id.prompt.md"; fi
+        if [ -f "$prompt_abs" ]; then cp -p "$prompt_abs" "$work/${prompt_abs##*/}"; fi
         rollback_prompt="$prompt_abs"
         mv -f "$work/prompt" "$prompt_abs"
     fi

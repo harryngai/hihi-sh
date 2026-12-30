@@ -5,6 +5,8 @@
 // updated: 2026.12.25
 // ---
 import { execFile, spawn } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
 import { buffer } from 'node:stream/consumers';
 import { promisify } from 'node:util';
 
@@ -18,6 +20,57 @@ const RESTRICTED_SYSTEM =
 
 export const MAX_WS_PAYLOAD = 2 * 1024 * 1024;
 export const MAX_RPC_BYTES = 16 * 1024 * 1024;
+
+export function createStaleCodeChecker({ dirs = [], bootedAtMs = Date.now(), ttlMs = 5000 } = {}) {
+  const bootMs = Number.isFinite(bootedAtMs) ? bootedAtMs : Date.now();
+  const bootedAt = new Date(bootMs).toISOString();
+  const cacheTtl = Number.isFinite(ttlMs) && ttlMs >= 0 ? ttlMs : 5000;
+  let cachedAt = 0;
+  let cachedValue = null;
+
+  function scanDir(baseDir, prefix, recursive, out) {
+    let entries;
+    try {
+      entries = fs.readdirSync(baseDir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const entry of entries) {
+      if (entry.isSymbolicLink()) continue;
+      const rel = prefix ? `${prefix}/${entry.name}` : entry.name;
+      const full = path.join(baseDir, entry.name);
+      if (entry.isDirectory()) {
+        if (recursive) scanDir(full, rel, true, out);
+        continue;
+      }
+      if (!entry.isFile() || !entry.name.endsWith('.mjs')) continue;
+      try {
+        const st = fs.statSync(full);
+        if (st.mtimeMs > bootMs) out.push(rel);
+      } catch {}
+    }
+  }
+
+  return function checkStaleCode(force = false) {
+    const now = Date.now();
+    if (!force && cachedValue && cacheTtl > 0 && now - cachedAt < cacheTtl) {
+      return cachedValue;
+    }
+    const staleFiles = [];
+    for (const spec of dirs) {
+      if (!spec || typeof spec.dir !== 'string') continue;
+      scanDir(spec.dir, spec.prefix || '', Boolean(spec.recursive), staleFiles);
+    }
+    staleFiles.sort();
+    cachedAt = now;
+    cachedValue = {
+      restartRequired: staleFiles.length > 0,
+      staleFiles,
+      bootedAt,
+    };
+    return cachedValue;
+  };
+}
 
 // Minimal RFC 6455 WebSocket framing shared by Remote and any future WS consumer.
 export function wsSend(socket, text) {

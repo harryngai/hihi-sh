@@ -6,12 +6,14 @@
 // ---
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { mkdir, readFile, readdir, stat, symlink, unlink, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, readdir, rm, stat, symlink, unlink, utimes, writeFile } from 'node:fs/promises';
 import { request } from 'node:http';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import { runInNewContext } from 'node:vm';
+import { createStaleCodeChecker } from '../hub/sandbox.mjs';
 import { startHub } from './fixtures/remote-hub.mjs';
 
 const html = readFileSync(new URL('../remote/ui.html', import.meta.url), 'utf8');
@@ -655,7 +657,7 @@ test('slash picker filters, handles keyboard and touch, and never runs a complet
   window.innerWidth = 1100;
   type('/');
   assert.equal(menu.hidden, false);
-  assert.equal(list.children.length, 10);
+  assert.equal(list.children.length, 11);
   type('/co');
   assert.deepEqual(list.children.map(b => b.title.split(' ')[0]), ['/compact', '/copy']);
   key('ArrowUp');
@@ -707,7 +709,7 @@ test('Pi commands belong to the current connection, never override builtins and 
   assert.equal(sent.length, 0);
   list(first, commands);
   type('/');
-  assert.equal(el('commandOptions').children.length, 13);
+  assert.equal(el('commandOptions').children.length, 14);
   type('/skill:');
   const option = el('commandOptions').children[0];
   assert.match(option.innerHTML, /&lt;img/);
@@ -1157,4 +1159,166 @@ test('/reload appears in the slash picker, guards busy runs, and restarts Pi via
   assert.ok(after.some(e => e.type === 'response' && e.command === 'reload' && e.id === 'rel-1' && e.success));
   assert.ok(!after.some(e => e.type === 'hub_exit'));
   assert.equal(ws.readyState, WebSocket.OPEN);
+});
+
+test('stale .mjs checker detects newer backend files, ignores non-.mjs/symlinks, and Hub + UI surface restart status', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'hihi-stale-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const remoteDir = join(dir, 'remote');
+  const hubDir = join(dir, 'hub');
+  await mkdir(remoteDir, { recursive: true });
+  await mkdir(hubDir, { recursive: true });
+  const mjsFile = join(remoteDir, 'hub.mjs');
+  const htmlFile = join(remoteDir, 'ui.html');
+  const linkFile = join(remoteDir, 'link.mjs');
+  const helperFile = join(hubDir, 'sandbox.mjs');
+  await writeFile(mjsFile, '// hub\n');
+  await writeFile(htmlFile, '<html></html>\n');
+  await writeFile(helperFile, '// sandbox\n');
+  await symlink(mjsFile, linkFile);
+
+  const past = new Date(Date.now() - 10_000);
+  await utimes(mjsFile, past, past);
+  await utimes(htmlFile, past, past);
+  await utimes(helperFile, past, past);
+
+  const bootedAtMs = Date.now() - 5_000;
+  const check = createStaleCodeChecker({
+    dirs: [
+      { dir: remoteDir, prefix: 'remote' },
+      { dir: hubDir, prefix: 'hub' },
+    ],
+    bootedAtMs,
+    ttlMs: 5000,
+  });
+
+  const clean = check();
+  assert.equal(clean.restartRequired, false);
+  assert.deepEqual(clean.staleFiles, []);
+  assert.equal(clean.bootedAt, new Date(bootedAtMs).toISOString());
+
+  // Updating html alone does not trigger restartRequired; updating .mjs flips after TTL/force
+  const future = new Date(Date.now() + 5_000);
+  await utimes(htmlFile, future, future);
+  assert.equal(check(true).restartRequired, false);
+
+  await utimes(mjsFile, future, future);
+  // Cached value still returns false within TTL
+  assert.equal(check().restartRequired, false);
+  const dirty = check(true);
+  assert.equal(dirty.restartRequired, true);
+  assert.deepEqual(dirty.staleFiles, ['remote/hub.mjs']);
+  assert.ok(dirty.staleFiles.every(f => !f.startsWith('/') && !f.includes(dir)));
+
+  // Real Hub endpoints expose clean restart status
+  const { origin, pair, stop } = await startHub();
+  t.after(stop);
+  const health = await (await fetch(origin + '/_local/health')).json();
+  assert.equal(health.ok, true);
+  assert.equal(health.restartRequired, false);
+  assert.deepEqual(health.staleFiles, []);
+  assert.match(health.bootedAt, /^\d{4}-\d{2}-\d{2}T/);
+
+  const cookie = await pair();
+  const sess = await (await fetch(origin + '/api/sessions', { headers: { cookie } })).json();
+  assert.equal(sess.restartRequired, false);
+  assert.deepEqual(sess.staleFiles, []);
+
+  // UI hides notice when restartRequired is false and renders filenames when true
+  const cleanUi = await openChat({
+    fetch: async url => url === '/api/sessions'
+      ? { ok: true, json: async () => ({ sessions: [{ name: 'test' }], importMaxBytes: 1024, restartRequired: false, staleFiles: [] }) }
+      : null,
+  });
+  assert.equal(cleanUi.el('restartNotice').hidden, true);
+  assert.equal(cleanUi.el('restartNotice').textContent, '');
+
+  const staleUi = await openChat({
+    fetch: async url => url === '/api/sessions'
+      ? { ok: true, json: async () => ({ sessions: [{ name: 'test' }], importMaxBytes: 1024, restartRequired: true, staleFiles: ['remote/hub.mjs', 'hub/app.mjs'] }) }
+      : null,
+  });
+  assert.equal(staleUi.el('restartNotice').hidden, false);
+  assert.match(staleUi.el('restartNotice').textContent, /Hub restart pending/);
+  assert.match(staleUi.el('restartNotice').textContent, /remote\/hub\.mjs/);
+  assert.match(staleUi.el('restartNotice').textContent, /hihi stop && hihi start/);
+});
+
+test('/spec command, Spec toggle, 1-tap Go on capsules, and URL/long-text intent chips work cleanly', async () => {
+  const { document, el, rpc, type, submit, sent, rows } = await openChat();
+  rpc({ type: 'response', command: 'get_state', success: true, data: { sessionId: 'spec-chat' } });
+
+  // Empty /spec rejects with hint
+  submit('/spec');
+  assert.equal(sent.length, 0);
+  assert.match(el('commandHint').textContent, /Enter a task after \/spec/);
+
+  // /spec <task> sends 4-line capsule request
+  submit('/spec build a small timer');
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].type, 'prompt');
+  assert.match(sent[0].message, /Goal:[\s\S]+Constraints:[\s\S]+Verify:[\s\S]+Ship:[\s\S]+Request: build a small timer/);
+
+  // Spec toggle wraps the next prompt once and resets to false automatically
+  el('specBtn').fire('click');
+  assert.equal(el('specBtn')['aria-pressed'], 'true');
+  assert.ok(el('specBtn').classList.contains('spec-active'));
+  submit('refactor hub health');
+  assert.equal(sent.length, 2);
+  assert.match(sent[1].message, /Goal:[\s\S]+Request: refactor hub health/);
+  assert.equal(el('specBtn')['aria-pressed'], 'false');
+  assert.equal(el('specBtn').classList.contains('spec-active'), false);
+
+  // Normal reply has no Go button; 4-line spec capsule reply renders Go button and clicking sends "go"
+  rpc({ type: 'message_end', message: { role: 'assistant', content: 'Plain status update.' } });
+  const plainRow = rows.at(-1);
+  assert.doesNotMatch(plainRow.innerHTML, /data-go/);
+
+  const capsuleReply = '- **Goal**: Add /spec\n- **Constraints**: Minimal\n- **Verify**: Run tests\n- **Ship**: Wait for confirm';
+  rpc({ type: 'message_end', message: { role: 'assistant', content: capsuleReply } });
+  const capRow = rows.at(-1);
+  assert.match(capRow.innerHTML, /data-go/);
+
+  const goBtn = {
+    hasAttribute: a => a === 'data-go',
+    closest: sel => sel === '.reply-tools button' ? goBtn : (sel === '.msg' ? capRow : null),
+  };
+  el('chat').contains = node => node === goBtn;
+  el('menuPop').contains = () => false;
+  // Guarded while previous prompt is still in flight
+  document.fire('click', goBtn);
+  assert.equal(sent.length, 2);
+  rpc({ type: 'response', id: sent[1].id, command: 'prompt', success: true });
+  rpc({ type: 'agent_settled' });
+  document.fire('click', goBtn);
+  assert.equal(sent.length, 3);
+  assert.equal(sent[2].message, 'go');
+
+  // Intent bar stays hidden on short text and slash commands, appears on URL or >=400 chars
+  type('short note');
+  assert.equal(el('intentBar').hidden, true);
+  type('/review https://example.com');
+  assert.equal(el('intentBar').hidden, true);
+  type('https://example.com/article');
+  assert.equal(el('intentBar').hidden, false);
+
+  // Clicking an intent chip appends and then toggles off cleanly
+  const chip = {
+    getAttribute: a => a === 'data-intent' ? 'fact check' : null,
+    closest: sel => sel === '[data-intent]' ? chip : null,
+  };
+  el('intentBar').fire('click', chip);
+  assert.equal(el('input').innerText, 'https://example.com/article\n\n[fact check]');
+  el('intentBar').fire('click', chip);
+  assert.equal(el('input').innerText, 'https://example.com/article');
+
+  type('a'.repeat(400));
+  assert.equal(el('intentBar').hidden, false);
+  type('tiny');
+  assert.equal(el('intentBar').hidden, true);
+
+  // CLI prompt template exists with valid frontmatter and arguments placeholder
+  const tpl = await readFile(new URL('../agents/prompts/spec.md', import.meta.url), 'utf8');
+  assert.match(tpl, /^---\n[\s\S]*description:[\s\S]*---\n/);
+  assert.match(tpl, /\$@/);
 });

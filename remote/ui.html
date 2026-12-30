@@ -155,9 +155,17 @@ updated: 2026.12.29
   }
   .subbar span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   #workspacePath { flex: 1; min-width: 0; cursor: pointer; }
+  .restart-notice {
+    padding: 5px 8px; border-radius: 7px; font-size: 11.5px; line-height: 1.35;
+    color: var(--warn); background: rgba(210,153,34,0.1); border: 1px solid rgba(210,153,34,0.35);
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
+  .restart-notice[hidden] { display: none; }
+  html[data-mode="light"] .restart-notice { color: #9a6700; background: rgba(210,153,34,0.12); border-color: rgba(154,103,0,0.3); }
   .pill.agy-pill { border-color: rgba(45,212,191,0.32); color: #5eead4; }
   .pill.agy-pill.active { border-color: #2dd4bf; background: rgba(45,212,191,0.22); color: #ccfbf1; }
   .mini-select.agy-active { border-color: #2dd4bf; color: #5eead4; }
+  .mini-select.spec-active { border-color: var(--accent); color: var(--accent); background: rgba(192,132,252,0.14); font-weight: 600; }
   #agyClearBtn { border-color: rgba(45,212,191,0.45); color: #5eead4; }
   #agyClearBtn[hidden] { display: none; }
   #agyClearBtn:hover { border-color: #2dd4bf; background: rgba(45,212,191,0.14); }
@@ -215,6 +223,7 @@ updated: 2026.12.29
     padding: 0 9px; min-height: 34px; border-radius: 7px; cursor: pointer;
   }
   .reply-tools button:hover, .reply-tools button:focus-visible { background: var(--surface2); color: var(--text); }
+  .reply-tools button.go-btn { color: var(--accent); font-weight: 600; }
   #pickBar:not([hidden]) {
     position: absolute; inset: 0; z-index: 25;
     display: flex; align-items: center; gap: 6px; padding: 8px;
@@ -234,6 +243,12 @@ updated: 2026.12.29
   }
   #quoteBar { border-inline-start: 3px solid var(--accent); padding-inline-start: 9px; font-size: 13px; }
   #quoteText { flex: 1; white-space: pre-wrap; max-height: 3em; overflow: auto; overflow-wrap: anywhere; }
+  .intent-bar:not([hidden]) {
+    flex: none; display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
+    margin: 0 12px 6px; font-size: 12px; color: var(--muted);
+  }
+  .intent-bar[hidden] { display: none; }
+  .intent-lbl { font-size: 11.5px; color: var(--muted); }
   #notesDialog [hidden] { display: none; }
   #notesDialog, #sessionDialog {
     width: min(540px, calc(100% - 24px)); max-height: 85dvh; color: var(--text);
@@ -618,8 +633,10 @@ updated: 2026.12.29
     </div>
     <div class="subbar">
       <span id="workspacePath">No active container</span>
+      <button id="specBtn" type="button" class="mini-select" aria-pressed="false" title="Spec first (/spec): draft Goal / Constraints / Verify / Ship before editing">Spec</button>
       <button id="modelBtn" class="mini-select" title="Select model">pi ▾</button>
     </div>
+    <div id="restartNotice" class="restart-notice" role="status" hidden></div>
     <div id="menuPop" class="menu-pop">
       <button id="notesBtn" class="menu-item"><span>Highlights</span><span id="noteCount">0</span></button>
       <button id="widthToggleBtn" class="menu-item"><span>Width</span><span id="widthLabel" style="color:var(--accent)">Fixed</span></button>
@@ -657,6 +674,12 @@ updated: 2026.12.29
   <div id="quoteBar" hidden>
     <span id="quoteText"></span>
     <button class="btn icon" id="quoteCancel" aria-label="Remove quoted text">×</button>
+  </div>
+  <div id="intentBar" class="intent-bar" role="group" aria-label="Prompt intent" hidden>
+    <span class="intent-lbl">Intent</span>
+    <button type="button" class="pill" data-intent="fact check" aria-pressed="false">fact check</button>
+    <button type="button" class="pill" data-intent="first principles" aria-pressed="false">first principles</button>
+    <button type="button" class="pill" data-intent="apply here" aria-pressed="false">apply here</button>
   </div>
   <div id="noteToast" role="status"></div>
   <div id="importTray" hidden>
@@ -959,6 +982,58 @@ updated: 2026.12.29
   const abortBtn = document.getElementById('abortBtn');
   const workspacePath = document.getElementById('workspacePath');
   const statusText = document.getElementById('statusText');
+  const restartNotice = document.getElementById('restartNotice');
+  const specBtn = document.getElementById('specBtn');
+  const intentBar = document.getElementById('intentBar');
+  const DEFAULT_PLACEHOLDER = 'Message Pi… / commands · ! shell';
+  const SPEC_PLACEHOLDER = 'Spec mode (/spec) · describe task for Goal / Constraints / Verify / Ship…';
+  let specMode = false;
+
+  function buildSpecPrompt(task) {
+    return 'Do not edit files or run mutating commands yet. Turn the request below into a tight 4-line execution capsule, plus files to touch and any key assumptions, then wait for my `go` or `<-` edits:\n\n' +
+      '- **Goal:**\n- **Constraints:**\n- **Verify:**\n- **Ship:**\n\nRequest: ' + task;
+  }
+
+  function isSpecCapsule(text) {
+    const s = String(text || '');
+    return ['Goal', 'Constraints', 'Verify', 'Ship'].every(k =>
+      new RegExp('\\b' + k + '(?:\\s*\\*+|\\s*\\([^)]*\\)|\\s*（[^）]*）)*\\s*[:：]', 'i').test(s));
+  }
+
+  function setSpecMode(on) {
+    specMode = Boolean(on);
+    if (specBtn) {
+      specBtn.setAttribute('aria-pressed', specMode ? 'true' : 'false');
+      if (specMode) specBtn.classList.add('spec-active');
+      else specBtn.classList.remove('spec-active');
+    }
+    if (input) input.setAttribute('data-placeholder', specMode ? SPEC_PLACEHOLDER : DEFAULT_PLACEHOLDER);
+  }
+
+  function updateIntentBar() {
+    if (!intentBar) return;
+    const val = (input.innerText || '').trim();
+    const show = Boolean(val) && !/^[!/]/.test(val) && (/https?:\/\/\S+/i.test(val) || val.length >= 400);
+    intentBar.hidden = !show;
+    if (!show) return;
+    for (const btn of intentBar.querySelectorAll('[data-intent]')) {
+      const tag = btn.getAttribute('data-intent') || '';
+      const active = tag ? val.toLowerCase().includes('[' + tag.toLowerCase() + ']') : false;
+      btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+      if (active) btn.classList.add('active');
+      else btn.classList.remove('active');
+    }
+  }
+
+  function toggleIntent(tag) {
+    if (!tag) return;
+    const raw = (input.innerText || '').replace(/\s+$/, '');
+    const token = '[' + tag + ']';
+    const re = new RegExp('\\s*\\[' + tag.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '\\]\\s*$', 'i');
+    input.textContent = re.test(raw) ? raw.replace(re, '') : (raw ? raw + '\n\n' + token : token);
+    updateIntentBar();
+    input.focus({ preventScroll: true });
+  }
   const contextBtn = document.getElementById('contextUsage');
   const modelBtn = document.getElementById('modelBtn');
   const chat = document.getElementById('chat');
@@ -1334,6 +1409,7 @@ updated: 2026.12.29
     let html = '<div class="passage" id="' + id + '">' + renderMd(source) + '</div>';
     if (role === 'assistant') {
       html += '<div class="reply-tools">' +
+        (isSpecCapsule(source) ? '<button class="go-btn" data-go title="Approve spec and proceed">Go</button>' : '') +
         '<button data-reply title="Quote the entire reply">Reply</button>' +
         '<button data-copy title="Copy reply as Markdown">Copy</button>' +
         '<button data-save title="Save reply as Markdown">Save…</button></div>';
@@ -1585,12 +1661,21 @@ updated: 2026.12.29
     } catch { notice('Copy unavailable. Select text and use your device’s Copy action.'); }
   }
 
+  intentBar?.addEventListener('click', e => {
+    const intentBtn = e.target.closest?.('[data-intent]');
+    if (intentBtn) toggleIntent(intentBtn.getAttribute('data-intent'));
+  });
+
   document.addEventListener('click', e => {
     const button = e.target.closest('.reply-tools button');
     if (!button || !chat.contains(button)) return;
     const text = sources.get(button.closest('.msg'));
     if (!text) return;
-    if (button.hasAttribute('data-reply')) {
+    if (button.hasAttribute('data-go')) {
+      if (!ws || ws.readyState !== 1) return notice('Wait for this chat to connect.');
+      if (isBusy() || context?.promptId || compaction === 'manual') return notice('Wait for Pi to finish before sending Go.');
+      dispatchPrompt('go');
+    } else if (button.hasAttribute('data-reply')) {
       setQuote(text);
       input.focus();
     } else if (button.hasAttribute('data-copy')) copyText(text);
@@ -2463,6 +2548,22 @@ updated: 2026.12.29
     };
   }
 
+  function updateRestartNotice(data) {
+    if (!restartNotice) return;
+    if (!data || data.restartRequired !== true) {
+      restartNotice.hidden = true;
+      restartNotice.textContent = '';
+      restartNotice.title = '';
+      return;
+    }
+    const files = Array.isArray(data.staleFiles) ? data.staleFiles.filter(f => typeof f === 'string' && f) : [];
+    const shown = files.length > 2 ? `${files.slice(0, 2).join(', ')} +${files.length - 2}` : files.join(', ');
+    const detail = shown ? ` (${shown})` : '';
+    restartNotice.textContent = `Hub restart pending${detail} · run on host: hihi stop && hihi start`;
+    restartNotice.title = files.length ? `Modified since Hub start: ${files.join(', ')}` : 'Hub backend files modified since start';
+    restartNotice.hidden = false;
+  }
+
   async function loadSessions() {
     if (loadingSessions) return;
     loadingSessions = true;
@@ -2472,6 +2573,7 @@ updated: 2026.12.29
       if (res.status === 401) { location.reload(); return; }
       if (!res.ok) throw new Error('session list unavailable');
       const data = await res.json();
+      updateRestartNotice(data);
       sessions = data.sessions || [];
       importMaxBytes = data.importMaxBytes || 0;
       sessionSelect.innerHTML = '';
@@ -2516,9 +2618,11 @@ updated: 2026.12.29
   function selectContainer(name) {
     if (name !== currentContainer) {
       setNoteSession('');
+      setSpecMode(false);
       chatRows.replaceChildren();
       showLatest();
       input.textContent = '';
+      updateIntentBar();
       toolCards.clear();
       streamingEl = null;
     }
@@ -2611,6 +2715,11 @@ updated: 2026.12.29
       if (!command) return 'Enter a command after /bash or !';
       addMessage('user', '<code>$ ' + esc(command) + '</code>');
       ws.send(JSON.stringify({ id: 'bash-' + Date.now(), type: 'bash', command }));
+    } }],
+    ['spec', { label: 'Draft Goal / Constraints / Verify / Ship before editing', args: '<task>', run(task) {
+      if (!task) return 'Enter a task after /spec';
+      setSpecMode(false);
+      dispatchPrompt(buildSpecPrompt(task));
     } }],
   ]);
 
@@ -2728,6 +2837,19 @@ updated: 2026.12.29
     voice?.close();
     input.textContent = '';
     closeCommands();
+    updateIntentBar();
+  }
+
+  function dispatchPrompt(val, forceMode = 'auto') {
+    chat.querySelector('.empty')?.remove();
+    textMessage('user', val);
+    const id = `p-${Date.now()}`;
+    // Pi decides atomically: start if idle, otherwise queue once. UI events can lag the run.
+    const payload = forceMode === 'steer'
+      ? { id, type: 'steer', message: val }
+      : { id, type: 'prompt', message: val, streamingBehavior: 'followUp' };
+    ws.send(JSON.stringify(payload));
+    if (context && payload.type === 'prompt') context.promptId = id;
   }
 
   function sendPrompt(forceMode = 'auto') {
@@ -2767,20 +2889,17 @@ updated: 2026.12.29
       val = quote(quoted) + '\n\n' + val;
       setQuote('');
     }
+    const useSpec = specMode && !shortcut && forceMode !== 'steer';
+    if (useSpec) {
+      val = buildSpecPrompt(val);
+      setSpecMode(false);
+    }
     clearDraft();
-    chat.querySelector('.empty')?.remove();
     if (includeFiles) {
       const paths = [...imports].map(item => item.saved.pathInContainer);
       val += '\n\nRemote workspace files (paths only):\n' + JSON.stringify(paths);
     }
-    textMessage('user', val);
-    const id = `p-${Date.now()}`;
-    // Pi decides atomically: start if idle, otherwise queue once. UI events can lag the run.
-    const payload = forceMode === 'steer'
-      ? { id, type: 'steer', message: val }
-      : { id, type: 'prompt', message: val, streamingBehavior: 'followUp' };
-    ws.send(JSON.stringify(payload));
-    if (context && payload.type === 'prompt') context.promptId = id;
+    dispatchPrompt(val, forceMode);
     if (includeFiles) clearImports();
   }
 
@@ -3224,10 +3343,15 @@ updated: 2026.12.29
     voice?.abortPi();
     if (ws && ws.readyState === 1) ws.send(JSON.stringify({ id: `abort-${Date.now()}`, type: 'abort' }));
   });
+  specBtn?.addEventListener('click', () => {
+    setSpecMode(!specMode);
+    input.focus({ preventScroll: true });
+  });
   sendBtn.addEventListener('click', () => sendPrompt('auto'));
   input.addEventListener('input', () => {
     if (input.innerHTML === '<br>') input.textContent = '';
     renderCommands();
+    updateIntentBar();
   });
   input.addEventListener('focus', () => renderCommands());
   input.addEventListener('keydown', (e) => {
