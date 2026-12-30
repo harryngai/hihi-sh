@@ -1,7 +1,7 @@
 // ---
 // name: remote-ui.test.mjs
 // description: Remote chat, workspace uploads and simulated Pi WebSocket events.
-// version: 1.29.0
+// version: 1.30.0
 // updated: 2026.12.30
 // ---
 import assert from 'node:assert/strict';
@@ -321,6 +321,20 @@ test('math does not intercept prices, code, escaped dollars or URLs and never in
   assert.match(html, /&lt;img src=x&gt;/);
   assert.doesNotMatch(html, /<img|<em>/);
   assert.match(html, /\\\[unfinished/);
+});
+
+test('Copy targets only its fenced code block and preserves whitespace', async () => {
+  const { rows, rpc, document, copied, el } = await openChat();
+  const code = '  x < y && z\n\treturn 42;\n';
+  const content = '`inline`\n```js\nfirst\n```\n```\n' + code + '```';
+  rpc({ type: 'message_end', message: { role: 'assistant', content } });
+  assert.equal(rows[0].innerHTML.match(/aria-label="Copy code"/g).length, 2);
+  el('menuPop').contains = () => false;
+  document.fire('click', {
+    matches: selector => selector === 'button.code-copy',
+    closest: selector => selector === 'pre' ? { querySelector: s => s === 'code' && { textContent: code } } : null,
+  });
+  assert.deepEqual(copied, [code]);
 });
 
 test('nested lists stay inside their parent item and flat ordered lists preserve start numbers', async () => {

@@ -1,7 +1,7 @@
 // ---
 // name: ui.js
 // description: Client logic for the mobile-first hihi Remote /chat interface.
-// version: 1.1.0
+// version: 1.2.0
 // updated: 2026.12.30
 // ---
 (() => {
@@ -213,8 +213,9 @@
     let text = (raw || '').replace(/\x00/g, '\uFFFD').replace(/\r\n?/g, '\n');
     const blocks = [], inline = [];
     text = text.replace(/```([\w+-]*)[ \t]*\n([\s\S]*?)(?:```|$)/g, (_, lang, code) => {
-      const hdr = lang ? '<span class="code-lang">' + lang + '</span>' : '';
-      blocks.push('<pre>' + hdr + '<code>' + highlightCode(esc(code)) + '</code></pre>');
+      const header = `<span class="code-header"><span class="code-lang">${lang}</span>` +
+        '<button type="button" class="code-copy" aria-label="Copy code"></button></span>';
+      blocks.push('<pre>' + header + '<code>' + highlightCode(esc(code)) + '</code></pre>');
       return '\n\x00BLK' + (blocks.length - 1) + '\x00\n';
     });
 
@@ -721,6 +722,11 @@
   });
 
   document.addEventListener('click', e => {
+    if (e.target.matches?.('button.code-copy')) {
+      const code = e.target.closest('pre')?.querySelector('code');
+      if (code) copyText(code.textContent);
+      return;
+    }
     const button = e.target.closest('.reply-tools button');
     if (!button || !chat.contains(button)) return;
     const text = sources.get(button.closest('.msg'));

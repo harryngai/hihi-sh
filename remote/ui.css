@@ -1,7 +1,7 @@
 /* ---
  * name: ui.css
  * description: Stylesheet for the mobile-first hihi Remote /chat interface.
- * version: 1.0.0
+ * version: 1.1.0
  * updated: 2026.12.30
  * --- */
   :root {
@@ -188,11 +188,11 @@
   .reply-tools {
     display: flex; gap: 6px; margin: 6px 0 -5px; user-select: none; -webkit-user-select: none;
   }
-  .reply-tools button {
+  .reply-tools button, .code-copy {
     background: transparent; border: 0; color: var(--muted); font: inherit; font-size: 13px;
     padding: 0 9px; min-height: 34px; border-radius: 7px; cursor: pointer;
   }
-  .reply-tools button:hover, .reply-tools button:focus-visible { background: var(--surface2); color: var(--text); }
+  .reply-tools button:hover, .reply-tools button:focus-visible, .code-copy:is(:hover, :focus-visible) { background: var(--surface2); color: var(--text); }
   .reply-tools button.go-btn { color: var(--accent); font-weight: 600; }
   #pickBar:not([hidden]) {
     position: absolute; inset: 0; z-index: 25;
@@ -281,10 +281,14 @@
     padding: 0; overflow-x: auto; font-family: var(--mono); font-size: 0.85em; margin: 8px 0;
     white-space: pre-wrap; word-break: break-word;
   }
-  .msg pre .code-lang {
-    display: block; padding: 4px 10px; font-size: 11px; color: var(--accent);
-    background: var(--code-hdr); border-bottom: 1px solid var(--border); text-transform: lowercase;
+  .code-header {
+    display: flex; align-items: center; justify-content: space-between; padding: 0 2px 0 10px;
+    background: var(--code-hdr); border-bottom: 1px solid var(--border);
+    user-select: none; -webkit-user-select: none;
   }
+  .code-lang { font-size: 11px; color: var(--accent); text-transform: lowercase; }
+  /* Keep the action label out of saved highlight offsets. */
+  .code-copy::before { content: 'Copy'; }
   .msg pre code { display: block; padding: 9px 10px; background: none; color: var(--text); }
   .msg code {
     font-family: var(--mono); font-size: 0.88em; background: var(--inline-code-bg);

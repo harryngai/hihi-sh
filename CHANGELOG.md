@@ -1,13 +1,15 @@
 ---
 name: hihi CLI changelog
 description: User-facing changes to hihi CLI.
-version: "2.6.41"
+version: "2.6.42"
 updated: 2026.12.30
 ---
 
 # hihi CLI changelog
 
 ## Unreleased
+
+- Copy individual code blocks in Remote chat without including the surrounding message or language label.
 
 ## 2.5.0 - 2026.12.30
 
